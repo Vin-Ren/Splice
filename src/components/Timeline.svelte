@@ -1,0 +1,420 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { doc, dispatch, assets } from '../state/document.svelte.js';
+  import { ui, seek, zoomTo, fit, openMenu, flash, getFitZoom, zoomMax, getTotal } from '../state/ui.svelte.js';
+  import { clipDur, clipInterval, snapValue, clampToGap, formatRuler, type Clip, type Asset } from '../utils/helpers.js';
+  import ClipComponent from './Clip.svelte';
+
+  const LANE_H = 60;
+  const RULER_H = 24;
+  const LANE_GAP = 8;
+  const LANES_PAD = 10;
+
+  function tickInterval(z: number): number {
+    const target = 84 / z;
+    const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 3600];
+    for (const s of steps) if (s >= target) return s;
+    return 7200;
+  }
+
+  let laneRef: HTMLDivElement;
+  let scrollRef: HTMLDivElement;
+  let anchorRef: { time: number; clientX: number } | null = null;
+
+  let dropHint = $state<{ trackId: string; px: number; compatible: boolean; suggestKind: string | null } | null>(null);
+  let snapLine = $state<number | null>(null);
+  let newTrackHint = $state<string | null>(null);
+
+  const isCompatible = (trackKind: string, assetKind: string | undefined) => {
+    if (!assetKind) return true;
+    return trackKind === 'audio' ? assetKind === 'audio' : (assetKind === 'video' || assetKind === 'image');
+  };
+
+  const assetMap = $derived(
+    Object.fromEntries(assets.map((a: Asset) => [a.id, a]))
+  );
+
+  const contentW = $derived(Math.max(getTotal() * ui.zoom + 28, 400));
+  const lanesH = $derived(doc.tracks.length * LANE_H + (doc.tracks.length - 1) * LANE_GAP + LANES_PAD * 2);
+
+  const ticks = $derived(() => {
+    const interval = tickInterval(ui.zoom);
+    const maxT = (Math.ceil(getTotal() / interval) + 1) * interval;
+    const arr: number[] = [];
+    for (let t = 0; t <= maxT; t += interval) arr.push(t);
+    return arr;
+  });
+
+  const atFit = $derived(ui.zoom <= getFitZoom() + 0.001);
+
+  function xToTime(clientX: number): number {
+    if (!laneRef) return 0;
+    const r = laneRef.getBoundingClientRect();
+    return Math.max(0, (clientX - r.left) / ui.zoom);
+  }
+  function xToPx(clientX: number): number {
+    if (!laneRef) return 0;
+    const r = laneRef.getBoundingClientRect();
+    return Math.max(0, clientX - r.left);
+  }
+
+  onMount(() => {
+    const el = scrollRef;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((ents) => { ui.viewportW = ents[0].contentRect.width; });
+    ro.observe(el);
+    ui.viewportW = el.clientWidth;
+    return () => ro.disconnect();
+  });
+
+  onMount(() => {
+    const el = scrollRef;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.shiftKey) { el.scrollLeft += (e.deltaY || e.deltaX); e.preventDefault(); return; }
+      e.preventDefault();
+      const factor = Math.exp(-e.deltaY * 0.0016);
+      anchorRef = { time: xToTime(e.clientX), clientX: e.clientX };
+      zoomTo(ui.zoom * factor);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  });
+
+  // scroll to keep anchor point after zoom
+  $effect(() => {
+    const z = ui.zoom;
+    const pa = anchorRef;
+    if (!pa || !scrollRef) return;
+    const rect = scrollRef.getBoundingClientRect();
+    scrollRef.scrollLeft = pa.time * z - (pa.clientX - rect.left);
+    anchorRef = null;
+  });
+
+  function zoomAtPlayhead(newZoom: number) {
+    if (scrollRef) {
+      const rect = scrollRef.getBoundingClientRect();
+      anchorRef = {
+        time: ui.playhead,
+        clientX: rect.left + ui.playhead * ui.zoom - scrollRef.scrollLeft,
+      };
+    }
+    zoomTo(newZoom);
+  }
+
+  function startSeek(e: MouseEvent) {
+    if (e.button !== 0) return;
+    seek(xToTime(e.clientX));
+    const move = (ev: MouseEvent) => seek(xToTime(ev.clientX));
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  }
+
+  function laneTargets(trackId: string, excludeId?: string): number[] {
+    const targets = [0, ui.playhead];
+    doc.clips
+      .filter((c: Clip) => c.trackId === trackId && c.id !== excludeId)
+      .forEach((c: Clip) => {
+        const iv = clipInterval(c);
+        targets.push(iv.start, iv.end);
+      });
+    return targets;
+  }
+
+  function handleMoveClip(clipId: string, newStart: number) {
+    dispatch({ type: 'MOVE', clipId, newStart });
+  }
+
+  function handleTrimClip(clipId: string, inS: number, outS: number, ts: number) {
+    dispatch({ type: 'TRIM', clipId, in: inS, out: outS, trackStart: ts });
+  }
+
+  function handleSelectClip(id: string) {
+    dispatch({ type: 'SELECT', id });
+  }
+
+  function handleSplit(clipId: string, t: number) {
+    dispatch({ type: 'SPLIT', clipId, t });
+  }
+
+  function handleDuplicate(clipId: string) {
+    const newId = `c${Date.now()}`;
+    dispatch({ type: 'DUPLICATE', id: newId, clipId });
+    flash(newId);
+  }
+
+  function handleDelete(leaveGap: boolean) {
+    dispatch({ type: 'DELETE', leaveGap });
+  }
+
+  function handleBeginDrag() {
+    dispatch({ type: 'BEGIN' });
+  }
+
+  function handleTrimStart() {
+    dispatch({ type: 'BEGIN' });
+  }
+
+  function handleTrimEnd() {
+    const fz = getFitZoom();
+    if (ui.zoom < fz) zoomTo(fz);
+  }
+
+  function trackMenu(e: MouseEvent, t: { id: string; name: string; muted: boolean }) {
+    e.preventDefault(); e.stopPropagation();
+    openMenu(e.clientX, e.clientY, [
+      { label: 'Rename track', onClick: () => {
+        const n = window.prompt('Track name', t.name);
+        if (n != null && n.trim()) dispatch({ type: 'RENAME_TRACK', id: t.id, name: n.trim().slice(0, 12) });
+      }},
+      { label: t.muted ? 'Unmute track' : 'Mute track', hint: 'M', onClick: () => dispatch({ type: 'TOGGLE_MUTE', id: t.id }) },
+      { divider: true },
+      { label: 'Add video track', onClick: () => dispatch({ type: 'ADD_TRACK', kind: 'video' }) },
+      { label: 'Add audio track', onClick: () => dispatch({ type: 'ADD_TRACK', kind: 'audio' }) },
+      { divider: true },
+      { label: 'Remove track', danger: true, disabled: doc.tracks.length <= 1, onClick: () => dispatch({ type: 'REMOVE_TRACK', id: t.id }) },
+    ]);
+  }
+
+  function bgMenu(e: MouseEvent) {
+    e.preventDefault();
+    openMenu(e.clientX, e.clientY, [
+      { label: 'Add video track', onClick: () => dispatch({ type: 'ADD_TRACK', kind: 'video' }) },
+      { label: 'Add audio track', onClick: () => dispatch({ type: 'ADD_TRACK', kind: 'audio' }) },
+      { divider: true },
+      { label: 'Fit to window', hint: 'F', onClick: fit },
+      { label: 'Reset edit', danger: true, onClick: () => dispatch({ type: 'RESET' }) },
+    ]);
+  }
+
+  function onLaneDragOver(e: DragEvent, trackId: string, trackKind: string) {
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    const da = (window as any)._dragAsset as Asset | undefined;
+    const compatible = isCompatible(trackKind, da?.kind);
+    const suggestKind = da ? (da.kind === 'audio' ? 'audio' : 'video') : null;
+    dropHint = { trackId, px: xToPx(e.clientX), compatible, suggestKind };
+  }
+
+  function onLaneDragLeave(e: DragEvent) {
+    if (!(e.relatedTarget && (e.currentTarget as Element).contains(e.relatedTarget as Node))) {
+      dropHint = null;
+    }
+  }
+
+  function onLaneDrop(e: DragEvent, trackId: string, trackKind: string) {
+    dropHint = null;
+    const id = e.dataTransfer?.getData('text/asset-id');
+    if (!id) return;
+    e.preventDefault();
+    const da = (window as any)._dragAsset as Asset | undefined;
+    const assetObj = assets.find((a: Asset) => a.id === id);
+    if (!assetObj) return;
+    if (!da || isCompatible(trackKind, da.kind)) {
+      const newId = `c${Date.now()}`;
+      dispatch({ type: 'DROP', id: newId, asset: assetObj, t: xToTime(e.clientX), trackId });
+      flash(newId);
+    } else {
+      const newId = `c${Date.now()}`;
+      const kind = da.kind === 'audio' ? 'audio' : 'video';
+      dispatch({ type: 'CREATE_TRACK_AND_DROP', id: newId, asset: assetObj, t: xToTime(e.clientX), kind });
+      flash(newId);
+    }
+  }
+
+  function onNewTrackDragOver(e: DragEvent) {
+    const da = (window as any)._dragAsset as Asset | undefined;
+    if (!da) return;
+    e.preventDefault();
+    newTrackHint = da.kind === 'audio' ? 'audio' : 'video';
+  }
+  function onNewTrackDragLeave(e: DragEvent) {
+    if (!(e.relatedTarget && (e.currentTarget as Element).contains(e.relatedTarget as Node))) {
+      newTrackHint = null;
+    }
+  }
+  function onNewTrackDrop(e: DragEvent) {
+    newTrackHint = null;
+    const id = e.dataTransfer?.getData('text/asset-id');
+    if (!id) return;
+    e.preventDefault();
+    const da = (window as any)._dragAsset as Asset | undefined;
+    const assetObj = assets.find((a: Asset) => a.id === id);
+    if (!assetObj) return;
+    const kind = da ? (da.kind === 'audio' ? 'audio' : 'video') : 'video';
+    const newId = `c${Date.now()}`;
+    dispatch({ type: 'CREATE_TRACK_AND_DROP', id: newId, asset: assetObj, t: xToTime(e.clientX), kind });
+    flash(newId);
+  }
+
+  const sortedClips = $derived(
+    doc.clips.slice().sort((a: Clip, b: Clip) => a.trackStart - b.trackStart)
+  );
+</script>
+
+<section class="timeline">
+  <div class="tl-toolbar">
+    <div class="tl-tools">
+      <button
+        class="btn btn--mono{ui.bladeMode ? ' is-active' : ''}"
+        onclick={() => { ui.bladeMode = !ui.bladeMode; }}
+        data-tip="Blade mode — click a clip to split it ( B )"
+      >CUT</button>
+      <button
+        class="btn btn--mono"
+        onclick={() => { if (doc.selectedClipId) dispatch({ type: 'SPLIT', clipId: doc.selectedClipId, t: ui.playhead }); }}
+        data-tip="Split selected clip at playhead ( S )"
+      >SPLIT</button>
+      <button
+        class="btn btn--mono btn--danger-ghost"
+        onclick={() => dispatch({ type: 'DELETE', leaveGap: false })}
+        data-tip="Delete clip — ripple ( Del ) · Alt: leave gap"
+      >DELETE</button>
+      <span class="tl-div"></span>
+      <button class="btn btn--mono" onclick={() => dispatch({ type: 'ADD_TRACK', kind: 'video' })} data-tip="Add a video track">+ TRACK</button>
+      <button class="btn btn--mono" onclick={() => dispatch({ type: 'ADD_TRACK', kind: 'audio' })} data-tip="Add an audio track">+ AUDIO</button>
+    </div>
+    <div class="tl-zoom">
+      <button class="btn btn--icon" onclick={() => zoomAtPlayhead(ui.zoom / 1.3)} disabled={atFit} data-tip="Zoom out ( − )">−</button>
+      <span class="zoom-meter mono">▭▭▭</span>
+      <button class="btn btn--icon" onclick={() => zoomAtPlayhead(ui.zoom * 1.3)} disabled={ui.zoom >= zoomMax} data-tip="Zoom in ( + )">+</button>
+      <button class="btn btn--icon{atFit ? ' is-active' : ''}" onclick={fit} data-tip="Fit whole timeline ( F )">FIT</button>
+    </div>
+  </div>
+
+  <div class="tl-body">
+    <div class="tl-gutter">
+      <div class="gutter-ruler" style="height:{RULER_H}px"></div>
+      <div class="gutter-lanes" style="padding:{LANES_PAD}px 0;gap:{LANE_GAP}px">
+        {#each doc.tracks as track (track.id)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="track-head{track.muted ? ' is-muted' : ''}"
+            style="height:{LANE_H}px"
+            oncontextmenu={(e) => trackMenu(e, track)}
+          >
+            <div class="track-head-top">
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div
+                class="track-name mono-caps"
+                data-tip="Double-click to rename · right-click for options"
+                ondblclick={() => {
+                  const n = window.prompt('Track name', track.name);
+                  if (n != null && n.trim()) dispatch({ type: 'RENAME_TRACK', id: track.id, name: n.trim().slice(0, 12) });
+                }}
+              >{track.name}</div>
+              <span class="track-kind mono{track.kind === 'audio' ? ' is-aud' : ''}">
+                {track.kind === 'audio' ? 'AUD' : 'VID'}
+              </span>
+            </div>
+            <div class="track-ctl">
+              <button
+                class="th-btn{track.muted ? ' is-on' : ''}"
+                data-tip={track.muted ? 'Unmute track' : 'Mute track'}
+                onclick={() => dispatch({ type: 'TOGGLE_MUTE', id: track.id })}
+              >M</button>
+              <button
+                class="th-btn th-del"
+                data-tip="Remove track"
+                disabled={doc.tracks.length <= 1}
+                onclick={() => dispatch({ type: 'REMOVE_TRACK', id: track.id })}
+              >×</button>
+            </div>
+          </div>
+        {/each}
+      </div>
+    </div>
+
+    <div class="tl-scroll" bind:this={scrollRef}>
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="tl-content{ui.bladeMode ? ' is-blade' : ''}"
+        style="width:{contentW}px; min-height:{RULER_H + lanesH}px"
+        bind:this={laneRef}
+        oncontextmenu={bgMenu}
+      >
+        <!-- ruler -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="tl-ruler" style="height:{RULER_H}px" onmousedown={startSeek}>
+          {#each ticks() as t (t)}
+            <div class="tick" style="left:{t * ui.zoom}px">
+              <span class="tick-label mono">{formatRuler(t)}</span>
+            </div>
+          {/each}
+        </div>
+
+        <!-- lanes -->
+        <div class="tl-lanes" style="padding:{LANES_PAD}px 0;gap:{LANE_GAP}px">
+          {#each doc.tracks as track (track.id)}
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div
+              class="tl-lane{track.muted ? ' is-muted' : ''}"
+              style="height:{LANE_H}px"
+              onmousedown={startSeek}
+              ondragover={(e) => onLaneDragOver(e, track.id, track.kind)}
+              ondragleave={onLaneDragLeave}
+              ondrop={(e) => onLaneDrop(e, track.id, track.kind)}
+            >
+              {#each sortedClips.filter((c: Clip) => c.trackId === track.id) as clip (clip.id)}
+                <ClipComponent
+                  {clip}
+                  asset={assetMap[clip.sourceId] ?? null}
+                  selected={clip.id === doc.selectedClipId}
+                  trackKind={track.kind}
+                  otherClips={doc.clips.filter((c: Clip) => c.trackId === track.id)}
+                  onSelect={handleSelectClip}
+                  onMove={handleMoveClip}
+                  onTrim={handleTrimClip}
+                  onTrimStart={handleTrimStart}
+                  onTrimEnd={handleTrimEnd}
+                  onBeginDrag={handleBeginDrag}
+                  onSplit={handleSplit}
+                  onDuplicate={handleDuplicate}
+                  onDelete={handleDelete}
+                  {xToTime}
+                  targets={laneTargets(track.id, clip.id)}
+                />
+              {/each}
+
+              {#if dropHint && dropHint.trackId === track.id && dropHint.compatible}
+                <div class="drop-hint" style="left:{dropHint.px}px"></div>
+              {/if}
+              {#if dropHint && dropHint.trackId === track.id && !dropHint.compatible}
+                <div class="lane-incompat-hint">
+                  <span class="mono">↓ CREATES NEW {(dropHint.suggestKind || '').toUpperCase()} TRACK</span>
+                </div>
+              {/if}
+            </div>
+          {/each}
+        </div>
+
+        <!-- new track drop zone -->
+        <div
+          class="tl-new-track-zone{newTrackHint ? ' is-hinted' : ''}"
+          ondragover={onNewTrackDragOver}
+          ondragleave={onNewTrackDragLeave}
+          ondrop={onNewTrackDrop}
+        >
+          <div class="tl-new-track-label mono">
+            {newTrackHint ? `+ CREATE NEW ${newTrackHint.toUpperCase()} TRACK` : '+ DROP HERE TO CREATE A NEW TRACK'}
+          </div>
+        </div>
+
+        <!-- playhead -->
+        <div class="playhead" style="left:{ui.playhead * ui.zoom}px">
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="playhead-grip" onmousedown={(e) => { e.stopPropagation(); startSeek(e); }}></div>
+          <div class="playhead-line"></div>
+        </div>
+
+        {#if snapLine != null}
+          <div class="snap-guide" style="left:{snapLine}px"></div>
+        {/if}
+      </div>
+    </div>
+  </div>
+</section>
