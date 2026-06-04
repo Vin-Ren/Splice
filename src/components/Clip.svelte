@@ -10,6 +10,7 @@
     otherClips: Clip[];
     onSelect: (id: string) => void;
     onMove: (id: string, newStart: number) => void;
+    onMoveToTrack: (clipId: string, newTrackId: string, newStart: number) => void;
     onTrim: (id: string, inS: number, outS: number, ts: number) => void;
     onTrimStart: () => void;
     onTrimEnd: () => void;
@@ -17,24 +18,28 @@
     onSplit: (clipId: string, t: number) => void;
     onDuplicate: (id: string) => void;
     onDelete: (leaveGap: boolean) => void;
+    onCrossTrackHint: (hint: { trackId: string; px: number } | null) => void;
     xToTime: (clientX: number) => number;
+    yToTrackId: (clientY: number) => string | null;
     targets: number[];
   }
 
   let {
     clip, asset, selected, trackKind, otherClips,
-    onSelect, onMove, onTrim, onTrimStart, onTrimEnd, onBeginDrag, onSplit,
-    onDuplicate, onDelete, xToTime, targets,
+    onSelect, onMove, onMoveToTrack, onTrim, onTrimStart, onTrimEnd, onBeginDrag, onSplit,
+    onDuplicate, onDelete, onCrossTrackHint, xToTime, yToTrackId, targets,
   }: Props = $props();
 
   const isAud = $derived(trackKind === 'audio');
+  const isVid = $derived(trackKind === 'video' && asset?.kind === 'video');
   const isImg = $derived(asset?.kind === 'image');
   const w = $derived(Math.max(3, clipDur(clip) * ui.zoom));
   const left = $derived(clip.trackStart * ui.zoom);
 
-  function buildWavePath(sourceId: string, clipIn: number, clipOut: number): string {
-    const N = 64;
-    const id = String(sourceId || 'x');
+  // Higher-res waveform: N=128 bars for crisp display
+  function buildWavePath(sourceId: string, clipIn: number, clipOut: number, seed2 = 0): string {
+    const N = 128;
+    const id = String(sourceId || 'x') + seed2;
     let hash = 0;
     for (let k = 0; k < id.length; k++) hash = (hash * 31 + id.charCodeAt(k)) >>> 0;
     const bars: number[] = [];
@@ -44,18 +49,22 @@
         Math.sin(hash * 1e-5 + t * 0.83 + i * 2.399) *
         Math.cos(t * 0.31 + i * 1.13)
       );
-      bars.push(0.1 + 0.82 * a);
+      // Add second harmonic for more natural look
+      const b = Math.abs(Math.sin(hash * 2e-5 + t * 1.7 + i * 0.87)) * 0.35;
+      bars.push(0.08 + 0.75 * Math.min(1, a + b));
     }
     const W = N * 2, H = 40, mid = H / 2;
     return bars.map((amp, i) => {
       const x = ((i + 0.5) / N * W).toFixed(1);
-      const h = (amp * mid * 0.86).toFixed(1);
+      const h = (amp * mid * 0.9).toFixed(1);
       return `M${x},${(mid - +h).toFixed(1)}v${(+h * 2).toFixed(1)}`;
     }).join(' ');
   }
 
+  const waveViewBox = `0 0 ${128 * 2} 40`;
   const wavePath = $derived(isAud ? buildWavePath(clip.sourceId, clip.in, clip.out) : '');
-  const waveViewBox = `0 0 ${64 * 2} 40`;
+  // Video clips: show audio waveform track as overlay (different seed)
+  const videoWavePath = $derived(isVid ? buildWavePath(clip.sourceId, clip.in, clip.out, 999) : '');
 
   function onClipDown(e: MouseEvent) {
     if (e.button !== 0) return;
@@ -63,12 +72,33 @@
     if (ui.bladeMode) { onSplit(clip.id, xToTime(e.clientX)); return; }
     onSelect(clip.id);
     const startX = e.clientX;
+    const startY = e.clientY;
     const origStart = clip.trackStart;
+    const origTrackId = clip.trackId;
     const dur = clipDur(clip);
     const others: Interval[] = otherClips.filter((c) => c.id !== clip.id).map(clipInterval);
     let begun = false;
+    let lastDesired = origStart;
+    let targetTrackId = origTrackId;
+
     const move = (ev: MouseEvent) => {
-      if (!begun && Math.abs(ev.clientX - startX) > 2) { begun = true; onBeginDrag(); }
+      if (!begun && (Math.abs(ev.clientX - startX) > 2 || Math.abs(ev.clientY - startY) > 4)) {
+        begun = true;
+        onBeginDrag();
+      }
+      if (!begun) return;
+
+      // Check for cross-track drag
+      const newTrackId = yToTrackId(ev.clientY);
+      if (newTrackId && newTrackId !== targetTrackId) {
+        targetTrackId = newTrackId;
+      }
+      if (newTrackId && newTrackId !== origTrackId) {
+        onCrossTrackHint({ trackId: newTrackId, px: Math.max(0, ev.clientX - (scrollLeft())) });
+      } else {
+        onCrossTrackHint(null);
+      }
+
       const dt = (ev.clientX - startX) / ui.zoom;
       let desired = Math.max(0, origStart + dt);
       const sL = snapValue(desired, targets, ui.zoom);
@@ -80,14 +110,28 @@
       }
       desired = Math.max(0, desired);
       const placed = clampToGap(desired, dur, others);
+      lastDesired = placed;
       onMove(clip.id, placed);
     };
+
     const up = () => {
+      if (begun) {
+        if (targetTrackId !== origTrackId) {
+          onMoveToTrack(clip.id, targetTrackId, lastDesired);
+        }
+        onCrossTrackHint(null);
+      }
       window.removeEventListener('mousemove', move);
       window.removeEventListener('mouseup', up);
     };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
+  }
+
+  function scrollLeft(): number {
+    // Get scroll container's left edge for hint px calculation
+    const sc = document.querySelector('.tl-scroll') as HTMLElement | null;
+    return sc ? sc.getBoundingClientRect().left + 98 : 0;
   }
 
   function onTrimDown(e: MouseEvent, edge: 'l' | 'r') {
@@ -151,7 +195,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  class="clip{isAud ? ' clip--audio' : ''}{selected ? ' is-selected' : ''}{clip.id === ui.flashId ? ' clip--enter' : ''}{clip.missing ? ' clip--missing' : ''}"
+  class="clip{isAud ? ' clip--audio' : ''}{isVid ? ' clip--vid-double' : ''}{selected ? ' is-selected' : ''}{clip.id === ui.flashId ? ' clip--enter' : ''}{clip.missing ? ' clip--missing' : ''}"
   style="left:{left}px; width:{w}px; {isAud ? '' : `background:${posterColor(clip.sourceId)}`}"
   onmousedown={onClipDown}
   oncontextmenu={onClipCtx}
@@ -161,6 +205,16 @@
     <svg class="clip-wave-svg" viewBox={waveViewBox} preserveAspectRatio="none" aria-hidden="true">
       <path d={wavePath} />
     </svg>
+  {/if}
+  {#if isVid}
+    <div class="clip-vid-top">
+      <div class="clip-filmstrip"></div>
+    </div>
+    <div class="clip-vid-bot">
+      <svg class="clip-wave-svg" viewBox={waveViewBox} preserveAspectRatio="none" aria-hidden="true">
+        <path d={videoWavePath} />
+      </svg>
+    </div>
   {/if}
   <div class="clip-label mono">{asset ? asset.name : clip.sourceId}</div>
   {#if clip.speed !== 1}

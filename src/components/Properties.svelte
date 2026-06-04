@@ -1,12 +1,13 @@
 <script lang="ts">
   import { dispatch, doc, assets } from '../state/document.svelte.js';
   import { ui, getSelectedClip } from '../state/ui.svelte.js';
-  import { formatTC } from '../utils/helpers.js';
+  import { clipDur, formatTC } from '../utils/helpers.js';
   import type { Asset, Clip } from '../utils/helpers.js';
 
   const clip = $derived(getSelectedClip());
   const asset = $derived(clip ? assets.find((a: Asset) => a.id === clip!.sourceId) ?? null : null);
   const isImage = $derived(asset?.kind === 'image');
+  const timelineDur = $derived(clip ? clipDur(clip) : 0);
 
   function onSpeedInput(e: Event) {
     const v = parseFloat((e.target as HTMLInputElement).value);
@@ -64,15 +65,15 @@
     <div class="prop-row">
       <span class="prop-label">DURATION</span>
       <div class="prop-control">
-        <span class="prop-readout prop-ro mono">{formatTC(clip.out - clip.in)}</span>
+        <span class="prop-readout prop-ro mono" data-tip="Timeline duration (source / speed)">{formatTC(timelineDur)}</span>
       </div>
     </div>
 
     <div class="prop-row">
-      <span class="prop-label">IN / OUT</span>
+      <span class="prop-label">TRIM POINTS</span>
       <div class="prop-control prop-trim">
-        <button class="btn btn--icon" onclick={() => dispatch({ type: 'SET_IN', playhead: ui.playhead })} data-tip="Set In point at playhead ( I )">SET IN</button>
-        <button class="btn btn--icon" onclick={() => dispatch({ type: 'SET_OUT', playhead: ui.playhead })} data-tip="Set Out point at playhead ( O )">SET OUT</button>
+        <button class="btn btn--icon" onclick={() => dispatch({ type: 'SET_IN', playhead: ui.playhead })} data-tip="Trim Start: move clip's start edge to the playhead ( I )">TRIM START</button>
+        <button class="btn btn--icon" onclick={() => dispatch({ type: 'SET_OUT', playhead: ui.playhead })} data-tip="Trim End: move clip's end edge to the playhead ( O )">TRIM END</button>
       </div>
     </div>
 

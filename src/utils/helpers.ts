@@ -104,10 +104,10 @@ export function snapValue(time: number, targets: number[], zoom: number, px = 7)
   return { value: best, snapped: hit };
 }
 
-let _uid = 100;
+let _uidSeq = 0;
 export function uid(prefix: string): string {
-  _uid += 1;
-  return prefix + _uid;
+  _uidSeq++;
+  return `${prefix}${Date.now().toString(36)}${_uidSeq.toString(36)}`;
 }
 
 // deterministic muted poster colour per asset id
@@ -123,7 +123,7 @@ export function posterColor(id: string): string {
 }
 
 export const INITIAL_TRACKS: Track[] = [
-  { id: 't1', name: 'Track 1', muted: false, kind: 'video' },
+  { id: 't1', name: 'Video 1', muted: false, kind: 'video' },
 ];
 
 export const INITIAL_ASSETS: Asset[] = [

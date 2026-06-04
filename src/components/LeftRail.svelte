@@ -131,10 +131,11 @@
     <div class="rail-dropzone"><span class="mono">DROP TO IMPORT</span></div>
   {/if}
 
-  <div class="rail-resize-handle" onmousedown={startResize}></div>
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div class="rail-resize-handle" role="separator" aria-label="Resize asset panel" onmousedown={startResize}></div>
 </aside>
 {:else}
-<aside
+<div
   class="rail rail--closed"
   role="button"
   tabindex="0"
@@ -142,7 +143,7 @@
   onkeydown={(e) => { if (e.key === 'Enter') ui.railOpen = true; }}
 >
   <span class="rail-reopen mono">Assets</span>
-</aside>
+</div>
 {/if}
 
 <input

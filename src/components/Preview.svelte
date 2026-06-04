@@ -6,6 +6,14 @@
   let canvas: HTMLCanvasElement;
   let worker: Worker | null = null;
 
+  // Simulated audio meter state (Phase 1: no real audio)
+  let meterL = $state(0);
+  let meterR = $state(0);
+  let peakL = $state(0);
+  let peakR = $state(0);
+  let peakHoldL = 0;
+  let peakHoldR = 0;
+
   onMount(() => {
     worker = new Worker(new URL('../engine/worker.ts', import.meta.url), { type: 'module' });
     const offscreen = canvas.transferControlToOffscreen();
@@ -25,6 +33,36 @@
     } else {
       worker.postMessage({ type: 'pause' });
     }
+  });
+
+  // Simulated meter animation
+  onMount(() => {
+    let raf = 0;
+    function tick() {
+      if (ui.playing) {
+        const t = ui.playhead;
+        // Pseudo-random but deterministic-ish simulation based on playhead
+        const base = Math.abs(Math.sin(t * 3.1) * Math.cos(t * 7.3 + 0.5));
+        const vL = Math.min(1, base * 0.85 + Math.random() * 0.15);
+        const vR = Math.min(1, base * 0.8 + Math.random() * 0.2);
+        meterL = vL;
+        meterR = vR;
+        if (vL > peakHoldL) { peakHoldL = vL; peakL = vL; }
+        else { peakHoldL = Math.max(0, peakHoldL - 0.005); peakL = peakHoldL; }
+        if (vR > peakHoldR) { peakHoldR = vR; peakR = vR; }
+        else { peakHoldR = Math.max(0, peakHoldR - 0.005); peakR = peakHoldR; }
+      } else {
+        meterL = Math.max(0, meterL - 0.08);
+        meterR = Math.max(0, meterR - 0.08);
+        peakHoldL = Math.max(0, peakHoldL - 0.01);
+        peakHoldR = Math.max(0, peakHoldR - 0.01);
+        peakL = peakHoldL;
+        peakR = peakHoldR;
+      }
+      raf = requestAnimationFrame(tick);
+    }
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
   });
 
   function togglePlay() {
@@ -72,6 +110,12 @@
   });
 
   const modeLabel = $derived(ui.previewMode === 'asset' ? 'SOURCE' : 'PROGRAM');
+
+  function meterColor(v: number): string {
+    if (v > 0.85) return '#c0392b';
+    if (v > 0.65) return '#e67e22';
+    return '#27ae60';
+  }
 </script>
 
 <section class="preview">
@@ -80,6 +124,22 @@
       <canvas bind:this={canvas} class="comp-canvas" width="1280" height="720"></canvas>
       <div class="canvas-mode mono">{modeLabel}</div>
       <div class="canvas-tag mono">{frameLabel()}</div>
+    </div>
+    <div class="audio-meter" aria-label="Audio level meter" aria-hidden="true">
+      <div class="meter-ch">
+        <div class="meter-track">
+          <div class="meter-fill" style="height:{meterL * 100}%;background:{meterColor(meterL)}"></div>
+          <div class="meter-peak-hold" style="bottom:{peakL * 100}%;background:{meterColor(peakL)}"></div>
+        </div>
+        <div class="meter-ch-label mono">L</div>
+      </div>
+      <div class="meter-ch">
+        <div class="meter-track">
+          <div class="meter-fill" style="height:{meterR * 100}%;background:{meterColor(meterR)}"></div>
+          <div class="meter-peak-hold" style="bottom:{peakR * 100}%;background:{meterColor(peakR)}"></div>
+        </div>
+        <div class="meter-ch-label mono">R</div>
+      </div>
     </div>
   </div>
 
@@ -101,6 +161,12 @@
 
     <div
       class="scrub"
+      role="slider"
+      aria-label="Timeline position"
+      aria-valuemin={0}
+      aria-valuemax={getTotal() || 0}
+      aria-valuenow={ui.playhead}
+      tabindex="0"
       bind:this={scrubEl}
       onmousedown={onScrubDown}
     >

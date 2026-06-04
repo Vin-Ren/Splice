@@ -1,8 +1,6 @@
 <script lang="ts">
   import { dispatch, canUndo, canRedo } from '../state/document.svelte.js';
   import { ui } from '../state/ui.svelte.js';
-  import { INITIAL_DOC } from '../state/document.svelte.js';
-  import { makeMockAsset } from '../utils/helpers.js';
 
   let { onImport, onReset }: { onImport?: (names: string[]) => void; onReset?: () => void } = $props();
 
@@ -19,10 +17,25 @@
     if (files.length === 0) onImport?.([]);
     input.value = '';
   }
+
+  function cycleTheme() {
+    const next = ui.theme === 'system' ? 'dark' : ui.theme === 'dark' ? 'light' : 'system';
+    ui.theme = next;
+    localStorage.setItem('splice_theme', next);
+    applyTheme(next);
+  }
+
+  function applyTheme(t: string) {
+    if (t === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+    else if (t === 'light') document.documentElement.setAttribute('data-theme', 'light');
+    else document.documentElement.removeAttribute('data-theme');
+  }
+
+  const themeLabel = $derived(ui.theme === 'system' ? 'SYS' : ui.theme === 'dark' ? 'DARK' : 'LIGHT');
 </script>
 
 <header class="topbar">
-  <div class="topbar-brand mono-caps">CUTROOM<span class="brand-dot">·</span>EDIT</div>
+  <div class="topbar-brand mono-caps">SPLICE</div>
   <div class="topbar-actions">
     <div class="topbar-group">
       <button
@@ -41,6 +54,11 @@
     <span class="tb-div"></span>
     <button
       class="btn btn--icon"
+      data-tip="Toggle theme (system / dark / light)"
+      onclick={cycleTheme}
+    >☽ {themeLabel}</button>
+    <button
+      class="btn btn--icon"
       data-tip="Keyboard shortcuts ( ? )"
       onclick={() => { ui.shortcutsOpen = true; }}
     >?</button>
@@ -49,7 +67,7 @@
       data-tip="Reopen getting started guide"
       onclick={() => {
         ui.onboardingVisible = true;
-        localStorage.removeItem('cr_onboard');
+        localStorage.removeItem('splice_onboard');
       }}
     >GUIDE</button>
     <button class="btn btn--mono" data-tip="Import media" onclick={handleImport}>IMPORT</button>

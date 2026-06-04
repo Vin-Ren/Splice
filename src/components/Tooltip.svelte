@@ -5,41 +5,35 @@
   let text = $state('');
   let x = $state(0);
   let y = $state(0);
-  let timer = 0;
+  let currentEl: Element | null = null;
 
   onMount(() => {
     function onOver(e: MouseEvent) {
       const el = (e.target as HTMLElement).closest('[data-tip]') as HTMLElement | null;
-      if (!el) return;
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        text = el.dataset.tip ?? '';
-        x = e.clientX + 14;
-        y = e.clientY + 16;
-        visible = true;
-      }, 400) as unknown as number;
-    }
-    function onMove(e: MouseEvent) {
-      x = e.clientX + 14;
-      y = e.clientY + 16;
+      if (!el || el === currentEl) return;
+      currentEl = el;
+      const rect = el.getBoundingClientRect();
+      text = el.dataset.tip ?? '';
+      // Position below the element, centered
+      x = Math.max(4, rect.left + rect.width / 2);
+      y = rect.bottom + 6;
+      visible = true;
     }
     function onOut(e: MouseEvent) {
       const el = (e.target as HTMLElement).closest('[data-tip]');
       if (!el) return;
-      clearTimeout(timer);
+      currentEl = null;
       visible = false;
     }
     document.addEventListener('mouseover', onOver);
-    document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseout', onOut);
     return () => {
       document.removeEventListener('mouseover', onOver);
-      document.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseout', onOut);
     };
   });
 </script>
 
 {#if visible && text}
-  <div class="tooltip mono" style="left:{x}px;top:{y}px">{text}</div>
+  <div class="tooltip mono" style="left:{x}px;top:{y}px;transform:translateX(-50%)">{text}</div>
 {/if}

@@ -24,6 +24,20 @@ export interface PreviewFrame {
 
 const ZMAX = 320;
 
+function loadTheme(): 'system' | 'light' | 'dark' {
+  const v = localStorage.getItem('splice_theme');
+  if (v === 'dark' || v === 'light' || v === 'system') return v;
+  return 'system';
+}
+
+function applyTheme(t: string) {
+  if (t === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+  else if (t === 'light') document.documentElement.setAttribute('data-theme', 'light');
+  else document.documentElement.removeAttribute('data-theme');
+}
+
+applyTheme(loadTheme());
+
 // ── single mutable state object — properties are reactive via $state ──
 export const ui = $state({
   playhead: 0,
@@ -38,8 +52,12 @@ export const ui = $state({
   menu: null as MenuState | null,
   flashId: null as string | null,
   shortcutsOpen: false,
-  welcomeDone: !!localStorage.getItem('cr_welcome'),
-  onboardingVisible: !localStorage.getItem('cr_onboard'),
+  welcomeDone: !!localStorage.getItem('splice_welcome'),
+  onboardingVisible: !localStorage.getItem('splice_onboard'),
+  theme: loadTheme() as 'system' | 'light' | 'dark',
+  // resizable layout
+  timelineHVh: 38,
+  propsWidthPct: 40,
 });
 
 // ── derived values (computed functions — Svelte $derived in components) ──

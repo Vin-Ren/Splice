@@ -5,7 +5,9 @@
   import { clipDur, clipInterval, snapValue, clampToGap, formatRuler, type Clip, type Asset } from '../utils/helpers.js';
   import ClipComponent from './Clip.svelte';
 
+  const GUTTER_W = 98;
   const LANE_H = 60;
+  const VIDEO_LANE_H = 120;
   const RULER_H = 24;
   const LANE_GAP = 8;
   const LANES_PAD = 10;
@@ -17,9 +19,18 @@
     return 7200;
   }
 
-  let laneRef: HTMLDivElement;
+  let contentRef: HTMLDivElement;
   let scrollRef: HTMLDivElement;
+  let rulerRowRef: HTMLDivElement;
   let anchorRef: { time: number; clientX: number } | null = null;
+
+  // inline track rename state
+  let editingTrackId = $state<string | null>(null);
+  let editingTrackName = $state('');
+  let editInput = $state<HTMLInputElement | null>(null);
+
+  // cross-track drag hint
+  let crossTrackHint = $state<{ trackId: string; px: number } | null>(null);
 
   let dropHint = $state<{ trackId: string; px: number; compatible: boolean; suggestKind: string | null } | null>(null);
   let snapLine = $state<number | null>(null);
@@ -35,7 +46,11 @@
   );
 
   const contentW = $derived(Math.max(getTotal() * ui.zoom + 28, 400));
-  const lanesH = $derived(doc.tracks.length * LANE_H + (doc.tracks.length - 1) * LANE_GAP + LANES_PAD * 2);
+  const totalW = $derived(GUTTER_W + contentW);
+  const lanesH = $derived(
+    doc.tracks.reduce((s: number, t: { kind: string }) => s + (t.kind === 'video' ? VIDEO_LANE_H : LANE_H), 0) +
+    (doc.tracks.length - 1) * LANE_GAP + LANES_PAD * 2
+  );
 
   const ticks = $derived(() => {
     const interval = tickInterval(ui.zoom);
@@ -48,22 +63,36 @@
   const atFit = $derived(ui.zoom <= getFitZoom() + 0.001);
 
   function xToTime(clientX: number): number {
-    if (!laneRef) return 0;
-    const r = laneRef.getBoundingClientRect();
-    return Math.max(0, (clientX - r.left) / ui.zoom);
+    if (!scrollRef) return 0;
+    const r = scrollRef.getBoundingClientRect();
+    return Math.max(0, (clientX - r.left - GUTTER_W + scrollRef.scrollLeft) / ui.zoom);
   }
   function xToPx(clientX: number): number {
-    if (!laneRef) return 0;
-    const r = laneRef.getBoundingClientRect();
-    return Math.max(0, clientX - r.left);
+    if (!scrollRef) return 0;
+    const r = scrollRef.getBoundingClientRect();
+    return Math.max(0, clientX - r.left - GUTTER_W + scrollRef.scrollLeft);
+  }
+
+  // Map clientY to track id, accounting for variable row heights (video = 2×)
+  function yToTrackId(clientY: number): string | null {
+    if (!scrollRef) return null;
+    const r = scrollRef.getBoundingClientRect();
+    const relY = clientY - r.top - RULER_H + scrollRef.scrollTop;
+    let y = LANES_PAD;
+    for (const track of doc.tracks) {
+      const h = track.kind === 'video' ? VIDEO_LANE_H : LANE_H;
+      if (relY >= y && relY < y + h) return track.id;
+      y += h + LANE_GAP;
+    }
+    return null;
   }
 
   onMount(() => {
     const el = scrollRef;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver((ents) => { ui.viewportW = ents[0].contentRect.width; });
+    const ro = new ResizeObserver((ents) => { ui.viewportW = ents[0].contentRect.width - GUTTER_W; });
     ro.observe(el);
-    ui.viewportW = el.clientWidth;
+    ui.viewportW = el.clientWidth - GUTTER_W;
     return () => ro.disconnect();
   });
 
@@ -71,6 +100,9 @@
     const el = scrollRef;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      // Zoom only when cursor is over the ruler
+      const overRuler = rulerRowRef?.contains(e.target as Node);
+      if (!overRuler) return;
       if (e.shiftKey) { el.scrollLeft += (e.deltaY || e.deltaX); e.preventDefault(); return; }
       e.preventDefault();
       const factor = Math.exp(-e.deltaY * 0.0016);
@@ -87,7 +119,7 @@
     const pa = anchorRef;
     if (!pa || !scrollRef) return;
     const rect = scrollRef.getBoundingClientRect();
-    scrollRef.scrollLeft = pa.time * z - (pa.clientX - rect.left);
+    scrollRef.scrollLeft = pa.time * z - (pa.clientX - rect.left - GUTTER_W);
     anchorRef = null;
   });
 
@@ -96,7 +128,7 @@
       const rect = scrollRef.getBoundingClientRect();
       anchorRef = {
         time: ui.playhead,
-        clientX: rect.left + ui.playhead * ui.zoom - scrollRef.scrollLeft,
+        clientX: rect.left + GUTTER_W + ui.playhead * ui.zoom - scrollRef.scrollLeft,
       };
     }
     zoomTo(newZoom);
@@ -127,6 +159,11 @@
 
   function handleMoveClip(clipId: string, newStart: number) {
     dispatch({ type: 'MOVE', clipId, newStart });
+  }
+
+  function handleMoveToTrack(clipId: string, newTrackId: string, newStart: number) {
+    dispatch({ type: 'MOVE_TO_TRACK', clipId, trackId: newTrackId, t: newStart });
+    crossTrackHint = null;
   }
 
   function handleTrimClip(clipId: string, inS: number, outS: number, ts: number) {
@@ -164,13 +201,38 @@
     if (ui.zoom < fz) zoomTo(fz);
   }
 
+  function handleCrossTrackHint(hint: { trackId: string; px: number } | null) {
+    crossTrackHint = hint;
+  }
+
+  // Inline track rename
+  function startRenameTrack(track: { id: string; name: string }) {
+    editingTrackId = track.id;
+    editingTrackName = track.name;
+    // Focus the input on next tick
+    setTimeout(() => editInput?.focus(), 0);
+  }
+
+  function commitRename() {
+    if (editingTrackId && editingTrackName.trim()) {
+      dispatch({ type: 'RENAME_TRACK', id: editingTrackId, name: editingTrackName.trim().slice(0, 16) });
+    }
+    editingTrackId = null;
+  }
+
+  function cancelRename() {
+    editingTrackId = null;
+  }
+
+  function onRenameKey(e: KeyboardEvent) {
+    if (e.key === 'Enter') { e.preventDefault(); commitRename(); }
+    else if (e.key === 'Escape') { e.preventDefault(); cancelRename(); }
+  }
+
   function trackMenu(e: MouseEvent, t: { id: string; name: string; muted: boolean }) {
     e.preventDefault(); e.stopPropagation();
     openMenu(e.clientX, e.clientY, [
-      { label: 'Rename track', onClick: () => {
-        const n = window.prompt('Track name', t.name);
-        if (n != null && n.trim()) dispatch({ type: 'RENAME_TRACK', id: t.id, name: n.trim().slice(0, 12) });
-      }},
+      { label: 'Rename track', onClick: () => startRenameTrack(t) },
       { label: t.muted ? 'Unmute track' : 'Mute track', hint: 'M', onClick: () => dispatch({ type: 'TOGGLE_MUTE', id: t.id }) },
       { divider: true },
       { label: 'Add video track', onClick: () => dispatch({ type: 'ADD_TRACK', kind: 'video' }) },
@@ -275,8 +337,8 @@
         data-tip="Delete clip — ripple ( Del ) · Alt: leave gap"
       >DELETE</button>
       <span class="tl-div"></span>
-      <button class="btn btn--mono" onclick={() => dispatch({ type: 'ADD_TRACK', kind: 'video' })} data-tip="Add a video track">+ TRACK</button>
-      <button class="btn btn--mono" onclick={() => dispatch({ type: 'ADD_TRACK', kind: 'audio' })} data-tip="Add an audio track">+ AUDIO</button>
+      <button class="btn btn--mono" onclick={() => dispatch({ type: 'ADD_TRACK', kind: 'video' })} data-tip="Add a new video track">+ VIDEO TRACK</button>
+      <button class="btn btn--mono" onclick={() => dispatch({ type: 'ADD_TRACK', kind: 'audio' })} data-tip="Add a new audio track">+ AUDIO TRACK</button>
     </div>
     <div class="tl-zoom">
       <button class="btn btn--icon" onclick={() => zoomAtPlayhead(ui.zoom / 1.3)} disabled={atFit} data-tip="Zoom out ( − )">−</button>
@@ -287,132 +349,148 @@
   </div>
 
   <div class="tl-body">
-    <div class="tl-gutter">
-      <div class="gutter-ruler" style="height:{RULER_H}px"></div>
-      <div class="gutter-lanes" style="padding:{LANES_PAD}px 0;gap:{LANE_GAP}px">
-        {#each doc.tracks as track (track.id)}
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div
-            class="track-head{track.muted ? ' is-muted' : ''}"
-            style="height:{LANE_H}px"
-            oncontextmenu={(e) => trackMenu(e, track)}
-          >
-            <div class="track-head-top">
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div
-                class="track-name mono-caps"
-                data-tip="Double-click to rename · right-click for options"
-                ondblclick={() => {
-                  const n = window.prompt('Track name', track.name);
-                  if (n != null && n.trim()) dispatch({ type: 'RENAME_TRACK', id: track.id, name: n.trim().slice(0, 12) });
-                }}
-              >{track.name}</div>
-              <span class="track-kind mono{track.kind === 'audio' ? ' is-aud' : ''}">
-                {track.kind === 'audio' ? 'AUD' : 'VID'}
-              </span>
-            </div>
-            <div class="track-ctl">
-              <button
-                class="th-btn{track.muted ? ' is-on' : ''}"
-                data-tip={track.muted ? 'Unmute track' : 'Mute track'}
-                onclick={() => dispatch({ type: 'TOGGLE_MUTE', id: track.id })}
-              >M</button>
-              <button
-                class="th-btn th-del"
-                data-tip="Remove track"
-                disabled={doc.tracks.length <= 1}
-                onclick={() => dispatch({ type: 'REMOVE_TRACK', id: track.id })}
-              >×</button>
-            </div>
-          </div>
-        {/each}
-      </div>
-    </div>
-
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="tl-scroll" bind:this={scrollRef}>
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="tl-content{ui.bladeMode ? ' is-blade' : ''}"
-        style="width:{contentW}px; min-height:{RULER_H + lanesH}px"
-        bind:this={laneRef}
+        style="width:{totalW}px"
+        bind:this={contentRef}
         oncontextmenu={bgMenu}
       >
-        <!-- ruler -->
+        <!-- sticky ruler row -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="tl-ruler" style="height:{RULER_H}px" onmousedown={startSeek}>
-          {#each ticks() as t (t)}
-            <div class="tick" style="left:{t * ui.zoom}px">
-              <span class="tick-label mono">{formatRuler(t)}</span>
-            </div>
-          {/each}
+        <div class="tl-ruler-row" bind:this={rulerRowRef}>
+          <div class="tl-gutter-corner"></div>
+          <div class="tl-ruler" style="height:{RULER_H}px" onmousedown={startSeek}>
+            {#each ticks() as t (t)}
+              <div class="tick" style="left:{t * ui.zoom}px">
+                <span class="tick-label mono">{formatRuler(t)}</span>
+              </div>
+            {/each}
+          </div>
         </div>
 
-        <!-- lanes -->
-        <div class="tl-lanes" style="padding:{LANES_PAD}px 0;gap:{LANE_GAP}px">
+        <!-- track rows -->
+        <div class="tl-tracks" style="padding:{LANES_PAD}px 0;gap:{LANE_GAP}px">
           {#each doc.tracks as track (track.id)}
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div
-              class="tl-lane{track.muted ? ' is-muted' : ''}"
-              style="height:{LANE_H}px"
-              onmousedown={startSeek}
-              ondragover={(e) => onLaneDragOver(e, track.id, track.kind)}
-              ondragleave={onLaneDragLeave}
-              ondrop={(e) => onLaneDrop(e, track.id, track.kind)}
-            >
-              {#each sortedClips.filter((c: Clip) => c.trackId === track.id) as clip (clip.id)}
-                <ClipComponent
-                  {clip}
-                  asset={assetMap[clip.sourceId] ?? null}
-                  selected={clip.id === doc.selectedClipId}
-                  trackKind={track.kind}
-                  otherClips={doc.clips.filter((c: Clip) => c.trackId === track.id)}
-                  onSelect={handleSelectClip}
-                  onMove={handleMoveClip}
-                  onTrim={handleTrimClip}
-                  onTrimStart={handleTrimStart}
-                  onTrimEnd={handleTrimEnd}
-                  onBeginDrag={handleBeginDrag}
-                  onSplit={handleSplit}
-                  onDuplicate={handleDuplicate}
-                  onDelete={handleDelete}
-                  {xToTime}
-                  targets={laneTargets(track.id, clip.id)}
-                />
-              {/each}
-
-              {#if dropHint && dropHint.trackId === track.id && dropHint.compatible}
-                <div class="drop-hint" style="left:{dropHint.px}px"></div>
-              {/if}
-              {#if dropHint && dropHint.trackId === track.id && !dropHint.compatible}
-                <div class="lane-incompat-hint">
-                  <span class="mono">↓ CREATES NEW {(dropHint.suggestKind || '').toUpperCase()} TRACK</span>
+            <div class="tl-track-row" style="height:{track.kind === 'video' ? VIDEO_LANE_H : LANE_H}px">
+              <!-- track header (sticky left) -->
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div
+                class="track-head{track.muted ? ' is-muted' : ''}"
+                oncontextmenu={(e) => trackMenu(e, track)}
+              >
+                <div class="track-head-top">
+                  {#if editingTrackId === track.id}
+                    <input
+                      class="track-name-input mono"
+                      bind:this={editInput}
+                      bind:value={editingTrackName}
+                      onblur={commitRename}
+                      onkeydown={onRenameKey}
+                      maxlength={16}
+                    />
+                  {:else}
+                    <!-- svelte-ignore a11y_no_static_element_interactions -->
+                    <div
+                      class="track-name mono-caps"
+                      data-tip="Double-click to rename · right-click for options"
+                      ondblclick={() => startRenameTrack(track)}
+                    >{track.name}</div>
+                  {/if}
+                  <span class="track-kind mono{track.kind === 'audio' ? ' is-aud' : ''}">
+                    {track.kind === 'audio' ? 'AUD' : 'VID'}
+                  </span>
                 </div>
-              {/if}
+                <div class="track-ctl">
+                  <button
+                    class="th-btn{track.muted ? ' is-on' : ''}"
+                    data-tip={track.muted ? 'Unmute track' : 'Mute track'}
+                    onclick={() => dispatch({ type: 'TOGGLE_MUTE', id: track.id })}
+                  >M</button>
+                  <button
+                    class="th-btn th-del"
+                    data-tip="Remove track"
+                    disabled={doc.tracks.length <= 1}
+                    onclick={() => dispatch({ type: 'REMOVE_TRACK', id: track.id })}
+                  >×</button>
+                </div>
+              </div>
+
+              <!-- lane -->
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div
+                class="tl-lane{track.muted ? ' is-muted' : ''}{crossTrackHint?.trackId === track.id ? ' is-cross-target' : ''}"
+                onmousedown={startSeek}
+                ondragover={(e) => onLaneDragOver(e, track.id, track.kind)}
+                ondragleave={onLaneDragLeave}
+                ondrop={(e) => onLaneDrop(e, track.id, track.kind)}
+              >
+                {#each sortedClips.filter((c: Clip) => c.trackId === track.id) as clip (clip.id)}
+                  <ClipComponent
+                    {clip}
+                    asset={assetMap[clip.sourceId] ?? null}
+                    selected={clip.id === doc.selectedClipId}
+                    trackKind={track.kind}
+                    otherClips={doc.clips.filter((c: Clip) => c.trackId === track.id)}
+                    onSelect={handleSelectClip}
+                    onMove={handleMoveClip}
+                    onMoveToTrack={handleMoveToTrack}
+                    onTrim={handleTrimClip}
+                    onTrimStart={handleTrimStart}
+                    onTrimEnd={handleTrimEnd}
+                    onBeginDrag={handleBeginDrag}
+                    onSplit={handleSplit}
+                    onDuplicate={handleDuplicate}
+                    onDelete={handleDelete}
+                    onCrossTrackHint={handleCrossTrackHint}
+                    {xToTime}
+                    {yToTrackId}
+                    targets={laneTargets(track.id, clip.id)}
+                  />
+                {/each}
+
+                {#if dropHint && dropHint.trackId === track.id && dropHint.compatible}
+                  <div class="drop-hint" style="left:{dropHint.px}px"></div>
+                {/if}
+                {#if dropHint && dropHint.trackId === track.id && !dropHint.compatible}
+                  <div class="lane-incompat-hint">
+                    <span class="mono">↓ CREATES NEW {(dropHint.suggestKind || '').toUpperCase()} TRACK</span>
+                  </div>
+                {/if}
+                {#if crossTrackHint?.trackId === track.id}
+                  <div class="cross-track-hint" style="left:{crossTrackHint.px}px"></div>
+                {/if}
+              </div>
             </div>
           {/each}
         </div>
 
-        <!-- new track drop zone -->
-        <div
-          class="tl-new-track-zone{newTrackHint ? ' is-hinted' : ''}"
-          ondragover={onNewTrackDragOver}
-          ondragleave={onNewTrackDragLeave}
-          ondrop={onNewTrackDrop}
-        >
-          <div class="tl-new-track-label mono">
-            {newTrackHint ? `+ CREATE NEW ${newTrackHint.toUpperCase()} TRACK` : '+ DROP HERE TO CREATE A NEW TRACK'}
+        <!-- new track drop zone row -->
+        <div class="tl-new-track-zone-row">
+          <div class="tl-gutter-corner tl-gutter-corner--bottom"></div>
+          <div
+            class="tl-new-track-zone{newTrackHint ? ' is-hinted' : ''}"
+            ondragover={onNewTrackDragOver}
+            ondragleave={onNewTrackDragLeave}
+            ondrop={onNewTrackDrop}
+          >
+            <div class="tl-new-track-label mono">
+              {newTrackHint ? `+ CREATE NEW ${newTrackHint.toUpperCase()} TRACK` : '+ DROP HERE TO CREATE A NEW TRACK'}
+            </div>
           </div>
         </div>
 
         <!-- playhead -->
-        <div class="playhead" style="left:{ui.playhead * ui.zoom}px">
+        <div class="playhead" style="left:{GUTTER_W + ui.playhead * ui.zoom}px">
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="playhead-grip" onmousedown={(e) => { e.stopPropagation(); startSeek(e); }}></div>
           <div class="playhead-line"></div>
         </div>
 
         {#if snapLine != null}
-          <div class="snap-guide" style="left:{snapLine}px"></div>
+          <div class="snap-guide" style="left:{GUTTER_W + snapLine}px"></div>
         {/if}
       </div>
     </div>

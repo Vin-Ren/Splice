@@ -139,14 +139,87 @@
     rafId = requestAnimationFrame((now) => { lastNow = now; tick(now); });
     return () => cancelAnimationFrame(rafId);
   });
+
+  // ── Resizable dividers ──
+  // Timeline height (px from bottom) — drag the horizontal divider
+  let tlHPx = $state(Math.round(window.innerHeight * 0.38));
+  // Props width fraction — drag the vertical divider between props and preview
+  let propsFrac = $state(0.4);
+  let appRef: HTMLDivElement;
+
+  function startResizeTimeline(e: MouseEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = tlHPx;
+    const move = (ev: MouseEvent) => {
+      const newH = Math.max(100, Math.min(window.innerHeight - 200, startH + (startY - ev.clientY)));
+      tlHPx = newH;
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  }
+
+  function startResizeProps(e: MouseEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startFrac = propsFrac;
+    const move = (ev: MouseEvent) => {
+      if (!appRef) return;
+      const appW = appRef.getBoundingClientRect().width - ui.railWidth - (ui.railOpen ? 0 : 30);
+      const dx = ev.clientX - startX;
+      const newFrac = Math.max(0.15, Math.min(0.85, startFrac + dx / appW));
+      propsFrac = newFrac;
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  }
+
+  const gridCols = $derived(
+    ui.railOpen
+      ? `${ui.railWidth}px ${propsFrac * 100}fr 8px ${(1 - propsFrac) * 100}fr`
+      : `30px ${propsFrac * 100}fr 8px ${(1 - propsFrac) * 100}fr`
+  );
 </script>
 
-<div class="app {ui.railOpen ? 'rail-open' : 'rail-closed'}" style="--rail-w:{ui.railWidth}px">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  class="app"
+  bind:this={appRef}
+  style="--grid-cols:{gridCols};--tl-h:{tlHPx}px"
+>
   <Tooltip />
   <LeftRail onImport={handleImport} />
   <Topbar onImport={handleImport} onReset={handleReset} />
   <Properties />
+
+  <!-- Vertical divider between props and preview -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div
+    class="resize-handle resize-handle--v"
+    role="separator"
+    aria-label="Resize properties/preview"
+    onmousedown={startResizeProps}
+  ></div>
+
   <Preview />
+  <!-- Horizontal divider between top and timeline -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div
+    class="resize-handle resize-handle--h"
+    role="separator"
+    aria-label="Resize timeline height"
+    onmousedown={startResizeTimeline}
+  ></div>
   <Timeline />
   <ContextMenu />
   <WelcomeDialog />

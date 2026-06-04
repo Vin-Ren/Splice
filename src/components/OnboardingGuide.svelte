@@ -12,7 +12,7 @@
 
   function dismiss() {
     ui.onboardingVisible = false;
-    localStorage.setItem('cr_onboard', '1');
+    localStorage.setItem('splice_onboard', '1');
   }
 
   function next() {

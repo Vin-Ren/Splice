@@ -7,7 +7,7 @@ import {
 export type { Doc, Clip, Track, Asset };
 
 const SCHEMA_VERSION = 1;
-const STORAGE_KEY = 'cutroom.doc.v1';
+const STORAGE_KEY = 'splice.doc.v1';
 
 export const INITIAL_DOC: Doc = {
   clips: INITIAL_CLIPS,
@@ -69,10 +69,19 @@ function docReducer(doc: Doc, a: Action): Doc {
       }
       return { ...doc, clips: next, selectedClipId: null };
     }
+    case 'MOVE_TO_TRACK': {
+      const c = clips.find((x) => x.id === a.clipId);
+      if (!c) return doc;
+      const dur = clipDur(c);
+      const others = clips.filter((x) => x.trackId === a.trackId && x.id !== c.id).map(clipInterval);
+      const start = clampToGap(Math.max(0, a.t ?? c.trackStart), dur, others);
+      return { ...doc, clips: clips.map((x) => x.id === a.clipId ? { ...x, trackId: a.trackId!, trackStart: start } : x) };
+    }
     case 'CREATE_TRACK_AND_DROP': {
       const trackId = a.trackId || uid('t');
       const kindLabel = a.kind === 'audio' ? 'Audio' : 'Video';
-      const newTrack: Track = { id: trackId, name: kindLabel + ' ' + (tracks.length + 1), muted: false, kind: a.kind! };
+      const sameKind = tracks.filter((t) => t.kind === a.kind).length;
+      const newTrack: Track = { id: trackId, name: kindLabel + ' ' + (sameKind + 1), muted: false, kind: a.kind! };
       const start = clampToGap(Math.max(0, a.t!), a.asset!.duration, []);
       const nc: Clip = { id: a.id || uid('c'), sourceId: a.asset!.id, in: 0, out: a.asset!.duration, speed: 1, gain: 1, trackStart: start, trackId };
       return { ...doc, tracks: [...tracks, newTrack], clips: [...clips, nc], selectedClipId: nc.id };
@@ -114,7 +123,10 @@ function docReducer(doc: Doc, a: Action): Doc {
         return { ...c, out: no };
       }) };
     case 'ADD_TRACK': {
-      const n: Track = { id: uid('t'), name: 'Track ' + (tracks.length + 1), muted: false, kind: a.kind || 'video' };
+      const kind = a.kind || 'video';
+      const kindLabel = kind === 'audio' ? 'Audio' : 'Video';
+      const sameKind = tracks.filter((t) => t.kind === kind).length;
+      const n: Track = { id: uid('t'), name: kindLabel + ' ' + (sameKind + 1), muted: false, kind };
       return { ...doc, tracks: [...tracks, n] };
     }
     case 'REMOVE_TRACK': {
@@ -138,8 +150,12 @@ function loadDoc(): Doc {
     if (!raw) return INITIAL_DOC;
     const parsed = JSON.parse(raw);
     if (parsed.schemaVersion !== SCHEMA_VERSION) return INITIAL_DOC;
-    const { clips, tracks, selectedClipId } = parsed;
+    let { clips, tracks, selectedClipId } = parsed;
     if (!Array.isArray(clips) || !Array.isArray(tracks)) return INITIAL_DOC;
+    // Deduplicate tracks (can accumulate when uid counter resets across reloads)
+    const seenIds = new Set<string>();
+    tracks = tracks.filter((t: Track) => { if (seenIds.has(t.id)) return false; seenIds.add(t.id); return true; });
+    clips = clips.filter((c: Clip) => seenIds.has(c.trackId));
     return { clips, tracks, selectedClipId: selectedClipId ?? null };
   } catch {
     return INITIAL_DOC;
