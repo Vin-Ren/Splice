@@ -1,11 +1,9 @@
 /**
  * EngineCore — dedicated Web Worker (preview playback).
  *
- * Decodes + composites the timeline onto a transferred OffscreenCanvas using the
- * SAME mediabunny path as the exporter (`VideoSampleSink` + 2D canvas with
- * object-fit:contain letterboxing), so the preview matches the exported file. This
- * replaces the old hand-rolled `VideoDecoder` pool + WebGL compositor + eager
- * full-file sample extraction (which held every encoded packet in RAM).
+ * Decodes + composites the timeline onto a transferred OffscreenCanvas via the same
+ * mediabunny path as the exporter (VideoSampleSink + 2D canvas, contain-letterboxed),
+ * so the preview matches the exported file.
  *
  * Message protocol (Main → Worker):
  *   { type: 'init',             canvas: OffscreenCanvas }

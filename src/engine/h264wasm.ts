@@ -1,21 +1,11 @@
 /**
  * h264wasm — software H.264 encoder (openh264, via h264-mp4-encoder).
  *
- * WHY: Many Chromium builds (notably Linux/headless, and the user's environment)
- * ship NO H.264/AVC *encoder* for WebCodecs, so mediabunny can only re-encode to
- * WebM (VP9/Opus) — which WhatsApp and many apps reject. This wraps a pure-WASM
- * openh264 encoder so we can produce a genuine H.264 stream on ANY browser, with
- * NO native encoder and NO ffmpeg. It encodes frame-by-frame (streaming), so it
- * never holds the whole uncompressed video in memory.
- *
- * The package ships an awkward "var HME = …" webpack-global web build, so instead
- * of importing it as a module we inject it as a classic <script> (its URL comes
- * from Vite's `?url`, and the WASM is base64-inlined in that file, so there's
- * nothing else to serve). It then exposes `window.HME.createH264MP4Encoder`.
- *
- * It outputs a complete *video-only* MP4 (openh264 + a tiny built-in muxer). The
- * caller (Exporter) demuxes those H.264 packets with mediabunny and re-muxes them
- * alongside an AAC audio track — so the encode happens exactly once.
+ * Produces a genuine H.264 stream on browsers with no native AVC encoder, frame by
+ * frame (never holding the whole uncompressed video). The package's web build is an
+ * awkward "var HME = …" webpack global, so we inject it as a classic <script> (URL via
+ * Vite `?url`; the WASM is base64-inlined). It outputs a video-only MP4 that the caller
+ * re-muxes with mediabunny to attach audio.
  */
 
 // Vite returns just the asset URL here; the 1.7 MB script itself is only fetched

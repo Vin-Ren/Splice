@@ -1,19 +1,10 @@
 /**
- * avcFix — repair Firefox's broken WebCodecs H.264 (avc1) output.
+ * avcFix — repair Firefox's malformed WebCodecs H.264 output.
  *
- * Firefox's VideoEncoder emits an `avcC` decoder description in which every SPS and
- * PPS has its leading NAL-header byte DUPLICATED (e.g. `67 67 64 …` instead of
- * `67 64 …`, `68 68 …` instead of `68 …`). That desyncs the parameter-set ids, so
- * decoders/ffmpeg report "sps_id out of range" and players (QuickTime, WhatsApp)
- * reject the file. See research: this is reproducible across every H.264 profile.
- *
- * The encoded slices themselves are fine — only the avcC is malformed — so we can
- * fix it losslessly: let Firefox encode FAST natively, then stream-copy the packets
- * into a fresh MP4 with a corrected avcC. This keeps native encoder speed (~200 fps)
- * instead of falling back to the ~8 fps software encoder.
- *
- * The repair is gated on actually detecting the defect, so it's a no-op (apart from a
- * cheap header parse) on Chrome/Safari output, and safe to run on any MP4.
+ * Firefox writes an `avcC` where each SPS/PPS has a DUPLICATED leading NAL-header byte
+ * (`67 67 …`/`68 68 …`), desyncing the parameter-set ids ("sps_id out of range") so
+ * players reject the file. The slices are fine, so we rebuild the avcC and stream-copy
+ * (no re-encode). Defect-gated, so it's a no-op on correct files from other browsers.
  */
 import {
   Input, BlobSource, ALL_FORMATS, EncodedPacketSink,

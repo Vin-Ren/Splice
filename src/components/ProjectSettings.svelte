@@ -6,7 +6,7 @@
   } from '../state/document.svelte.js';
   import type { ExportResolution } from '../state/ui.svelte.js';
 
-  let fileInput: HTMLInputElement;
+  let fileInput = $state<HTMLInputElement>();
   let importError = $state('');
 
   const resolutions: { value: ExportResolution; label: string }[] = [

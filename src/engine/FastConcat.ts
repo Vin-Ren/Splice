@@ -1,16 +1,11 @@
 /**
  * FastConcat — no-reencode export fast path (stream copy / remux).
  *
- * When the timeline is a simple back-to-back sequence of clips whose sources share
- * the same codec + dimensions, we can produce the output by COPYING encoded packets
- * straight from the sources into a new container — no decode, no re-encode. This is
- * dramatically faster AND lossless, and crucially it preserves the source codec, so
- * an H.264/AAC source yields a real H.264/AAC MP4 even on browsers that can't ENCODE
- * H.264 (the reason the normal exporter falls back to WebM, which WhatsApp rejects).
- *
- * Anything outside the supported shape (compositing, speed changes, scaling, gaps,
- * mixed codecs, separate audio tracks, non-keyframe trims) is reported ineligible so
- * the caller can fall back to the full re-encode exporter (Exporter.ts).
+ * For a back-to-back sequence of clips sharing codec + dimensions, copies encoded
+ * packets straight into a new container — no decode/encode: fast, lossless, and keeps
+ * the source codec (so H.264 sources export as real MP4 even without an H.264 encoder).
+ * Anything outside that shape (compositing, speed, scaling, gaps, mixed codecs,
+ * separate audio, non-keyframe trims) is reported ineligible to fall back to Exporter.
  */
 import {
   Input, BlobSource, ALL_FORMATS,
