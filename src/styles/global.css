@@ -110,11 +110,18 @@ body {
   writing-mode: vertical-rl; text-transform: uppercase;
 }
 .rail-head {
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; flex-direction: column; gap: 8px;
   padding: 12px 10px; border-bottom: 2px solid var(--ink); flex: 0 0 auto;
 }
-.rail-head-actions { display: flex; gap: 6px; align-items: center; }
-.rail-head .btn--mono { padding: 5px 7px; }
+.rail-head-title { display: flex; align-items: center; justify-content: space-between; }
+.rail-count {
+  font-family: var(--mono); font-size: 9px; color: var(--bg); background: var(--ink);
+  padding: 0 4px; margin-left: 4px; border-radius: 0;
+}
+/* Action buttons share the row width so they don't crowd at narrow rail widths. */
+.rail-head-actions { display: flex; gap: 6px; align-items: stretch; }
+.rail-head-actions .btn { flex: 1 1 auto; padding: 6px 7px; text-align: center; justify-content: center; }
+.rail-head-import { flex: 2 1 auto !important; }
 .rail-list { flex: 1 1 auto; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
 .rail-empty {
   color: var(--muted); font-family: var(--mono); font-size: 10.5px;
@@ -128,6 +135,21 @@ body {
 .asset-row:hover { background: var(--hover); }
 .asset-row.is-active { background: var(--ink); color: var(--bg); }
 .asset-row:active { cursor: grabbing; }
+/* Assets that need (re)binding — offline/unsupported — get a loud red accent. */
+.asset-row--missing { border-color: var(--danger); box-shadow: inset 3px 0 0 var(--danger); }
+.asset-row--missing .asset-thumb { border-color: var(--danger); }
+.asset-sub--missing { color: var(--danger); }
+.asset-row.is-active .asset-sub--missing { color: var(--danger); }
+.asset-badge {
+  position: absolute; right: 3px; bottom: 2px;
+  display: flex; align-items: center; justify-content: center;
+}
+.asset-badge--missing {
+  width: 9px; height: 9px; border-radius: 50%;
+  background: var(--danger); border: 1.5px solid var(--bg);
+  box-shadow: 0 0 0 1px var(--danger);
+}
+.asset-badge--loading { font-size: 8px; color: var(--muted); font-family: var(--mono); }
 .asset-thumb {
   flex: 0 0 38px; width: 38px; border: 2px solid var(--ink);
   position: relative; align-self: stretch; min-height: 38px;
@@ -150,6 +172,20 @@ body {
 }
 .asset-sub { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-top: 3px; }
 .asset-row.is-active .asset-sub { color: var(--muted); }
+/* RELINK action on offline assets — always visible (it's the primary fix action). */
+.asset-relink {
+  flex: 0 0 auto; align-self: center; height: 20px; padding: 0 6px;
+  font-family: var(--mono); font-size: 9px; letter-spacing: .06em; cursor: pointer;
+  border: 2px solid var(--danger); background: transparent; color: var(--danger);
+}
+.asset-relink:hover { background: var(--danger); color: var(--bg); }
+.asset-row.is-active .asset-relink { border-color: var(--bg); color: var(--bg); }
+.asset-row.is-active .asset-relink:hover { background: var(--bg); color: var(--ink); }
+.asset-remove { flex: 0 0 auto; align-self: center; height: 20px; opacity: 0; transition: opacity .08s; }
+.asset-row:hover .asset-remove { opacity: 1; }
+.asset-remove:hover { background: var(--danger); color: var(--bg); border-color: var(--danger); }
+.asset-row.is-active .asset-remove { color: var(--bg); border-color: var(--bg); background: transparent; }
+.asset-row.is-active .asset-remove:hover { background: var(--danger); border-color: var(--danger); }
 .rail-dropzone {
   position: absolute; inset: 6px; border: 2px dashed var(--ink);
   background: rgba(244,242,238,.92); display: flex; align-items: center; justify-content: center;
@@ -163,8 +199,54 @@ body {
   display: flex; align-items: center; justify-content: space-between;
   padding: 0 16px;
 }
-.topbar-brand { font-size: 13px; letter-spacing: .14em; }
+.topbar-brand { font-size: 13px; letter-spacing: .14em; flex: 0 0 auto; }
 .brand-dot { color: var(--muted); margin: 0 2px; }
+/* Project chip + switcher dropdown; pushes the action cluster to the right. */
+.topbar-project-wrap { position: relative; margin-right: auto; margin-left: 14px; }
+.topbar-project {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; letter-spacing: .02em;
+  max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: transparent; border: 2px solid transparent; color: var(--ink);
+  padding: 4px 8px; cursor: pointer;
+}
+.topbar-project:hover, .topbar-project.is-open { border-color: var(--divider); background: var(--hover); }
+.proj-caret { font-size: 9px; color: var(--muted); flex: 0 0 auto; }
+
+.proj-backdrop { position: fixed; inset: 0; z-index: 1190; background: transparent; }
+.proj-dropdown {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 1200;
+  width: 260px; max-height: 60vh; overflow-y: auto;
+  background: var(--surface); border: 2px solid var(--ink);
+  display: flex; flex-direction: column;
+}
+.proj-dd-head {
+  font-size: 9px; letter-spacing: .12em; color: var(--muted);
+  padding: 8px 10px 6px; border-bottom: 1px solid var(--divider);
+}
+.proj-list { display: flex; flex-direction: column; padding: 4px; gap: 2px; }
+.proj-item { display: flex; align-items: stretch; gap: 4px; }
+.proj-open {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  background: transparent; border: 2px solid transparent; color: var(--ink);
+  padding: 5px 7px; cursor: pointer; text-align: left;
+}
+.proj-open:hover { background: var(--hover); border-color: var(--divider); }
+.proj-item.is-current .proj-open { border-color: var(--ink); background: var(--hover); }
+.proj-name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-date { font-size: 9px; color: var(--muted); flex: 0 0 auto; }
+.proj-del {
+  flex: 0 0 auto; width: 22px; font-family: var(--mono); font-size: 12px; line-height: 1;
+  background: transparent; border: 2px solid var(--divider); color: var(--muted); cursor: pointer;
+}
+.proj-del:hover { background: var(--danger); border-color: var(--danger); color: var(--bg); }
+.proj-del:disabled { opacity: .3; cursor: default; }
+.proj-del:disabled:hover { background: transparent; border-color: var(--divider); color: var(--muted); }
+.proj-new {
+  margin: 4px; padding: 7px; cursor: pointer; text-align: center;
+  background: var(--ink); color: var(--bg); border: 2px solid var(--ink); font-size: 11px; letter-spacing: .06em;
+}
+.proj-new:hover { background: var(--surface); color: var(--ink); }
 .topbar-actions { display: flex; gap: 8px; align-items: center; }
 .topbar-group { display: flex; gap: 6px; }
 .tb-div { width: 1px; height: 22px; background: var(--divider); margin: 0 2px; }
@@ -227,6 +309,7 @@ body {
   position: relative; display: flex; align-items: center; justify-content: center; min-height: 0;
 }
 .comp-canvas { max-width: 100%; max-height: 100%; display: block; object-fit: contain; }
+.image-overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .canvas-tag {
   position: absolute; left: 8px; bottom: 7px; color: #8a8a8a;
   font-size: 10px; letter-spacing: .1em;
@@ -238,6 +321,10 @@ body {
 .transport { flex: 0 0 auto; padding: 10px 16px 14px; background: var(--surface); border-top: 2px solid var(--ink); }
 .transport-controls { display: flex; align-items: center; gap: 7px; }
 .transport-tc { margin-left: auto; font-size: 13px; letter-spacing: .04em; }
+.speed-select {
+  font-size: 11px; padding: 3px 4px; border: 2px solid var(--ink);
+  background: var(--surface); color: var(--ink); border-radius: 0; cursor: pointer;
+}
 .tc-sep { color: var(--muted); margin: 0 2px; }
 .scrub { position: relative; height: 16px; margin-top: 11px; cursor: pointer; display: flex; align-items: center; }
 .scrub-track { position: absolute; left: 0; right: 0; height: 1px; background: var(--ink); }
@@ -245,7 +332,7 @@ body {
 
 /* ── AUDIO METER ── */
 .audio-meter {
-  flex: 0 0 20px; display: flex; gap: 3px; flex-direction: row;
+  flex: 0 0 48px; display: flex; gap: 3px; flex-direction: row;
   padding: 0; align-items: stretch;
 }
 .meter-ch { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
@@ -254,9 +341,23 @@ body {
   flex: 1; position: relative; background: var(--hover); overflow: hidden;
   border: 1px solid var(--divider); min-height: 20px;
 }
-.meter-fill { position: absolute; bottom: 0; left: 0; right: 0; transition: height .05s linear; }
+.meter-fill { position: absolute; bottom: 0; left: 0; right: 0; transition: height .05s linear; z-index: 1; }
 .meter-peak-hold {
-  position: absolute; left: 0; right: 0; height: 2px; transition: bottom .04s linear;
+  position: absolute; left: 0; right: 0; height: 2px; transition: bottom .04s linear; z-index: 2;
+}
+/* Faint reference lines at each dB tick, behind the fill. */
+.meter-gridline {
+  position: absolute; left: 0; right: 0; height: 1px; z-index: 0;
+  background: var(--divider); opacity: .5; pointer-events: none;
+}
+/* dBFS scale column (labels) to the left of the L/R meters. */
+.meter-scale { display: flex; flex-direction: column; gap: 2px; flex: 0 0 17px; }
+/* Transparent 1px border so the content box height matches .meter-track (which has a
+   real 1px border) — keeps the labels aligned with the gridlines in each channel. */
+.meter-scale-track { flex: 1; position: relative; min-height: 20px; border: 1px solid transparent; }
+.meter-tick {
+  position: absolute; right: 0; bottom: 0;
+  font-size: 7px; line-height: 1; color: var(--muted); white-space: nowrap;
 }
 
 /* ── TIMELINE ── */
@@ -275,7 +376,9 @@ body {
 
 .tl-body { flex: 1 1 auto; overflow: hidden; min-height: 0; }
 .tl-scroll { width: 100%; height: 100%; overflow: auto; }
-.tl-content { position: relative; display: flex; flex-direction: column; }
+/* min-width:100% so the track grid always spans the full viewport even when the
+   timeline is shorter than the screen (otherwise the lanes stop mid-screen). */
+.tl-content { position: relative; display: flex; flex-direction: column; min-width: 100%; box-sizing: border-box; }
 
 /* ── sticky ruler row ── */
 .tl-ruler-row {
@@ -284,7 +387,7 @@ body {
 }
 .tl-gutter-corner {
   flex: 0 0 98px; width: 98px; height: 24px;
-  position: sticky; left: 0; z-index: 5;
+  position: sticky; left: 0; z-index: 8;
   background: var(--surface); border-right: 2px solid var(--ink);
 }
 .tl-gutter-corner--bottom {
@@ -297,7 +400,10 @@ body {
 .tl-track-row { display: flex; min-height: 0; }
 .track-head {
   flex: 0 0 98px; width: 98px;
-  position: sticky; left: 0; z-index: 3;
+  /* z-index above the playhead (6) so a scrolled playhead is hidden behind the
+     track metadata column instead of bleeding through it. The ruler gutter-corner
+     (8) sits above this for the top-left vertical-scroll overlap. */
+  position: sticky; left: 0; z-index: 7;
   border: 2px solid var(--ink); background: var(--surface);
   display: flex; flex-direction: column; justify-content: space-between;
   padding: 5px 6px; box-sizing: border-box; height: 100%;

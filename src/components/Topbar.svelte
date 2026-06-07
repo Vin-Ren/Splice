@@ -1,10 +1,61 @@
 <script lang="ts">
-  import { dispatch, canUndo, canRedo } from '../state/document.svelte.js';
-  import { ui } from '../state/ui.svelte.js';
+  import {
+    dispatch, canUndo, canRedo,
+    project, listProjects, openProject, deleteProject,
+    type ProjectRegistryEntry,
+  } from '../state/document.svelte.js';
+  import { ui, askConfirm } from '../state/ui.svelte.js';
 
-  let { onImport, onReset }: { onImport?: (names: string[]) => void; onReset?: () => void } = $props();
+  let {
+    onImport, onReset, onExport, onNewProject, onProjectSettings,
+  }: {
+    onImport?: (files: File[]) => void;
+    onReset?: () => void;
+    onExport?: () => void;
+    onNewProject?: () => void;
+    onProjectSettings?: () => void;
+  } = $props();
 
   let fileInput: HTMLInputElement;
+
+  // ── Project switcher dropdown ──
+  let switcherOpen = $state(false);
+  let projects = $state<ProjectRegistryEntry[]>([]);
+
+  function refreshProjects() {
+    const list = listProjects();
+    // Always include the active project, even if its registry entry isn't written yet.
+    if (!list.some((p) => p.id === project.id)) {
+      list.unshift({ id: project.id, name: project.name, updatedAt: Date.now() });
+    }
+    projects = list;
+  }
+
+  function toggleSwitcher() {
+    switcherOpen = !switcherOpen;
+    if (switcherOpen) refreshProjects();
+  }
+
+  function switchTo(id: string) {
+    switcherOpen = false;
+    openProject(id);
+  }
+
+  async function removeProject(e: MouseEvent, p: ProjectRegistryEntry) {
+    e.stopPropagation();
+    const ok = await askConfirm(
+      `Delete project "${p.name}"?\n\nThis permanently removes its timeline and asset list. Media files on disk are untouched.`,
+      { title: 'Delete project', confirmLabel: 'DELETE', danger: true },
+    );
+    if (!ok) return;
+    deleteProject(p.id);
+    refreshProjects();
+  }
+
+  function fmtDate(ts: number): string {
+    try { return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); }
+    catch { return ''; }
+  }
 
   function handleImport() {
     fileInput?.click();
@@ -13,9 +64,13 @@
   function handleFiles(e: Event) {
     const input = e.target as HTMLInputElement;
     const files = Array.from(input.files ?? []);
-    onImport?.(files.map((f) => f.name));
-    if (files.length === 0) onImport?.([]);
+    if (files.length) onImport?.(files);
     input.value = '';
+  }
+
+  function handleExport() {
+    if (ui.exportJob?.status === 'running') return; // already exporting
+    onExport?.();
   }
 
   function cycleTheme() {
@@ -36,7 +91,46 @@
 
 <header class="topbar">
   <div class="topbar-brand mono-caps">SPLICE</div>
+  <div class="topbar-project-wrap">
+    <button
+      class="topbar-project mono{switcherOpen ? ' is-open' : ''}"
+      onclick={toggleSwitcher}
+      data-tip="Switch project"
+      title={project.name}
+    >{project.name} <span class="proj-caret">▾</span></button>
+
+    {#if switcherOpen}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="proj-backdrop" onclick={() => { switcherOpen = false; }}></div>
+      <div class="proj-dropdown">
+        <div class="proj-dd-head mono">PROJECTS</div>
+        <div class="proj-list">
+          {#each projects as p (p.id)}
+            <div class="proj-item{p.id === project.id ? ' is-current' : ''}">
+              <button class="proj-open" onclick={() => switchTo(p.id)} title={p.name}>
+                <span class="proj-name">{p.name}</span>
+                <span class="proj-date mono">{p.id === project.id ? 'current' : fmtDate(p.updatedAt)}</span>
+              </button>
+              <button
+                class="proj-del"
+                data-tip="Delete project"
+                disabled={p.id === project.id && projects.length === 1}
+                onclick={(e) => removeProject(e, p)}
+              >×</button>
+            </div>
+          {/each}
+        </div>
+        <button class="proj-new mono" onclick={() => { switcherOpen = false; onNewProject?.(); }}>+ NEW PROJECT</button>
+      </div>
+    {/if}
+  </div>
   <div class="topbar-actions">
+    <div class="topbar-group">
+      <button class="btn btn--mono" data-tip="Start a new project" onclick={() => onNewProject?.()}>+ NEW</button>
+      <button class="btn btn--icon" data-tip="Project settings" onclick={() => onProjectSettings?.()}>⚙ SETTINGS</button>
+    </div>
+    <span class="tb-div"></span>
     <div class="topbar-group">
       <button
         class="btn btn--icon"
@@ -72,7 +166,12 @@
     >GUIDE</button>
     <button class="btn btn--mono" data-tip="Import media" onclick={handleImport}>IMPORT</button>
     <button class="btn btn--mono" data-tip="Reset the edit" onclick={onReset}>RESET</button>
-    <button class="btn btn--mono btn--solid" data-tip="Export — hands off to the render pipeline">EXPORT</button>
+    <button
+      class="btn btn--mono btn--solid"
+      disabled={ui.exportJob?.status === 'running'}
+      data-tip="Export timeline to MP4 (H.264 + AAC)"
+      onclick={handleExport}
+    >{ui.exportJob?.status === 'running' ? `${ui.exportJob.pct}%` : 'EXPORT'}</button>
   </div>
 </header>
 

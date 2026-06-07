@@ -13,6 +13,9 @@ export interface Asset {
   height: number;
   kind: AssetKind;
   missing?: boolean;
+  loading?: boolean;  // true while demux is in progress
+  unsupported?: boolean; // container couldn't be demuxed (e.g. mkv/webm/avi via mp4box)
+  objectUrl?: string; // blob: URL for image preview (revoked when asset is replaced)
 }
 
 export interface Track {
@@ -122,26 +125,6 @@ export function posterColor(id: string): string {
   return POSTER[h % POSTER.length];
 }
 
-export const INITIAL_TRACKS: Track[] = [
-  { id: 't1', name: 'Video 1', muted: false, kind: 'video' },
-];
-
-export const INITIAL_ASSETS: Asset[] = [
-  { id: 'a1', name: 'beach_sunset_4k.mp4', duration: 83, width: 1920, height: 1080, kind: 'video' },
-  { id: 'a2', name: 'interview_take_02.mov', duration: 142, width: 1920, height: 1080, kind: 'video' },
-  { id: 'a3', name: 'drone_flyover_reel.mp4', duration: 54, width: 3840, height: 2160, kind: 'video' },
-  { id: 'a4', name: 'voiceover_final.wav', duration: 96, width: 0, height: 0, kind: 'audio' },
-  { id: 'a5', name: 'music_bed_loop.mp3', duration: 120, width: 0, height: 0, kind: 'audio' },
-  { id: 'a6', name: 'title_card.png', duration: 5, width: 1920, height: 1080, kind: 'image' },
-  { id: 'a7', name: 'lower_third.png', duration: 5, width: 1920, height: 1080, kind: 'image' },
-];
-
-export const INITIAL_CLIPS: Clip[] = [
-  { id: 'c1', sourceId: 'a1', in: 0, out: 28, speed: 1, gain: 1, trackStart: 0, trackId: 't1' },
-  { id: 'c2', sourceId: 'a2', in: 12, out: 46, speed: 1, gain: 0.8, trackStart: 28, trackId: 't1' },
-  { id: 'c3', sourceId: 'a3', in: 0, out: 18, speed: 1.5, gain: 1.2, trackStart: 62, trackId: 't1' },
-];
-
 export const VIDEO_EXTS = new Set(['mp4','mov','avi','mkv','webm','wmv','m4v','flv','mxf','r3d','braw','mts','m2ts','ts','vob','3gp','rm','f4v','asf','mpg','mpeg','divx']);
 export const AUDIO_EXTS = new Set(['mp3','wav','aac','flac','ogg','m4a','aiff','aif','wma','opus','ac3','dts','caf','ra','amr','mid','midi']);
 export const IMAGE_EXTS = new Set(['png','jpg','jpeg','gif','webp','tiff','tif','bmp','svg','psd','heic','heif','dng','raw','cr2','nef','arw','raf','avif','exr']);
@@ -154,20 +137,33 @@ export function detectKind(filename: string): AssetKind {
   return 'video';
 }
 
-const _MOCK_NAMES = [
-  'b_roll_city_night.mp4', 'product_closeup_01.mov', 'screen_capture_demo.webm',
-  'timelapse_clouds.mp4', 'vox_pop_street.mov', 'logo_sting_final.mp4',
-  'voiceover_v3.wav', 'music_ambient.mp3', 'grade_lut_preview.png',
-];
-let _mockIdx = 0;
-export function makeMockAsset(name?: string | null): Asset {
-  const nm = name || _MOCK_NAMES[_mockIdx % _MOCK_NAMES.length];
-  const kind = detectKind(nm);
-  const vidPresets = [
-    { width: 1920, height: 1080 }, { width: 1280, height: 720 }, { width: 3840, height: 2160 },
-  ];
-  const p = (kind === 'video' || kind === 'image') ? vidPresets[_mockIdx % vidPresets.length] : { width: 0, height: 0 };
-  const duration = kind === 'image' ? 5 : 10 + Math.floor(Math.random() * 110);
-  _mockIdx += 1;
-  return { id: uid('a'), name: nm, duration, width: p.width, height: p.height, kind };
+// ─── Render / project settings (shared by the export dialog and the document store) ───
+export type ExportResolution = 'source' | '480p' | '720p' | '1080p' | '1440p' | '2160p';
+export interface ExportSettings {
+  resolution: ExportResolution;
+  fps: number;
+  quality: 'high' | 'medium' | 'low';
+  format: 'auto' | 'mp4' | 'webm';
+  // When true, a compatible timeline is exported by stream-copy (no re-encode):
+  // faster, lossless, and keeps the source codec (e.g. real H.264 MP4 even when the
+  // browser can't ENCODE H.264). Falls back to re-encode when not eligible.
+  fastConcat: boolean;
 }
+
+/** Target height (px) for each resolution preset; width is derived from source aspect. */
+export const RESOLUTION_HEIGHTS: Record<Exclude<ExportResolution, 'source'>, number> = {
+  '480p': 480, '720p': 720, '1080p': 1080, '1440p': 1440, '2160p': 2160,
+};
+
+export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
+  resolution: 'source', fps: 30, quality: 'high', format: 'auto', fastConcat: true,
+};
+
+export const DEFAULT_PROJECT_NAME = 'Untitled Project';
+
+// Per-project metadata persisted alongside the doc + asset manifest.
+export interface ProjectMeta {
+  name: string;
+  settings: ExportSettings;
+}
+

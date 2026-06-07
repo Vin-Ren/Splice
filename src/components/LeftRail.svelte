@@ -1,12 +1,20 @@
 <script lang="ts">
-  import { assets } from '../state/document.svelte.js';
-  import { ui } from '../state/ui.svelte.js';
+  import { assets, removeAsset, clearAssets } from '../state/document.svelte.js';
+  import { ui, askConfirm } from '../state/ui.svelte.js';
   import { posterColor, formatTC } from '../utils/helpers.js';
   import type { Asset } from '../utils/helpers.js';
 
-  let { onImport }: { onImport: (names: string[]) => void } = $props();
+  let {
+    onImport,
+    onRebind,
+  }: {
+    onImport: (files: File[]) => void;
+    onRebind?: (assetId: string, file: File) => void;
+  } = $props();
 
   let fileInput: HTMLInputElement;
+  let rebindInput: HTMLInputElement;
+  let rebindTargetId = '';
   let isDragOver = $state(false);
 
   function handleImportClick() {
@@ -15,8 +23,8 @@
 
   function handleFiles(e: Event) {
     const input = e.target as HTMLInputElement;
-    const names = Array.from(input.files ?? []).map((f) => f.name);
-    onImport(names.length ? names : []);
+    const files = Array.from(input.files ?? []);
+    if (files.length) onImport(files);
     input.value = '';
   }
 
@@ -36,13 +44,29 @@
     ui.previewMode = 'asset';
   }
 
+  // Open a file picker bound to a specific asset, to rebind ANY chosen file to it
+  // (no filename match needed — the robust alternative to re-importing by name).
+  function startRebind(e: MouseEvent, id: string) {
+    e.stopPropagation();
+    rebindTargetId = id;
+    rebindInput?.click();
+  }
+
+  function handleRebindFile(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const file = (input.files ?? [])[0];
+    if (file && rebindTargetId) onRebind?.(rebindTargetId, file);
+    input.value = '';
+    rebindTargetId = '';
+  }
+
   function startResize(e: MouseEvent) {
     if (e.button !== 0) return;
     e.preventDefault();
     const startX = e.clientX;
     const startW = ui.railWidth;
     function onMove(ev: MouseEvent) {
-      ui.railWidth = Math.max(120, Math.min(400, startW + ev.clientX - startX));
+      ui.railWidth = Math.max(170, Math.min(400, startW + ev.clientX - startX));
     }
     function onUp() {
       window.removeEventListener('mousemove', onMove);
@@ -63,6 +87,27 @@
     return `${asset.width}×${asset.height} · ${formatTC(asset.duration)}`;
   }
 
+  async function discardAsset(e: MouseEvent, id: string) {
+    e.stopPropagation();
+    // Shift+click skips the confirmation dialog (power-user quick delete).
+    if (e.shiftKey) { removeAsset(id); return; }
+    const a = assets.find((x: Asset) => x.id === id);
+    const used = a ? `\n\nAny clips using "${a.name}" will be removed (this is undoable).` : '';
+    const ok = await askConfirm(`Remove this asset from the bin?${used}`, {
+      title: 'Remove asset', confirmLabel: 'REMOVE', danger: true,
+    });
+    if (ok) removeAsset(id);
+  }
+
+  async function handleClearAssets() {
+    if (assets.length === 0) return;
+    const ok = await askConfirm(
+      `Remove all ${assets.length} asset${assets.length === 1 ? '' : 's'} from the bin?\n\nEvery clip on the timeline will be removed (this is undoable).`,
+      { title: 'Clear assets', confirmLabel: 'CLEAR ALL', danger: true },
+    );
+    if (ok) clearAssets();
+  }
+
   function onRailDragOver(e: DragEvent) {
     if (e.dataTransfer?.types.includes('Files')) {
       e.preventDefault();
@@ -79,7 +124,7 @@
     const files = Array.from(e.dataTransfer?.files ?? []);
     if (!files.length) return;
     e.preventDefault();
-    onImport(files.map((f) => f.name));
+    onImport(files);
   }
 </script>
 
@@ -91,10 +136,18 @@
   ondrop={onRailDrop}
 >
   <div class="rail-head">
-    <span class="mono-caps">Assets</span>
-    <div class="rail-head-actions">
-      <button class="btn btn--mono" onclick={handleImportClick} data-tip="Import media files">+ IMPORT</button>
+    <div class="rail-head-title">
+      <span class="mono-caps">Assets {#if assets.length}<span class="rail-count">{assets.length}</span>{/if}</span>
       <button class="btn btn--icon" onclick={() => { ui.railOpen = false; }} data-tip="Collapse rail">‹</button>
+    </div>
+    <div class="rail-head-actions">
+      <button class="btn btn--mono rail-head-import" onclick={handleImportClick} data-tip="Import media files">+ IMPORT</button>
+      <button
+        class="btn btn--mono"
+        disabled={assets.length === 0}
+        onclick={handleClearAssets}
+        data-tip="Remove all assets from the bin"
+      >CLEAR</button>
     </div>
   </div>
 
@@ -104,7 +157,7 @@
     {:else}
       {#each assets as asset (asset.id)}
         <div
-          class="asset-row{ui.selectedAssetId === asset.id ? ' is-active' : ''}"
+          class="asset-row{ui.selectedAssetId === asset.id ? ' is-active' : ''}{(asset.missing || asset.unsupported) ? ' asset-row--missing' : ''}"
           role="button"
           tabindex="0"
           draggable="true"
@@ -112,16 +165,31 @@
           onkeydown={(e) => { if (e.key === 'Enter') selectAsset(asset.id); }}
           ondragstart={(e) => handleDragAsset(e, asset)}
           ondragend={handleDragEnd}
-          title={asset.name}
+          title={(asset.missing || asset.unsupported) ? `${asset.name} — re-import this file to relink` : asset.name}
         >
           <div class="asset-thumb{asset.kind === 'audio' ? ' asset-thumb--audio' : ''}" style={thumbStyle(asset)}>
             {#if asset.kind === 'audio'}<div class="wavebars"></div>{/if}
-            {#if asset.missing}<span style="position:absolute;right:2px;bottom:1px;font-size:7px;color:#c0392b;font-family:var(--mono)">!</span>{/if}
+            {#if asset.missing || asset.unsupported}<span class="asset-badge asset-badge--missing" title="Needs binding — re-import this file"></span>{/if}
+            {#if asset.loading}<span class="asset-badge asset-badge--loading">…</span>{/if}
           </div>
           <div class="asset-meta">
             <div class="asset-name">{asset.name}</div>
-            <div class="asset-sub">{assetSub(asset)}{asset.missing ? ' · OFFLINE' : ''}</div>
+            <div class="asset-sub{(asset.missing || asset.unsupported) ? ' asset-sub--missing' : ''}">{assetSub(asset)}{asset.unsupported ? ' · UNSUPPORTED' : asset.missing ? ' · OFFLINE' : ''}{asset.loading ? ' · LOADING…' : ''}</div>
           </div>
+          {#if asset.missing || asset.unsupported}
+            <button
+              class="asset-relink"
+              data-tip="Rebind — pick the media file for this asset (any filename)"
+              onclick={(e) => startRebind(e, asset.id)}
+              onmousedown={(e) => e.stopPropagation()}
+            >RELINK</button>
+          {/if}
+          <button
+            class="asset-remove th-btn"
+            data-tip="Remove asset (Shift-click to skip confirm)"
+            onclick={(e) => discardAsset(e, asset.id)}
+            onmousedown={(e) => e.stopPropagation()}
+          >×</button>
         </div>
       {/each}
     {/if}
@@ -153,4 +221,12 @@
   accept="video/*,audio/*,image/*"
   style="display:none"
   onchange={handleFiles}
+/>
+
+<input
+  bind:this={rebindInput}
+  type="file"
+  accept="video/*,audio/*,image/*"
+  style="display:none"
+  onchange={handleRebindFile}
 />

@@ -1,18 +1,36 @@
 import {
   uid, clipDur, clipInterval, clampToGap,
-  INITIAL_TRACKS, INITIAL_ASSETS, INITIAL_CLIPS,
-  type Doc, type Clip, type Track, type Asset,
+  DEFAULT_EXPORT_SETTINGS, DEFAULT_PROJECT_NAME,
+  type Doc, type Clip, type Track, type Asset, type ExportSettings,
 } from '../utils/helpers.js';
+import { fileStore, bufferReleaser } from '../engine/mediaStore.js';
 
 export type { Doc, Clip, Track, Asset };
 
-const SCHEMA_VERSION = 1;
-const STORAGE_KEY = 'splice.doc.v1';
+// Schema 4 added per-project name + render settings and namespaced storage (one
+// blob per project under `splice.proj.<id>`, with an active-project pointer and a
+// registry so a project switcher can be added later).
+const SCHEMA_VERSION = 4;
+const ACTIVE_KEY = 'splice.activeProject';
+const REGISTRY_KEY = 'splice.projects';
+const LEGACY_KEY = 'splice.doc.v2';       // pre-multi-project single-doc key (migrated on first load)
+const projKey = (id: string) => `splice.proj.${id}`;
+
+export interface ProjectRegistryEntry { id: string; name: string; updatedAt: number; }
+
+// Fallback timeline length for a clip dropped from an asset that hasn't reported a
+// real duration yet (still demuxing) — matches the default still-image duration.
+const DEFAULT_CLIP_DUR = 5;
+
+// Asset metadata we persist so clips can be relinked by name after a reload.
+// The media bytes themselves are NOT persisted (localStorage holds JSON, not video) —
+// only enough to render a greyed "offline" asset and match a re-imported file by name.
+type AssetManifestEntry = Pick<Asset, 'id' | 'name' | 'kind' | 'duration' | 'width' | 'height'>;
 
 export const INITIAL_DOC: Doc = {
-  clips: INITIAL_CLIPS,
-  tracks: INITIAL_TRACKS,
-  selectedClipId: 'c1',
+  clips: [],
+  tracks: [],
+  selectedClipId: null,
 };
 
 const NON_HISTORY = new Set(['SELECT', 'MOVE', 'SPEED', 'GAIN', 'TRIM']);
@@ -82,15 +100,18 @@ function docReducer(doc: Doc, a: Action): Doc {
       const kindLabel = a.kind === 'audio' ? 'Audio' : 'Video';
       const sameKind = tracks.filter((t) => t.kind === a.kind).length;
       const newTrack: Track = { id: trackId, name: kindLabel + ' ' + (sameKind + 1), muted: false, kind: a.kind! };
-      const start = clampToGap(Math.max(0, a.t!), a.asset!.duration, []);
-      const nc: Clip = { id: a.id || uid('c'), sourceId: a.asset!.id, in: 0, out: a.asset!.duration, speed: 1, gain: 1, trackStart: start, trackId };
+      // Never create a zero-length clip — an asset still loading reports duration 0,
+      // which would otherwise drop a 1-frame sliver that can't be grabbed/trimmed.
+      const dur = a.asset!.duration > 0 ? a.asset!.duration : DEFAULT_CLIP_DUR;
+      const start = clampToGap(Math.max(0, a.t!), dur, []);
+      const nc: Clip = { id: a.id || uid('c'), sourceId: a.asset!.id, in: 0, out: dur, speed: 1, gain: 1, trackStart: start, trackId };
       return { ...doc, tracks: [...tracks, newTrack], clips: [...clips, nc], selectedClipId: nc.id };
     }
     case 'DROP': {
-      const dur = a.asset!.duration;
+      const dur = a.asset!.duration > 0 ? a.asset!.duration : DEFAULT_CLIP_DUR;
       const others = clips.filter((c) => c.trackId === a.trackId).map(clipInterval);
       const start = clampToGap(Math.max(0, a.t!), dur, others);
-      const nc: Clip = { id: a.id || uid('c'), sourceId: a.asset!.id, in: 0, out: a.asset!.duration, speed: 1, gain: 1, trackStart: start, trackId: a.trackId! };
+      const nc: Clip = { id: a.id || uid('c'), sourceId: a.asset!.id, in: 0, out: dur, speed: 1, gain: 1, trackStart: start, trackId: a.trackId! };
       return { ...doc, clips: [...clips, nc], selectedClipId: nc.id };
     }
     case 'DUPLICATE': {
@@ -144,22 +165,88 @@ function docReducer(doc: Doc, a: Action): Doc {
   }
 }
 
-function loadDoc(): Doc {
+interface LoadedProject {
+  id: string;
+  name: string;
+  settings: ExportSettings;
+  doc: Doc;
+  assets: Asset[];
+}
+
+function emptyProject(id: string): LoadedProject {
+  return { id, name: DEFAULT_PROJECT_NAME, settings: { ...DEFAULT_EXPORT_SETTINGS }, doc: INITIAL_DOC, assets: [] };
+}
+
+// Parse a stored per-project blob into a LoadedProject (or null if invalid/wrong schema).
+function parseProjectBlob(id: string, raw: string | null): LoadedProject | null {
+  if (!raw) return null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return INITIAL_DOC;
     const parsed = JSON.parse(raw);
-    if (parsed.schemaVersion !== SCHEMA_VERSION) return INITIAL_DOC;
+    if (parsed.schemaVersion !== SCHEMA_VERSION) return null;
     let { clips, tracks, selectedClipId } = parsed;
-    if (!Array.isArray(clips) || !Array.isArray(tracks)) return INITIAL_DOC;
+    if (!Array.isArray(clips) || !Array.isArray(tracks)) return null;
     // Deduplicate tracks (can accumulate when uid counter resets across reloads)
     const seenIds = new Set<string>();
     tracks = tracks.filter((t: Track) => { if (seenIds.has(t.id)) return false; seenIds.add(t.id); return true; });
     clips = clips.filter((c: Clip) => seenIds.has(c.trackId));
-    return { clips, tracks, selectedClipId: selectedClipId ?? null };
+    // Restore the asset bin as OFFLINE stubs — media must be re-imported (relink by name).
+    const restoredAssets: Asset[] = Array.isArray(parsed.assets)
+      ? parsed.assets.map((a: AssetManifestEntry) => ({
+          id: a.id, name: a.name, kind: a.kind,
+          duration: a.duration, width: a.width, height: a.height,
+          missing: true, loading: false,
+        }))
+      : [];
+    return {
+      id,
+      name: typeof parsed.name === 'string' && parsed.name ? parsed.name : DEFAULT_PROJECT_NAME,
+      settings: { ...DEFAULT_EXPORT_SETTINGS, ...(parsed.settings ?? {}) },
+      doc: { clips, tracks, selectedClipId: selectedClipId ?? null },
+      assets: restoredAssets,
+    };
   } catch {
-    return INITIAL_DOC;
+    return null;
   }
+}
+
+// Resolve which project to open and load it. Handles first-run (mint a fresh id)
+// and one-time migration of the pre-multi-project `splice.doc.v2` blob.
+function loadActiveProject(): LoadedProject {
+  try {
+    let activeId = localStorage.getItem(ACTIVE_KEY);
+
+    // First run with no active pointer: migrate a legacy single-doc blob if present.
+    if (!activeId) {
+      const legacy = localStorage.getItem(LEGACY_KEY);
+      activeId = uid('p');
+      localStorage.setItem(ACTIVE_KEY, activeId);
+      if (legacy) {
+        // Re-stamp the legacy blob (schema 3) under the new key + current schema.
+        try {
+          const old = JSON.parse(legacy);
+          localStorage.setItem(projKey(activeId), JSON.stringify({ ...old, schemaVersion: SCHEMA_VERSION }));
+        } catch { /* ignore corrupt legacy blob */ }
+        localStorage.removeItem(LEGACY_KEY);
+      }
+    }
+
+    const loaded = parseProjectBlob(activeId, localStorage.getItem(projKey(activeId))) ?? emptyProject(activeId);
+    return loaded;
+  } catch {
+    return emptyProject(uid('p'));
+  }
+}
+
+function readRegistry(): ProjectRegistryEntry[] {
+  try {
+    const raw = localStorage.getItem(REGISTRY_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch { return []; }
+}
+
+function writeRegistry(entries: ProjectRegistryEntry[]) {
+  try { localStorage.setItem(REGISTRY_KEY, JSON.stringify(entries)); } catch { /* quota */ }
 }
 
 interface HistoryState {
@@ -168,28 +255,185 @@ interface HistoryState {
   future: Doc[];
 }
 
+const _loaded = loadActiveProject();
+
 // ── Svelte 5 rune-based store ──
 const hist = $state<HistoryState>({
   past: [],
-  present: loadDoc(),
+  present: _loaded.doc,
   future: [],
+});
+
+// Active project identity + per-project settings (reactive). Render settings used
+// to live in ui.exportSettings; they're now persisted per project here.
+export const project = $state<{ id: string; name: string; settings: ExportSettings }>({
+  id: _loaded.id,
+  name: _loaded.name,
+  settings: _loaded.settings,
 });
 
 let _saveTimer = 0;
 
+// Synchronously write the active project blob + pointer + registry entry.
+function persistNow() {
+  const p = hist.present;
+  try {
+    const manifest: AssetManifestEntry[] = assets.map((a) => ({
+      id: a.id, name: a.name, kind: a.kind,
+      duration: a.duration, width: a.width, height: a.height,
+    }));
+    localStorage.setItem(projKey(project.id), JSON.stringify({
+      schemaVersion: SCHEMA_VERSION,
+      name: project.name,
+      settings: project.settings,
+      clips: p.clips,
+      tracks: p.tracks,
+      selectedClipId: p.selectedClipId,
+      assets: manifest,
+    }));
+    localStorage.setItem(ACTIVE_KEY, project.id);
+    // Keep the registry (drives the project switcher) in sync.
+    const reg = readRegistry().filter((e) => e.id !== project.id);
+    reg.push({ id: project.id, name: project.name, updatedAt: Date.now() });
+    writeRegistry(reg);
+  } catch { /* quota or private mode */ }
+}
+
 function scheduleSave() {
   clearTimeout(_saveTimer);
-  _saveTimer = setTimeout(() => {
-    const p = hist.present;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        schemaVersion: SCHEMA_VERSION,
-        clips: p.clips,
-        tracks: p.tracks,
-        selectedClipId: p.selectedClipId,
-      }));
-    } catch { /* quota or private mode */ }
-  }, 350) as unknown as number;
+  _saveTimer = setTimeout(persistNow, 350) as unknown as number;
+}
+
+function releaseAssetUrls() {
+  for (const a of assets) {
+    if (a.objectUrl) { try { URL.revokeObjectURL(a.objectUrl); } catch { /* already revoked */ } }
+  }
+}
+
+// Drop the retained raw Files for the current assets (or all, when clearing/switching
+// projects) so they don't accumulate across sessions.
+function releaseFiles(ids?: Iterable<string>) {
+  if (ids) {
+    const arr = [...ids];
+    for (const id of arr) fileStore.delete(id);
+    bufferReleaser(arr);
+  } else {
+    fileStore.clear();
+    bufferReleaser();
+  }
+}
+
+// ── Project lifecycle ──────────────────────────────────────────────────────────
+// Start a fresh project: new id, default name/settings, empty doc + asset bin.
+// Not undoable — switching projects is a context change, so history is reset.
+// `savePrevious` is false only when the outgoing project is being deleted (so we
+// don't re-persist/resurrect it).
+export function newProject(savePrevious = true) {
+  if (savePrevious) persistNow();
+  releaseAssetUrls();
+  releaseFiles();
+  assets.splice(0, assets.length);
+  project.id = uid('p');
+  project.name = DEFAULT_PROJECT_NAME;
+  project.settings = { ...DEFAULT_EXPORT_SETTINGS };
+  hist.past = [];
+  hist.present = INITIAL_DOC;
+  hist.future = [];
+  persistNow();
+}
+
+// Make a parsed project the active one: swap in its doc/assets/settings + persist.
+function activateLoaded(loaded: LoadedProject) {
+  releaseAssetUrls();
+  releaseFiles();
+  assets.splice(0, assets.length, ...loaded.assets);
+  project.id = loaded.id;
+  project.name = loaded.name;
+  project.settings = loaded.settings;
+  hist.past = [];
+  hist.present = loaded.doc;
+  hist.future = [];
+  localStorage.setItem(ACTIVE_KEY, loaded.id);
+  persistNow();
+}
+
+// Switch to an existing saved project, loading its doc + asset stubs + settings.
+// Media must be re-imported/relinked (only the manifest is persisted).
+export function openProject(id: string, savePrevious = true) {
+  if (id === project.id) return;
+  if (savePrevious) persistNow(); // flush current project before switching
+  const loaded = parseProjectBlob(id, localStorage.getItem(projKey(id)));
+  if (!loaded) return; // missing/corrupt — ignore
+  activateLoaded(loaded);
+}
+
+// Delete a saved project. Deleting the active project switches to the most-recent
+// remaining one (or a fresh project) WITHOUT re-saving the deleted one.
+export function deleteProject(id: string) {
+  try { localStorage.removeItem(projKey(id)); } catch { /* ignore */ }
+  writeRegistry(readRegistry().filter((e) => e.id !== id));
+  if (id === project.id) {
+    const next = listProjects()[0];
+    if (next) openProject(next.id, false);
+    else newProject(false);
+  }
+}
+
+export function renameProject(name: string) {
+  project.name = name.trim() || DEFAULT_PROJECT_NAME;
+  scheduleSave();
+}
+
+// ── Portable project file (.splice) ─────────────────────────────────────────────
+// A .splice file is the project blob (name + settings + doc + asset MANIFEST) as
+// JSON. Media bytes are NOT included (same as localStorage persistence) — on import
+// assets come back as offline stubs to relink by re-importing the files.
+const PROJECT_FILE_MAGIC = 'splice.project';
+const PROJECT_FILE_EXT = 'splice';
+
+// Serialize the active project to a .splice JSON string.
+export function exportProjectJSON(): string {
+  const p = hist.present;
+  const manifest: AssetManifestEntry[] = assets.map((a) => ({
+    id: a.id, name: a.name, kind: a.kind,
+    duration: a.duration, width: a.width, height: a.height,
+  }));
+  return JSON.stringify({
+    magic: PROJECT_FILE_MAGIC,
+    fileVersion: 1,
+    schemaVersion: SCHEMA_VERSION,
+    name: project.name,
+    settings: project.settings,
+    clips: p.clips,
+    tracks: p.tracks,
+    selectedClipId: p.selectedClipId,
+    assets: manifest,
+  }, null, 2);
+}
+
+/** Suggested download filename for the active project, e.g. "My Edit.splice". */
+export function projectFileName(): string {
+  const base = (project.name || 'project').trim().replace(/[^\w.-]+/g, '_').replace(/^[_.]+|_+$/g, '') || 'project';
+  return `${base}.${PROJECT_FILE_EXT}`;
+}
+
+// Import a .splice file as a NEW project (fresh id, becomes active). Returns an error
+// string on failure, or null on success.
+export function importProjectJSON(text: string): string | null {
+  let parsed: { magic?: string };
+  try { parsed = JSON.parse(text); } catch { return 'Not a valid .splice file (could not parse JSON).'; }
+  if (!parsed || parsed.magic !== PROJECT_FILE_MAGIC) return 'Not a Splice project file.';
+  const id = uid('p');
+  // Stamp the current schema so parseProjectBlob accepts it, then reuse its validation.
+  const loaded = parseProjectBlob(id, JSON.stringify({ ...parsed, schemaVersion: SCHEMA_VERSION }));
+  if (!loaded) return 'Project file is corrupt or incompatible.';
+  persistNow(); // save current project before switching into the imported one
+  activateLoaded(loaded);
+  return null;
+}
+
+export function listProjects(): ProjectRegistryEntry[] {
+  return readRegistry().slice().sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export function dispatch(action: Action) {
@@ -239,12 +483,71 @@ export const doc = {
 export const canUndo = { get value() { return hist.past.length > 0; } };
 export const canRedo = { get value() { return hist.future.length > 0; } };
 
-// Assets live outside the undoable doc (they are the session media bin)
-export const assets = $state<Asset[]>(INITIAL_ASSETS);
+// Assets live outside the undoable doc (they are the session media bin).
+// Restored as OFFLINE stubs after a reload so clips can relink by name.
+export const assets = $state<Asset[]>(_loaded.assets);
 
 export function addAssets(newAssets: Asset[]) {
   for (const a of newAssets) assets.push(a);
 }
+
+// Remove an asset from the bin and ripple-delete every clip that referenced it.
+export function removeAsset(assetId: string) {
+  const idx = assets.findIndex((a) => a.id === assetId);
+  if (idx < 0) return;
+  // Release the image preview blob URL so it isn't leaked.
+  const url = assets[idx].objectUrl;
+  if (url) { try { URL.revokeObjectURL(url); } catch { /* already revoked */ } }
+  fileStore.delete(assetId);
+  assets.splice(idx, 1);
+  // Drop clips sourced from this asset (history step so it's undoable).
+  const next = hist.present.clips.filter((c) => c.sourceId !== assetId);
+  if (next.length !== hist.present.clips.length) {
+    hist.past = [...hist.past, hist.present];
+    hist.present = {
+      ...hist.present,
+      clips: next,
+      selectedClipId: next.some((c) => c.id === hist.present.selectedClipId) ? hist.present.selectedClipId : null,
+    };
+    hist.future = [];
+  }
+}
+
+// Remove every asset from the bin and ripple-delete all clips that reference them.
+// Single undoable history step. Returns the number of assets cleared.
+export function clearAssets(): number {
+  if (assets.length === 0) return 0;
+  const count = assets.length;
+  for (const a of assets) {
+    if (a.objectUrl) { try { URL.revokeObjectURL(a.objectUrl); } catch { /* already revoked */ } }
+  }
+  const removedIds = new Set(assets.map((a) => a.id));
+  releaseFiles(removedIds);
+  assets.splice(0, assets.length);
+  const next = hist.present.clips.filter((c) => !removedIds.has(c.sourceId));
+  if (next.length !== hist.present.clips.length) {
+    hist.past = [...hist.past, hist.present];
+    hist.present = { ...hist.present, clips: next, selectedClipId: null };
+    hist.future = [];
+  }
+  return count;
+}
+
+// Auto-persist the Doc + asset manifest whenever either changes (debounced).
+// Reading hist.present and the asset fields here registers the reactive deps;
+// this also means live TRIM/MOVE edits survive a reload (they previously didn't).
+$effect.root(() => {
+  $effect(() => {
+    const _p = hist.present;
+    // touch the asset fields we persist so metadata changes (duration after demux,
+    // missing→online after relink) also trigger a save
+    const _a = assets.map((a) => `${a.id}:${a.name}:${a.duration}:${a.missing}`).join('|');
+    // touch project meta so name / render-setting edits also persist
+    const _m = `${project.id}:${project.name}:${JSON.stringify(project.settings)}`;
+    void _p; void _a; void _m;
+    scheduleSave();
+  });
+});
 
 // Relink missing clips when user re-imports a file matching by name
 export function relinkByName(importedAssets: Asset[]) {

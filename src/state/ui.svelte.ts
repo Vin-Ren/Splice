@@ -1,6 +1,11 @@
 import { clipDur, type Asset, type Clip } from '../utils/helpers.js';
 import { doc, assets } from './document.svelte.js';
 
+// Re-export the shared render-settings types/consts (defined in helpers so the
+// document store can own per-project settings without importing this module).
+export { RESOLUTION_HEIGHTS } from '../utils/helpers.js';
+export type { ExportResolution, ExportSettings } from '../utils/helpers.js';
+
 export interface MenuItem {
   label?: string;
   hint?: string;
@@ -22,6 +27,23 @@ export interface PreviewFrame {
   clip?: Clip;
 }
 
+export interface ExportJob {
+  status: 'setup' | 'running' | 'done' | 'error' | 'canceled';
+  pct: number;
+  etaSec: number | null;
+  message?: string;
+  url?: string;       // object URL of the finished file
+  filename?: string;
+  note?: string;      // explanation shown on the done screen (e.g. why WebM not MP4)
+  sizeBytes?: number; // size of the finished file
+}
+
+// Zoom is pixels-per-second. Bounds are CONSTANTS — deliberately NOT tied to the
+// timeline length. Tying the minimum zoom to "fit the whole timeline" was the cause
+// of the view snapping to full length after every trim: shortening a clip raised the
+// fit-zoom floor and yanked the view. Fit is now a one-shot target (the FIT button /
+// 'f' key), never an enforced floor.
+const ZMIN = 2;
 const ZMAX = 320;
 
 function loadTheme(): 'system' | 'light' | 'dark' {
@@ -41,10 +63,12 @@ applyTheme(loadTheme());
 // ── single mutable state object — properties are reactive via $state ──
 export const ui = $state({
   playhead: 0,
+  playbackRate: 1,
   zoom: 8,
   viewportW: 800,
   bladeMode: false,
   playing: false,
+  loop: false,
   railOpen: true,
   selectedAssetId: 'a1',
   previewMode: 'timeline' as 'timeline' | 'asset',
@@ -58,7 +82,41 @@ export const ui = $state({
   // resizable layout
   timelineHVh: 38,
   propsWidthPct: 40,
+  // export job (null = idle / dialog closed). Render settings now live per-project
+  // in the document store (project.settings).
+  exportJob: null as ExportJob | null,
+  // project settings dialog visibility
+  projectSettingsOpen: false,
+  // in-page confirm dialog (replaces native confirm())
+  confirm: null as { message: string; title: string; confirmLabel: string; danger: boolean } | null,
 });
+
+// ── in-page confirm dialog ──
+let _confirmResolve: ((v: boolean) => void) | null = null;
+
+export function askConfirm(
+  message: string,
+  opts: { title?: string; confirmLabel?: string; danger?: boolean } = {},
+): Promise<boolean> {
+  // Resolve any prior pending confirm as cancelled before opening a new one.
+  if (_confirmResolve) { _confirmResolve(false); _confirmResolve = null; }
+  return new Promise((resolve) => {
+    _confirmResolve = resolve;
+    ui.confirm = {
+      message,
+      title: opts.title ?? 'Confirm',
+      confirmLabel: opts.confirmLabel ?? 'OK',
+      danger: opts.danger ?? false,
+    };
+  });
+}
+
+export function resolveConfirm(value: boolean) {
+  ui.confirm = null;
+  const r = _confirmResolve;
+  _confirmResolve = null;
+  r?.(value);
+}
 
 // ── derived values (computed functions — Svelte $derived in components) ──
 export function getTotal(): number {
@@ -67,10 +125,11 @@ export function getTotal(): number {
 
 export function getFitZoom(): number {
   const w = Math.max(120, ui.viewportW - 34);
-  return Math.max(0.25, w / Math.max(getTotal(), 0.5));
+  return Math.max(ZMIN, Math.min(ZMAX, w / Math.max(getTotal(), 0.5)));
 }
 
 export const zoomMax = ZMAX;
+export const zoomMin = ZMIN;
 
 export function getSelectedClip(): Clip | null {
   return doc.clips.find((c: Clip) => c.id === doc.selectedClipId) ?? null;
@@ -98,8 +157,10 @@ export function seek(t: number) {
 }
 
 export function zoomTo(z: number) {
-  const fz = getFitZoom();
-  ui.zoom = Math.max(fz, Math.min(ZMAX, z));
+  // Clamp to constant bounds only — NOT to fit-zoom. Users can zoom out past the
+  // point where the whole timeline fills the viewport (leaving empty space to the
+  // right), which is normal NLE behavior and keeps trims from disturbing the view.
+  ui.zoom = Math.max(ZMIN, Math.min(ZMAX, z));
 }
 
 export function fit() {

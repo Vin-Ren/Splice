@@ -4,6 +4,9 @@
   const sections = [
     { label: 'PLAYBACK', rows: [
       { desc: 'Play / Pause', keys: ['Space'] },
+      { desc: 'Pause (reset speed)', keys: ['K'] },
+      { desc: 'Play / shuttle faster', keys: ['L'] },
+      { desc: 'Shuttle slower', keys: ['J'] },
       { desc: 'Step back 1 frame', keys: [','] },
       { desc: 'Step forward 1 frame', keys: ['.'] },
       { desc: 'Step back 10 frames', keys: ['⇧,'] },

@@ -2,11 +2,22 @@
   import { onMount } from 'svelte';
   import { ui, seek, getTotal, getPreviewFrame } from '../state/ui.svelte.js';
   import { formatTC } from '../utils/helpers.js';
+  import { engineSend, getWorker } from '../engine/bridge.js';
+  import { meterReader } from '../engine/mediaStore.js';
 
   let canvas: HTMLCanvasElement;
-  let worker: Worker | null = null;
 
-  // Simulated audio meter state (Phase 1: no real audio)
+  const previewFrame = $derived(getPreviewFrame());
+  // Show the image overlay whenever the resolved preview frame is an image asset —
+  // this covers BOTH the SOURCE view (previewMode='asset') and the PROGRAM/timeline
+  // view where an image clip sits under the playhead (source='timeline').
+  const imagePreviewUrl = $derived(
+    previewFrame.asset?.kind === 'image' && previewFrame.asset?.objectUrl
+      ? previewFrame.asset.objectUrl
+      : null
+  );
+
+  // Simulated audio meter state (real meters wired via timeupdate in Phase 2)
   let meterL = $state(0);
   let meterR = $state(0);
   let peakL = $state(0);
@@ -15,50 +26,42 @@
   let peakHoldR = 0;
 
   onMount(() => {
-    worker = new Worker(new URL('../engine/worker.ts', import.meta.url), { type: 'module' });
-    const offscreen = canvas.transferControlToOffscreen();
-    worker.postMessage({ type: 'init', canvas: offscreen }, [offscreen]);
-    return () => worker?.terminate();
+    // Canvas must be transferred to the worker once. Wait for the worker to be set
+    // by App.svelte (they share the same tick), then post init.
+    requestAnimationFrame(() => {
+      const w = getWorker();
+      if (!w || !canvas) return;
+      const offscreen = canvas.transferControlToOffscreen();
+      w.postMessage({ type: 'init', canvas: offscreen }, [offscreen]);
+    });
   });
 
   $effect(() => {
-    if (!worker) return;
-    worker.postMessage({ type: 'seek', time: ui.playhead });
-  });
-
-  $effect(() => {
-    if (!worker) return;
-    if (ui.playing) {
-      worker.postMessage({ type: 'play' });
-    } else {
-      worker.postMessage({ type: 'pause' });
+    // Forward seek when playhead changes while paused (scrubbing)
+    if (!ui.playing) {
+      engineSend({ type: 'seek', time: ui.playhead });
     }
   });
 
-  // Simulated meter animation
+  $effect(() => {
+    if (ui.playing) {
+      engineSend({ type: 'play', playhead: ui.playhead });
+    }
+    // pause is a no-op for the worker — rendering freezes naturally
+  });
+
+  // Real audio meter — reads RMS levels from the AudioMixer's analyser taps.
   onMount(() => {
     let raf = 0;
     function tick() {
-      if (ui.playing) {
-        const t = ui.playhead;
-        // Pseudo-random but deterministic-ish simulation based on playhead
-        const base = Math.abs(Math.sin(t * 3.1) * Math.cos(t * 7.3 + 0.5));
-        const vL = Math.min(1, base * 0.85 + Math.random() * 0.15);
-        const vR = Math.min(1, base * 0.8 + Math.random() * 0.2);
-        meterL = vL;
-        meterR = vR;
-        if (vL > peakHoldL) { peakHoldL = vL; peakL = vL; }
-        else { peakHoldL = Math.max(0, peakHoldL - 0.005); peakL = peakHoldL; }
-        if (vR > peakHoldR) { peakHoldR = vR; peakR = vR; }
-        else { peakHoldR = Math.max(0, peakHoldR - 0.005); peakR = peakHoldR; }
-      } else {
-        meterL = Math.max(0, meterL - 0.08);
-        meterR = Math.max(0, meterR - 0.08);
-        peakHoldL = Math.max(0, peakHoldL - 0.01);
-        peakHoldR = Math.max(0, peakHoldR - 0.01);
-        peakL = peakHoldL;
-        peakR = peakHoldR;
-      }
+      const [vL, vR] = meterReader();
+      // Smooth attack/decay so the bars don't jitter at frame rate.
+      meterL = vL > meterL ? vL : meterL + (vL - meterL) * 0.3;
+      meterR = vR > meterR ? vR : meterR + (vR - meterR) * 0.3;
+      if (meterL > peakHoldL) { peakHoldL = meterL; } else { peakHoldL = Math.max(0, peakHoldL - 0.006); }
+      if (meterR > peakHoldR) { peakHoldR = meterR; } else { peakHoldR = Math.max(0, peakHoldR - 0.006); }
+      peakL = peakHoldL;
+      peakR = peakHoldR;
       raf = requestAnimationFrame(tick);
     }
     raf = requestAnimationFrame(tick);
@@ -111,10 +114,27 @@
 
   const modeLabel = $derived(ui.previewMode === 'asset' ? 'SOURCE' : 'PROGRAM');
 
-  function meterColor(v: number): string {
-    if (v > 0.85) return '#c0392b';
-    if (v > 0.65) return '#e67e22';
+  // Color by position on the dB scale (0..1): red near 0 dB (~-7), orange (~-17), else green.
+  function meterColor(pos: number): string {
+    if (pos > 0.85) return '#c0392b';
+    if (pos > 0.65) return '#e67e22';
     return '#27ae60';
+  }
+
+  // dBFS scale for the meters. The raw level is a linear amplitude (0..1); mapping it
+  // to a dB position spreads the useful range and lets the tick labels (0, -10, -20…)
+  // sit at even intervals like a real meter. METER_MIN_DB is the bottom of the scale.
+  const METER_MIN_DB = -48;
+  const METER_TICKS = [0, -10, -20, -30, -40]; // dBFS labels, top → bottom
+  /** Vertical position (0..1) for an amplitude on the dB scale. */
+  function ampToPos(amp: number): number {
+    if (amp <= 0) return 0;
+    const db = 20 * Math.log10(amp);
+    return Math.max(0, Math.min(1, (db - METER_MIN_DB) / -METER_MIN_DB));
+  }
+  /** Vertical position (0..1) for a dBFS value on the scale. */
+  function dbPos(db: number): number {
+    return Math.max(0, Math.min(1, (db - METER_MIN_DB) / -METER_MIN_DB));
   }
 </script>
 
@@ -122,21 +142,38 @@
   <div class="preview-stage">
     <div class="canvas-wrap">
       <canvas bind:this={canvas} class="comp-canvas" width="1280" height="720"></canvas>
+      {#if imagePreviewUrl}
+        <img src={imagePreviewUrl} alt={previewFrame.asset?.name ?? ''} class="image-overlay" />
+      {/if}
       <div class="canvas-mode mono">{modeLabel}</div>
       <div class="canvas-tag mono">{frameLabel()}</div>
     </div>
     <div class="audio-meter" aria-label="Audio level meter" aria-hidden="true">
+      <div class="meter-scale mono">
+        <div class="meter-scale-track">
+          {#each METER_TICKS as t}
+            <span class="meter-tick" style="bottom:{dbPos(t) * 100}%; transform: translateY({t === METER_TICKS[0] ? '100%' : '50%'})">{t}</span>
+          {/each}
+        </div>
+        <div class="meter-ch-label mono">dB</div>
+      </div>
       <div class="meter-ch">
         <div class="meter-track">
-          <div class="meter-fill" style="height:{meterL * 100}%;background:{meterColor(meterL)}"></div>
-          <div class="meter-peak-hold" style="bottom:{peakL * 100}%;background:{meterColor(peakL)}"></div>
+          {#each METER_TICKS as t}
+            <div class="meter-gridline" style="bottom:{dbPos(t) * 100}%"></div>
+          {/each}
+          <div class="meter-fill" style="height:{ampToPos(meterL) * 100}%;background:{meterColor(ampToPos(meterL))}"></div>
+          <div class="meter-peak-hold" style="bottom:{ampToPos(peakL) * 100}%;background:{meterColor(ampToPos(peakL))}"></div>
         </div>
         <div class="meter-ch-label mono">L</div>
       </div>
       <div class="meter-ch">
         <div class="meter-track">
-          <div class="meter-fill" style="height:{meterR * 100}%;background:{meterColor(meterR)}"></div>
-          <div class="meter-peak-hold" style="bottom:{peakR * 100}%;background:{meterColor(peakR)}"></div>
+          {#each METER_TICKS as t}
+            <div class="meter-gridline" style="bottom:{dbPos(t) * 100}%"></div>
+          {/each}
+          <div class="meter-fill" style="height:{ampToPos(meterR) * 100}%;background:{meterColor(ampToPos(meterR))}"></div>
+          <div class="meter-peak-hold" style="bottom:{ampToPos(peakR) * 100}%;background:{meterColor(ampToPos(peakR))}"></div>
         </div>
         <div class="meter-ch-label mono">R</div>
       </div>
@@ -152,11 +189,21 @@
       </button>
       <button class="btn btn--glyph" onclick={() => stepFrame(1)} data-tip="Step forward 1 frame ( . )">▶</button>
       <button class="btn btn--glyph" onclick={() => jumpTo('end')} data-tip="Jump to end ( End )">▶|</button>
+      <button
+        class="btn btn--glyph{ui.loop ? ' is-active' : ''}"
+        onclick={() => { ui.loop = !ui.loop; }}
+        data-tip="Loop playback"
+      >↻</button>
       <div class="transport-tc mono">
         <span>{formatTC(ui.playhead)}</span>
         <span class="tc-sep">/</span>
         <span>{formatTC(getTotal() || 0)}</span>
       </div>
+      <select class="speed-select mono" bind:value={ui.playbackRate} data-tip="Playback speed (preview only)">
+        {#each [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4] as r}
+          <option value={r}>{r}×</option>
+        {/each}
+      </select>
     </div>
 
     <div

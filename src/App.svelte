@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Topbar from './components/Topbar.svelte';
   import LeftRail from './components/LeftRail.svelte';
   import Properties from './components/Properties.svelte';
@@ -10,40 +10,492 @@
   import WelcomeDialog from './components/WelcomeDialog.svelte';
   import ShortcutsModal from './components/ShortcutsModal.svelte';
   import OnboardingGuide from './components/OnboardingGuide.svelte';
+  import ConfirmDialog from './components/ConfirmDialog.svelte';
+  import ExportDialog from './components/ExportDialog.svelte';
+  import ProjectSettings from './components/ProjectSettings.svelte';
 
-  import { dispatch, doc, assets, addAssets, relinkByName, INITIAL_DOC } from './state/document.svelte.js';
-  import { ui, seek, zoomTo, getFitZoom, getTotal, flash } from './state/ui.svelte.js';
-  import { makeMockAsset, FRAME } from './utils/helpers.js';
+  import { dispatch, doc, assets, addAssets, relinkByName, INITIAL_DOC, project, newProject } from './state/document.svelte.js';
+  import { ui, seek, zoomTo, getFitZoom, getTotal, flash, RESOLUTION_HEIGHTS, askConfirm } from './state/ui.svelte.js';
+  import { uid, FRAME, detectKind } from './utils/helpers.js';
   import type { Asset } from './utils/helpers.js';
+  import { setWorker, engineSend } from './engine/bridge.js';
+  import { AudioMixer, type AudioClipDesc } from './engine/AudioMixer.js';
+  import { exportTimeline, ExportCanceled, type ExportClip } from './engine/Exporter.js';
+  import { fastConcatExport, FastConcatIneligible, type FastClip } from './engine/FastConcat.js';
+  import { fileStore, setMeterReader, setBufferReleaser } from './engine/mediaStore.js';
 
-  // ── import handler ──
-  function handleImport(names: string[]) {
-    if (names.length === 0) {
-      const a = makeMockAsset(null);
-      addAssets([a]);
-      ui.selectedAssetId = a.id;
-      ui.previewMode = 'asset';
+  // AudioMixer lives on the main thread (AudioContext not universally available in workers)
+  let mixer: AudioMixer | null = null;
+  // Tracks in-flight audio decode promises for files sent via the worker path, so
+  // source_error can fall back to the AudioBuffer duration for audio-only formats.
+  const pendingAudioDecodes = new Map<string, Promise<AudioBuffer | null>>();
+
+  // ── Worker + AudioMixer setup ──
+  onMount(() => {
+    mixer = new AudioMixer();
+    setMeterReader(() => mixer?.getLevels() ?? [0, 0]);
+    setBufferReleaser((ids) => mixer?.releaseBuffers(ids));
+
+    // Some browsers require a direct user gesture to start audio output.
+    let unlockActive = true;
+    const unlock = async () => {
+      if (!mixer || !unlockActive) return;
+      await mixer.ensureRunning();
+      if (mixer.isRunning) {
+        unlockActive = false;
+        window.removeEventListener('pointerdown', unlock);
+        window.removeEventListener('keydown', unlock);
+      }
+    };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+
+    const w = new Worker(new URL('./engine/worker.ts', import.meta.url), { type: 'module' });
+    setWorker(w);
+
+    w.onmessage = async (e: MessageEvent) => {
+      const msg = e.data;
+      switch (msg.type) {
+        case 'source_ready': {
+          pendingAudioDecodes.delete(msg.assetId);
+          const idx = assets.findIndex((a: Asset) => a.id === msg.assetId);
+          if (idx >= 0) {
+            const existing = assets[idx];
+            assets.splice(idx, 1, {
+              ...existing,
+              duration: msg.duration,
+              width: msg.width,
+              height: msg.height,
+              kind: msg.kind,
+              loading: false,
+              missing: false,
+            });
+          }
+          break;
+        }
+        case 'source_error': {
+          const idx = assets.findIndex((a: Asset) => a.id === msg.assetId);
+          const audioP = pendingAudioDecodes.get(msg.assetId);
+          pendingAudioDecodes.delete(msg.assetId);
+          if (idx < 0) break;
+          const detectedKind = assets[idx].kind;
+          const audioBuf = await (audioP ?? Promise.resolve(null));
+          // mediabunny demuxes MP4/MOV/MKV/WebM/OGG/etc., so this only fires for genuinely
+          // undecodable/corrupt files. Only fall back to 'audio' when the file was actually
+          // detected as audio — never silently relabel a video as audio (the old mkv bug).
+          if (detectedKind === 'audio' && audioBuf && audioBuf.duration > 0) {
+            assets.splice(idx, 1, {
+              ...assets[idx],
+              duration: audioBuf.duration,
+              kind: 'audio',
+              loading: false,
+              missing: false,
+            });
+          } else {
+            console.warn(`[App] could not demux ${assets[idx].name} (${detectedKind}) — file may be corrupt or use an unsupported codec`);
+            assets.splice(idx, 1, { ...assets[idx], loading: false, missing: true, unsupported: true });
+          }
+          break;
+        }
+      }
+    };
+
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      w.terminate();
+      mixer?.destroy();
+    };
+  });
+
+  // ── Main-thread rAF clock — AudioContext drives playhead ──
+  onMount(() => {
+    let rafId = 0;
+    function tick() {
+      if (ui.playing && mixer) {
+        const t = mixer.currentTime;
+        const total = getTotal() || 0;
+        if (t >= total && total > 0) {
+          if (ui.loop) {
+            // Restart from the top without dropping playback (re-cue audio from 0).
+            ui.playhead = 0;
+            mixer.play(buildAudioClips(), 0, ui.playbackRate);
+            engineSend({ type: 'seek', time: 0 });
+          } else {
+            ui.playing = false;
+            ui.playhead = total;
+            engineSend({ type: 'seek', time: total });
+          }
+        } else {
+          ui.playhead = t;
+          engineSend({ type: 'seek', time: t });
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    }
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  });
+
+  // ── React to play/pause + playback-rate changes ──
+  // Restart audio on play/pause, clip edits, and rate change — but NOT on every
+  // playhead tick (ui.playhead is read untracked), which would re-cue audio 60×/s.
+  $effect(() => {
+    if (!mixer) return;
+    const playing = ui.playing;
+    const rate = ui.playbackRate;
+    if (playing) {
+      const audioClips = buildAudioClips();
+      untrack(() => mixer!.play(audioClips, ui.playhead, rate));
+    } else {
+      mixer.pause();
+    }
+  });
+
+  function isClipMissing(c: { sourceId: string }): boolean {
+    const a = assets.find((x: Asset) => x.id === c.sourceId);
+    return !a || a.missing === true;
+  }
+
+  function buildAudioClips(): AudioClipDesc[] {
+    // Audio comes from BOTH audio-track clips and video clips that carry an audio
+    // track (the mixer skips any clip without a decoded buffer). A video's own audio
+    // must play/export — it isn't limited to clips on audio tracks.
+    return doc.clips
+      .filter((c) => !isClipMissing(c))
+      .map((c) => ({
+        clipId: c.id,
+        assetId: c.sourceId,
+        trackStart: c.trackStart,
+        in: c.in,
+        out: c.out,
+        speed: c.speed,
+        gain: c.gain,
+        muted: doc.tracks.find((t) => t.id === c.trackId)?.muted ?? false,
+      }));
+  }
+
+  // ── Sync edit-list to worker whenever doc OR asset availability changes ──
+  $effect(() => {
+    // Compute each clip's EFFECTIVE missing state from live asset availability rather
+    // than a stale stored flag — so relinked clips start rendering and offline clips
+    // stay inert. Reading `assets` here makes this effect re-run on relink.
+    const clips = doc.clips.map((c) => ({ ...c, missing: isClipMissing(c) }));
+    const tracks = doc.tracks;
+    engineSend({
+      type: 'update_edit_list',
+      clips: JSON.parse(JSON.stringify(clips)),
+      tracks: JSON.parse(JSON.stringify(tracks)),
+    });
+  });
+
+  // ── Keep the preview canvas resolution in sync with the project/export resolution ──
+  $effect(() => {
+    const { width, height } = projectDimensions();
+    engineSend({ type: 'set_resolution', width, height });
+  });
+
+  // ── Media loading ──
+  // Load a File's media into an EXISTING asset slot (by id) and flip it online.
+  // Shared by import (resolve-or-create id) and explicit rebind (caller-chosen id),
+  // so both paths run the same kind-specific loader. `kind` is derived from the file.
+  async function loadMediaIntoAsset(assetId: string, file: File, kind: ReturnType<typeof detectKind>): Promise<void> {
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    // Files mp4box/worker can't parse but decodeAudioData can (MP3, WAV, OGG, FLAC…).
+    // M4A is an MP4 container — let the worker handle it.
+    const isNativeAudioOnly = kind === 'audio' && ext !== 'm4a';
+    const isImage = kind === 'image';
+
+    // Keep the raw File on the main thread so the Exporter can re-decode it.
+    fileStore.set(assetId, file);
+
+    if (isImage) {
+      // Bypass worker and audio decode — get dimensions from the bitmap directly.
+      try {
+        const bitmap = await createImageBitmap(file);
+        const objectUrl = URL.createObjectURL(file);
+        const idx = assets.findIndex((a: Asset) => a.id === assetId);
+        if (idx >= 0) {
+          assets.splice(idx, 1, {
+            ...assets[idx],
+            duration: 5, // default still-image duration on timeline (seconds)
+            width: bitmap.width, height: bitmap.height,
+            kind: 'image', loading: false, missing: false,
+            objectUrl,
+          });
+        }
+        bitmap.close();
+      } catch (err) {
+        console.error(`[App] image load failed ${assetId}`, err);
+        const idx = assets.findIndex((a: Asset) => a.id === assetId);
+        if (idx >= 0) assets.splice(idx, 1, { ...assets[idx], loading: false, missing: true });
+      }
       return;
     }
-    const made: Asset[] = [];
-    for (const name of names) {
-      const existing = assets.find((a: Asset) => a.name === name);
-      if (existing && existing.missing) {
-        relinkByName([makeMockAsset(name)]);
-      } else if (!existing) {
-        made.push(makeMockAsset(name));
+
+    const buffer = await file.arrayBuffer();
+
+    if (isNativeAudioOnly) {
+      // Bypass the worker — decodeAudioData handles these formats natively.
+      const audioBuf = await (mixer?.loadBuffer(assetId, buffer) ?? Promise.resolve(null));
+      const idx = assets.findIndex((a: Asset) => a.id === assetId);
+      if (idx < 0) return;
+      if (audioBuf && audioBuf.duration > 0) {
+        assets.splice(idx, 1, {
+          ...assets[idx], duration: audioBuf.duration,
+          kind: 'audio', loading: false, missing: false,
+        });
+      } else {
+        assets.splice(idx, 1, { ...assets[idx], loading: false, missing: true });
+      }
+      return;
+    }
+
+    const audioCopy = buffer.slice(0);  // keep a copy for main-thread audio decode
+    const audioP = mixer?.loadBuffer(assetId, audioCopy) ?? Promise.resolve(null);
+    pendingAudioDecodes.set(assetId, audioP);
+    engineSend({ type: 'load_source', assetId, buffer }, [buffer]);
+  }
+
+  // ── Import handler ──
+  async function importFile(file: File): Promise<void> {
+    const name = file.name;
+    const kind = detectKind(name);
+
+    const existing = assets.find((a: Asset) => a.name === name);
+    // Already have live media for this name — nothing to do.
+    if (existing && !existing.missing) return;
+
+    // RELINK an offline asset by name (reuse its id so existing clips rebind by
+    // sourceId), or create a fresh placeholder. Both fall through to the same loader.
+    let assetId: string;
+    if (existing && existing.missing) {
+      assetId = existing.id;
+      const idx = assets.findIndex((a: Asset) => a.id === assetId);
+      if (idx >= 0) assets.splice(idx, 1, { ...assets[idx], loading: true, missing: false, unsupported: false });
+    } else {
+      assetId = uid('a');
+      addAssets([{ id: assetId, name, duration: 0, width: 0, height: 0, kind, loading: true, missing: false }]);
+    }
+    ui.selectedAssetId = assetId;
+    ui.previewMode = 'asset';
+    await loadMediaIntoAsset(assetId, file, kind);
+  }
+
+  // Explicitly rebind ANY picked file to a specific (offline) asset slot — no
+  // filename match required. Clips stay bound by sourceId; the slot adopts the new
+  // file's name/kind so the bin reflects what's actually loaded.
+  async function rebindFile(assetId: string, file: File): Promise<void> {
+    const idx = assets.findIndex((a: Asset) => a.id === assetId);
+    if (idx < 0) return;
+    const kind = detectKind(file.name);
+    // Release any stale image preview blob before replacing the media.
+    const prevUrl = assets[idx].objectUrl;
+    if (prevUrl) { try { URL.revokeObjectURL(prevUrl); } catch { /* already revoked */ } }
+    assets.splice(idx, 1, {
+      ...assets[idx], name: file.name, kind,
+      loading: true, missing: false, unsupported: false, objectUrl: undefined,
+    });
+    ui.selectedAssetId = assetId;
+    ui.previewMode = 'asset';
+    await loadMediaIntoAsset(assetId, file, kind);
+  }
+
+  function handleImport(files: File[]) {
+    for (const f of files) importFile(f);
+  }
+
+  // ── Export (main thread — see engine/Exporter.ts) ──
+  let exportCancelFlag = false;
+
+  // EXPORT button opens the dialog in its settings step; the user picks options then starts.
+  function openExport() {
+    if (ui.exportJob?.status === 'running') return;
+    ui.exportJob = { status: 'setup', pct: 0, etaSec: null };
+  }
+
+  // Compute the project resolution from the chosen preset, keeping source aspect.
+  // This drives BOTH the export and the live preview canvas (encoders + the preview
+  // compositor require even dimensions), so the two always match.
+  function projectDimensions(): { width: number; height: number } {
+    const firstVideo = doc.clips
+      .filter((c) => !isClipMissing(c))
+      .map((c) => assets.find((a: Asset) => a.id === c.sourceId))
+      .find((a) => a && (a.kind === 'video' || a.kind === 'image') && a.width > 0);
+    const srcW = firstVideo?.width || 1280;
+    const srcH = firstVideo?.height || 720;
+    const res = project.settings.resolution;
+    if (res === 'source') {
+      return { width: srcW - (srcW % 2), height: srcH - (srcH % 2) };
+    }
+    const targetH = RESOLUTION_HEIGHTS[res];
+    const w = Math.round((srcW / srcH) * targetH);
+    return { width: w - (w % 2), height: targetH - (targetH % 2) };
+  }
+
+  async function startExport() {
+    if (ui.exportJob?.status === 'running') return;
+
+    const onlineClips = doc.clips.filter((c) => !isClipMissing(c));
+    if (!onlineClips.length) {
+      ui.exportJob = { status: 'error', pct: 0, etaSec: null, message: 'Nothing to export — add online clips to the timeline first.' };
+      return;
+    }
+
+    const { width, height } = projectDimensions();
+
+    const exportClips: ExportClip[] = onlineClips.map((c) => {
+      const track = doc.tracks.find((t) => t.id === c.trackId);
+      const asset = assets.find((a: Asset) => a.id === c.sourceId);
+      return {
+        clipId: c.id,
+        assetId: c.sourceId,
+        kind: asset?.kind ?? 'video',
+        trackKind: track?.kind ?? 'video',
+        trackIndex: doc.tracks.findIndex((t) => t.id === c.trackId),
+        trackStart: c.trackStart,
+        in: c.in,
+        out: c.out,
+        speed: c.speed,
+        gain: c.gain,
+        muted: track?.muted ?? false,
+      };
+    });
+
+    const audioBuffers = new Map<string, AudioBuffer>();
+    for (const a of assets) {
+      const buf = mixer?.getBuffer(a.id);
+      if (buf) audioBuffers.set(a.id, buf);
+    }
+
+    exportCancelFlag = false;
+    ui.exportJob = { status: 'running', pct: 0, etaSec: null };
+    const onProgress = (pct: number, etaSec: number | null, message?: string) => {
+      if (ui.exportJob?.status === 'running') ui.exportJob = { status: 'running', pct, etaSec, message };
+    };
+    const shouldCancel = () => exportCancelFlag;
+
+    try {
+      let blob: Blob | null = null;
+      let usedFast = false;
+      let fastSkip: string | undefined;
+
+      // ── Fast path: stream-copy / remux when the timeline is concat-compatible ──
+      // No decode/encode → fast, lossless, and keeps the source codec (so H.264
+      // sources export as a real MP4 even when the browser can't encode H.264).
+      // Analysis happens once inside fastConcatExport; ineligibility throws a typed
+      // error we catch to fall back silently to the re-encoder.
+      if (project.settings.fastConcat) {
+        const fastClips: FastClip[] = onlineClips.map((c) => {
+          const track = doc.tracks.find((t) => t.id === c.trackId);
+          return {
+            clipId: c.id, assetId: c.sourceId, trackId: c.trackId,
+            trackKind: track?.kind ?? 'video',
+            trackStart: c.trackStart, in: c.in, out: c.out, speed: c.speed,
+          };
+        });
+        try {
+          blob = await fastConcatExport({
+            clips: fastClips, files: fileStore,
+            resolution: project.settings.resolution,
+            format: project.settings.format,
+            onProgress: (pct, eta) => onProgress(pct, eta, 'Fast remux — no re-encode'),
+            shouldCancel,
+          });
+          usedFast = true;
+        } catch (err) {
+          if (err instanceof ExportCanceled) throw err;
+          if (err instanceof FastConcatIneligible) {
+            fastSkip = err.reason;
+            console.log('[Export] fast remux not eligible —', err.reason);
+          } else {
+            fastSkip = 'fast remux failed';
+            console.warn('[Export] fast remux errored, falling back to re-encode', err);
+          }
+        }
+      }
+
+      // ── Fallback: full decode → composite → single-encode ──
+      // The Exporter chooses the encoder internally: native H.264/AAC when the browser
+      // can encode AVC, software openh264 + AAC otherwise, or WebM for format 'webm' /
+      // 'auto' without native AVC. It self-falls-back to WebM if an MP4 path errors, so
+      // the export never hard-fails on a codec gap.
+      if (!blob) {
+        blob = await exportTimeline({
+          width, height,
+          frameRate: project.settings.fps,
+          quality: project.settings.quality,
+          format: project.settings.format,
+          totalDuration: getTotal() || 0,
+          clips: exportClips,
+          files: fileStore,
+          audioBuffers,
+          onProgress: (pct, etaSec) => onProgress(pct, etaSec),
+          shouldCancel,
+        });
+      }
+
+      const ext = blob.type.includes('webm') ? 'webm' : 'mp4';
+      // Name the download after the project (sanitised for the filesystem).
+      const base = (project.name || 'export').trim().replace(/[^\w.-]+/g, '_').replace(/^[_.]+|_+$/g, '') || 'export';
+      let note: string | undefined;
+
+      // Asked for MP4 but got WebM → both the native and software H.264 paths failed.
+      if (!usedFast && ext === 'webm' && project.settings.format === 'mp4') {
+        note = 'MP4 encoding failed on this browser — exported WebM instead.';
+      }
+      // 'auto' keeps WebM (no native H.264) for speed; MP4 is one setting away.
+      if (!note && !usedFast && ext === 'webm' && project.settings.format === 'auto') {
+        note = 'Exported WebM (fast). Set Format → MP4 for an H.264/AAC file'
+          + (fastSkip ? ` (Fast Remux skipped: ${fastSkip}).` : '.');
+      }
+
+      const url = URL.createObjectURL(blob);
+      ui.exportJob = { status: 'done', pct: 100, etaSec: 0, url, filename: `${base}.${ext}`, note, sizeBytes: blob.size };
+    } catch (err) {
+      if (err instanceof ExportCanceled) {
+        ui.exportJob = { status: 'canceled', pct: 0, etaSec: null };
+      } else {
+        console.error('[Export]', err);
+        ui.exportJob = { status: 'error', pct: 0, etaSec: null, message: String(err) };
       }
     }
-    if (made.length) {
-      addAssets(made);
-      ui.selectedAssetId = made[0].id;
-      ui.previewMode = 'asset';
+  }
+
+  function cancelExport() {
+    exportCancelFlag = true;
+  }
+
+  function closeExport() {
+    if (ui.exportJob?.url) {
+      const url = ui.exportJob.url;
+      setTimeout(() => URL.revokeObjectURL(url), 5_000);
     }
+    ui.exportJob = null;
   }
 
   function handleReset() {
     dispatch({ type: 'RESET', doc: INITIAL_DOC });
     seek(0);
+  }
+
+  async function handleNewProject() {
+    const hasWork = doc.clips.length > 0 || assets.length > 0;
+    if (hasWork) {
+      const ok = await askConfirm(
+        'Start a new project?\n\nThe current timeline and asset bin will be cleared. Your current project stays saved and can be restored later.',
+        { title: 'New project', confirmLabel: 'NEW PROJECT' },
+      );
+      if (!ok) return;
+    }
+    newProject();
+    seek(0);
+    ui.previewMode = 'timeline';
+    ui.selectedAssetId = '';
+  }
+
+  function openProjectSettings() {
+    ui.projectSettingsOpen = true;
   }
 
   function stepFrame(dir: number) {
@@ -56,6 +508,16 @@
     ui.playing = false;
     ui.previewMode = 'timeline';
     seek(where === 'start' ? 0 : getTotal() || 0);
+  }
+
+  // J/K/L shuttle: K pauses, L plays/faster, J slower (no reverse playback support).
+  const SPEED_LADDER = [0.25, 0.5, 1, 1.5, 2, 4];
+  function shuttle(dir: 1 | -1) {
+    ui.previewMode = 'timeline';
+    if (!ui.playing) { ui.playing = true; ui.playbackRate = 1; return; }
+    let idx = SPEED_LADDER.indexOf(ui.playbackRate);
+    if (idx < 0) idx = SPEED_LADDER.indexOf(1);
+    ui.playbackRate = SPEED_LADDER[Math.max(0, Math.min(SPEED_LADDER.length - 1, idx + dir))];
   }
 
   function duplicateSelected() {
@@ -80,6 +542,12 @@
         e.preventDefault(); duplicateSelected();
       } else if (e.code === 'Space') {
         e.preventDefault(); ui.previewMode = 'timeline'; ui.playing = !ui.playing;
+      } else if (e.key === 'k' || e.key === 'K') {
+        e.preventDefault(); ui.playing = false; ui.playbackRate = 1;
+      } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault(); shuttle(1);
+      } else if (e.key === 'j' || e.key === 'J') {
+        e.preventDefault(); shuttle(-1);
       } else if (e.key === ',' || e.key === 'ArrowLeft') {
         e.preventDefault(); stepFrame(e.shiftKey ? -10 : -1);
       } else if (e.key === '.' || e.key === 'ArrowRight') {
@@ -113,31 +581,6 @@
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
-
-  // ── RAF playback clock (Phase 1 stub; Web Audio clock in Phase 2) ──
-  onMount(() => {
-    let rafId = 0;
-    let lastNow = 0;
-
-    function tick(now: number) {
-      if (ui.playing) {
-        const dt = (now - lastNow) / 1000;
-        const t = getTotal() || 0;
-        const next = ui.playhead + dt;
-        if (next >= t) {
-          ui.playing = false;
-          ui.playhead = t;
-        } else {
-          ui.playhead = next;
-        }
-      }
-      lastNow = now;
-      rafId = requestAnimationFrame(tick);
-    }
-
-    rafId = requestAnimationFrame((now) => { lastNow = now; tick(now); });
-    return () => cancelAnimationFrame(rafId);
   });
 
   // ── Resizable dividers ──
@@ -198,8 +641,14 @@
   style="--grid-cols:{gridCols};--tl-h:{tlHPx}px"
 >
   <Tooltip />
-  <LeftRail onImport={handleImport} />
-  <Topbar onImport={handleImport} onReset={handleReset} />
+  <LeftRail onImport={handleImport} onRebind={rebindFile} />
+  <Topbar
+    onImport={handleImport}
+    onReset={handleReset}
+    onExport={openExport}
+    onNewProject={handleNewProject}
+    onProjectSettings={openProjectSettings}
+  />
   <Properties />
 
   <!-- Vertical divider between props and preview -->
@@ -225,4 +674,7 @@
   <WelcomeDialog />
   <ShortcutsModal />
   <OnboardingGuide />
+  <ConfirmDialog />
+  <ExportDialog onStart={startExport} onCancel={cancelExport} onClose={closeExport} />
+  <ProjectSettings />
 </div>

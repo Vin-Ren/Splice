@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { doc, dispatch, assets } from '../state/document.svelte.js';
-  import { ui, seek, zoomTo, fit, openMenu, flash, getFitZoom, zoomMax, getTotal } from '../state/ui.svelte.js';
+  import { ui, seek, zoomTo, fit, openMenu, flash, getFitZoom, zoomMax, zoomMin, getTotal } from '../state/ui.svelte.js';
   import { clipDur, clipInterval, snapValue, clampToGap, formatRuler, type Clip, type Asset } from '../utils/helpers.js';
   import ClipComponent from './Clip.svelte';
 
@@ -33,7 +33,8 @@
   let crossTrackHint = $state<{ trackId: string; px: number } | null>(null);
 
   let dropHint = $state<{ trackId: string; px: number; compatible: boolean; suggestKind: string | null } | null>(null);
-  let snapLine = $state<number | null>(null);
+  // Snap guide: the timeline TIME (seconds) a drag is currently snapped to, or null.
+  let snapTime = $state<number | null>(null);
   let newTrackHint = $state<string | null>(null);
 
   const isCompatible = (trackKind: string, assetKind: string | undefined) => {
@@ -60,7 +61,8 @@
     return arr;
   });
 
-  const atFit = $derived(ui.zoom <= getFitZoom() + 0.001);
+  // FIT button is "active" when the current zoom already shows the whole timeline.
+  const atFit = $derived(Math.abs(ui.zoom - getFitZoom()) < 0.5);
 
   function xToTime(clientX: number): number {
     if (!scrollRef) return 0;
@@ -100,17 +102,49 @@
     const el = scrollRef;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      // Zoom only when cursor is over the ruler
       const overRuler = rulerRowRef?.contains(e.target as Node);
-      if (!overRuler) return;
-      if (e.shiftKey) { el.scrollLeft += (e.deltaY || e.deltaX); e.preventDefault(); return; }
-      e.preventDefault();
-      const factor = Math.exp(-e.deltaY * 0.0016);
-      anchorRef = { time: xToTime(e.clientX), clientX: e.clientX };
-      zoomTo(ui.zoom * factor);
+      // ── Zoom ── Ctrl/Cmd+wheel anywhere, or a plain wheel over the ruler.
+      if (e.ctrlKey || e.metaKey || (overRuler && !e.shiftKey)) {
+        e.preventDefault();
+        const factor = Math.exp(-e.deltaY * 0.0016);
+        anchorRef = { time: xToTime(e.clientX), clientX: e.clientX };
+        zoomTo(ui.zoom * factor);
+        return;
+      }
+      // ── Horizontal pan ── Shift+wheel, or a plain vertical wheel when there's no
+      // vertical overflow to consume it (so the mouse wheel pans the timeline).
+      const canScrollY = el.scrollHeight - el.clientHeight > 1;
+      if (e.shiftKey || !canScrollY) {
+        const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        if (d !== 0) { el.scrollLeft += d; e.preventDefault(); }
+        return;
+      }
+      // Otherwise let the browser scroll natively (vertical + trackpad horizontal).
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
+  });
+
+  // ── Auto-follow the playhead ──
+  // When the playhead moves out of the visible lane area (playback, stepping, or a
+  // seek), page the view so it stays on screen. Depends ONLY on ui.playhead — zoom
+  // is read untracked so this never fights the zoom-anchor effect above.
+  $effect(() => {
+    const ph = ui.playhead;
+    if (!scrollRef) return;
+    untrack(() => {
+      const el = scrollRef;
+      const viewW = el.clientWidth - GUTTER_W; // visible lane width (px)
+      if (viewW <= 0) return;
+      const x = ph * ui.zoom;                  // playhead x in lane content space
+      const pad = 24;
+      const left = el.scrollLeft;
+      if (x < left + pad || x > left + viewW - pad) {
+        // Place the playhead ~10% from the left edge for lookahead.
+        const maxScroll = el.scrollWidth - el.clientWidth;
+        el.scrollLeft = Math.max(0, Math.min(maxScroll, x - viewW * 0.1));
+      }
+    });
   });
 
   // scroll to keep anchor point after zoom
@@ -197,8 +231,15 @@
   }
 
   function handleTrimEnd() {
-    const fz = getFitZoom();
-    if (ui.zoom < fz) zoomTo(fz);
+    // Intentionally a no-op for zoom. Previously this force-fitted the view
+    // (zoomTo(getFitZoom())) whenever trimming changed the timeline length,
+    // which made the whole view "snap to full timeline" after every resize.
+    // History was already snapshotted in handleTrimStart, so nothing to do here.
+    snapTime = null;
+  }
+
+  function handleSnapHint(t: number | null) {
+    snapTime = t;
   }
 
   function handleCrossTrackHint(hint: { trackId: string; px: number } | null) {
@@ -275,7 +316,7 @@
     e.preventDefault();
     const da = (window as any)._dragAsset as Asset | undefined;
     const assetObj = assets.find((a: Asset) => a.id === id);
-    if (!assetObj) return;
+    if (!assetObj || assetObj.missing) return;
     if (!da || isCompatible(trackKind, da.kind)) {
       const newId = `c${Date.now()}`;
       dispatch({ type: 'DROP', id: newId, asset: assetObj, t: xToTime(e.clientX), trackId });
@@ -306,7 +347,7 @@
     e.preventDefault();
     const da = (window as any)._dragAsset as Asset | undefined;
     const assetObj = assets.find((a: Asset) => a.id === id);
-    if (!assetObj) return;
+    if (!assetObj || assetObj.missing) return;
     const kind = da ? (da.kind === 'audio' ? 'audio' : 'video') : 'video';
     const newId = `c${Date.now()}`;
     dispatch({ type: 'CREATE_TRACK_AND_DROP', id: newId, asset: assetObj, t: xToTime(e.clientX), kind });
@@ -341,7 +382,7 @@
       <button class="btn btn--mono" onclick={() => dispatch({ type: 'ADD_TRACK', kind: 'audio' })} data-tip="Add a new audio track">+ AUDIO TRACK</button>
     </div>
     <div class="tl-zoom">
-      <button class="btn btn--icon" onclick={() => zoomAtPlayhead(ui.zoom / 1.3)} disabled={atFit} data-tip="Zoom out ( − )">−</button>
+      <button class="btn btn--icon" onclick={() => zoomAtPlayhead(ui.zoom / 1.3)} disabled={ui.zoom <= zoomMin} data-tip="Zoom out ( − )">−</button>
       <span class="zoom-meter mono">▭▭▭</span>
       <button class="btn btn--icon" onclick={() => zoomAtPlayhead(ui.zoom * 1.3)} disabled={ui.zoom >= zoomMax} data-tip="Zoom in ( + )">+</button>
       <button class="btn btn--icon{atFit ? ' is-active' : ''}" onclick={fit} data-tip="Fit whole timeline ( F )">FIT</button>
@@ -445,6 +486,7 @@
                     onDuplicate={handleDuplicate}
                     onDelete={handleDelete}
                     onCrossTrackHint={handleCrossTrackHint}
+                    onSnapHint={handleSnapHint}
                     {xToTime}
                     {yToTrackId}
                     targets={laneTargets(track.id, clip.id)}
@@ -489,8 +531,8 @@
           <div class="playhead-line"></div>
         </div>
 
-        {#if snapLine != null}
-          <div class="snap-guide" style="left:{GUTTER_W + snapLine}px"></div>
+        {#if snapTime != null}
+          <div class="snap-guide" style="left:{GUTTER_W + snapTime * ui.zoom}px"></div>
         {/if}
       </div>
     </div>
