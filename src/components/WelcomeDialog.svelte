@@ -18,7 +18,7 @@
         <p class="welcome-notice mono">⚠ PLEASE READ BEFORE USING</p>
         <ul class="welcome-list">
           <li><span class="w-icon">🖥</span><span><strong>Locally processed only</strong> — all media stays in your browser. Nothing is uploaded to any server.</span></li>
-          <li><span class="w-icon">⚠</span><span><strong>Simulated playback</strong> — real decode/encode is Phase 2. The timeline is functional but the canvas renders placeholder frames.</span></li>
+          <li><span class="w-icon">⚙</span><span><strong>Real in-browser engine</strong> — decode, playback, and H.264/AAC MP4 export all run locally via WebCodecs &amp; WebAssembly. Large files or long timelines can take a while to export.</span></li>
           <li><span class="w-icon">📦</span><span><strong>File size limits</strong> — very large files may cause performance issues depending on your browser and device.</span></li>
           <li><span class="w-icon">✂</span><span><strong>Simple editor only</strong> — Splice is designed for quick cuts, not complex colour grading or effects pipelines.</span></li>
           <li><span class="w-icon">💾</span><span><strong>Auto-saves locally</strong> — your edit is saved to localStorage. Clearing browser data will erase it.</span></li>

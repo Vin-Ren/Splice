@@ -17,7 +17,7 @@
       : null
   );
 
-  // Simulated audio meter state (real meters wired via timeupdate in Phase 2)
+  // Audio meter state — driven by real RMS levels from the AudioMixer analyser taps.
   let meterL = $state(0);
   let meterR = $state(0);
   let peakL = $state(0);
