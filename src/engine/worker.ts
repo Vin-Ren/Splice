@@ -1,28 +1,26 @@
 /**
- * EngineCore — dedicated Web Worker
+ * EngineCore — dedicated Web Worker (preview playback).
+ *
+ * Decodes + composites the timeline onto a transferred OffscreenCanvas using the
+ * SAME mediabunny path as the exporter (`VideoSampleSink` + 2D canvas with
+ * object-fit:contain letterboxing), so the preview matches the exported file. This
+ * replaces the old hand-rolled `VideoDecoder` pool + WebGL compositor + eager
+ * full-file sample extraction (which held every encoded packet in RAM).
  *
  * Message protocol (Main → Worker):
  *   { type: 'init',             canvas: OffscreenCanvas }
  *   { type: 'load_source',      assetId: string, buffer: ArrayBuffer }
  *   { type: 'update_edit_list', clips: WorkerClip[], tracks: WorkerTrack[] }
+ *   { type: 'set_resolution',   width: number, height: number }
  *   { type: 'seek',             time: number }
  *   { type: 'play',             playhead: number }
- *   { type: 'pause' }
- *   { type: 'scrub_start' }
- *   { type: 'scrub_end' }
- *   { type: 'export_start' }
+ *   { type: 'pause' | 'scrub_start' | 'scrub_end' }
  *
  * Message protocol (Worker → Main):
- *   { type: 'source_ready',     assetId: string, duration: number, width: number, height: number, kind: string }
- *   { type: 'timeupdate',       time: number }
- *   { type: 'export_progress',  pct: number }
- *   { type: 'export_done',      url: string }
- *   { type: 'export_error',     message: string }
+ *   { type: 'source_ready', assetId, duration, width, height, kind }
+ *   { type: 'source_error', assetId, message }
  */
-
-import { demux, type DemuxedSource } from './Demuxer.js';
-import { Decoder } from './Decoder.js';
-import { Compositor } from './Compositor.js';
+import { Input, BufferSource, ALL_FORMATS, VideoSampleSink } from 'mediabunny';
 
 // ── Edit-list types (mirror of the main-thread Doc types) ────────────────────
 interface WorkerClip {
@@ -42,71 +40,101 @@ interface WorkerTrack {
   muted: boolean;
 }
 
-// ── State ─────────────────────────────────────────────────────────────────────
-let compositor: Compositor | null = null;
-let decoder: Decoder | null = null;
+interface Source {
+  sink: VideoSampleSink | null; // null for audio-only sources
+  width: number;
+  height: number;
+  duration: number;
+  kind: 'video' | 'audio';
+}
 
-const sources = new Map<string, DemuxedSource>();
+// ── State ─────────────────────────────────────────────────────────────────────
+let canvas: OffscreenCanvas | null = null;
+let ctx: OffscreenCanvasRenderingContext2D | null = null;
+let canvasW = 1280, canvasH = 720;
+
+const sources = new Map<string, Source>();
 let clips: WorkerClip[] = [];
 let tracks: WorkerTrack[] = [];
-
 let currentTime = 0;
 let rafId = 0;
-// Requested preview resolution; may arrive before the compositor is initialized.
 let pendingResolution: { width: number; height: number } | null = null;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function clipDur(c: WorkerClip): number {
   return (c.out - c.in) / c.speed;
 }
-
 function getTrackIndex(trackId: string): number {
   return tracks.findIndex((t) => t.id === trackId);
 }
+/** object-fit: contain rect (matches Exporter.containRect so preview == export). */
+function containRect(sw: number, sh: number, dw: number, dh: number) {
+  const scale = Math.min(dw / sw, dh / sh);
+  const w = sw * scale, h = sh * scale;
+  return { x: (dw - w) / 2, y: (dh - h) / 2, w, h };
+}
+
+function applyResolution(width: number, height: number) {
+  canvasW = width;
+  canvasH = height;
+  if (canvas) { canvas.width = width; canvas.height = height; }
+}
 
 // ── Render loop ───────────────────────────────────────────────────────────────
-// Whether the canvas currently shows real content. Used to clear to black exactly
-// once when entering a genuine "no signal" state, instead of every frame.
+// `_hasContent` lets us clear to black exactly once when entering a genuine "no
+// signal" state instead of repainting black every frame. `rendering` serialises the
+// async getSample()s so ticks never overlap.
 let _hasContent = false;
-function tick() {
-  if (!compositor || !decoder) { rafId = requestAnimationFrame(tick); return; }
+let rendering = false;
 
-  const videoClips = clips
+async function render() {
+  if (!ctx) return;
+
+  const active = clips
     .filter((c) => {
       if (c.missing) return false;
       const t = tracks.find((tr) => tr.id === c.trackId);
       if (!t || t.kind === 'audio') return false;
-      // Only clips the worker can actually render a frame for. Image clips live on
-      // video tracks but have no registered decoder source (they're an HTML overlay
-      // in Preview) — including them here made the loop "hold" a stale video frame
-      // when only an image was under the playhead. Excluding them lets the canvas
-      // correctly clear to black where no real video is present.
-      if (!sources.has(c.sourceId)) return false;
+      // Image clips live on video tracks but are HTML overlays in Preview (no sink).
+      const src = sources.get(c.sourceId);
+      if (!src?.sink) return false;
       return currentTime >= c.trackStart && currentTime < c.trackStart + clipDur(c);
     })
-    .sort((a, b) => getTrackIndex(b.trackId) - getTrackIndex(a.trackId));
+    .sort((a, b) => getTrackIndex(b.trackId) - getTrackIndex(a.trackId)); // back-to-front: highest track index drawn first, track 0 (front-most) drawn last
 
-  if (videoClips.length === 0) {
-    // Genuine "no signal" — nothing under the playhead. Clear to black ONCE, then
-    // leave the canvas alone so we don't repaint black every frame.
-    if (_hasContent) { compositor.draw([]); _hasContent = false; }
-    rafId = requestAnimationFrame(tick);
+  if (!active.length) {
+    if (_hasContent) {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, canvasW, canvasH);
+      _hasContent = false;
+    }
     return;
   }
 
-  const layers = [];
-  for (const c of videoClips) {
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, canvasW, canvasH);
+  for (const c of active) {
+    const src = sources.get(c.sourceId);
+    if (!src?.sink) continue;
     const srcTime = c.in + (currentTime - c.trackStart) * c.speed;
-    const frame = decoder.getFrame(c.sourceId, srcTime);
-    if (frame) layers.push({ frame: frame.clone(), opacity: 1 });
+    try {
+      const sample = await src.sink.getSample(Math.max(0, srcTime));
+      if (sample) {
+        const r = containRect(sample.displayWidth, sample.displayHeight, canvasW, canvasH);
+        sample.draw(ctx, r.x, r.y, r.w, r.h);
+        sample.close();
+      }
+    } catch (err) {
+      console.warn('[worker] getSample failed', c.sourceId, err);
+    }
   }
+  _hasContent = true;
+}
 
-  // Only repaint when we actually have frames. If clips are active but their frames
-  // aren't decoded yet, HOLD the last presented frame rather than flashing black —
-  // this is the fix for the flickering preview canvas.
-  if (layers.length) {
-    compositor.draw(layers);
-    _hasContent = true;
+async function tick() {
+  if (ctx && !rendering) {
+    rendering = true;
+    try { await render(); } finally { rendering = false; }
   }
   rafId = requestAnimationFrame(tick);
 }
@@ -122,38 +150,36 @@ self.onmessage = async (e: MessageEvent) => {
 
   switch (msg.type as string) {
     case 'init': {
-      const canvas = msg.canvas as OffscreenCanvas;
-      compositor = new Compositor(canvas, 1280, 720);
-      // Apply any resolution requested before the compositor existed.
-      if (pendingResolution) compositor.resize(pendingResolution.width, pendingResolution.height);
-      decoder = new Decoder();
+      canvas = msg.canvas as OffscreenCanvas;
+      applyResolution(pendingResolution?.width ?? canvasW, pendingResolution?.height ?? canvasH);
+      ctx = canvas.getContext('2d');
       startLoop();
       break;
     }
 
     case 'load_source': {
       const { assetId, buffer } = msg as { assetId: string; buffer: ArrayBuffer };
-      console.log(`[worker] load_source ${assetId} bufferSize=${buffer.byteLength}`);
       try {
-        const src = await demux(assetId, buffer);
-        console.log(`[worker] demux OK ${assetId}: kind=${src.kind} ${src.width}×${src.height} dur=${src.duration.toFixed(2)}s codec=${src.videoCodec||'(none)'} audioCodec=${src.audioCodec||'(none)'} videoSamples=${src.videoSamples.length} audioSamples=${src.audioSamples.length} descBytes=${src.videoDescription?.byteLength??0}`);
-        sources.set(assetId, src);
-        if (decoder && src.videoTrackId) {
-          console.log(`[worker] registering decoder for ${assetId}`);
-          decoder.register(src);
-        } else {
-          console.log(`[worker] skipping decoder registration: decoder=${!!decoder} videoTrackId=${src.videoTrackId}`);
+        const input = new Input({ source: new BufferSource(buffer), formats: ALL_FORMATS });
+        if (!(await input.canRead())) throw new Error('Unrecognized or unsupported container');
+        const vt = await input.getPrimaryVideoTrack();
+        const at = await input.getPrimaryAudioTrack();
+        if (!vt && !at) throw new Error('No decodable video or audio track');
+
+        let sink: VideoSampleSink | null = null;
+        let width = 0, height = 0;
+        let kind: 'video' | 'audio' = 'audio';
+        if (vt && (await vt.canDecode())) {
+          sink = new VideoSampleSink(vt);
+          width = await vt.getDisplayWidth();
+          height = await vt.getDisplayHeight();
+          kind = 'video';
         }
-        self.postMessage({
-          type: 'source_ready',
-          assetId: src.assetId,
-          duration: src.duration,
-          width: src.width,
-          height: src.height,
-          kind: src.kind,
-        });
+        const duration = await input.computeDuration();
+        sources.set(assetId, { sink, width, height, duration, kind });
+        self.postMessage({ type: 'source_ready', assetId, duration, width, height, kind });
       } catch (err) {
-        console.error('[EngineCore] demux failed', assetId, err);
+        console.error('[EngineCore] load_source failed', assetId, err);
         self.postMessage({ type: 'source_error', assetId, message: String(err) });
       }
       break;
@@ -162,76 +188,29 @@ self.onmessage = async (e: MessageEvent) => {
     case 'update_edit_list': {
       clips = msg.clips as WorkerClip[];
       tracks = msg.tracks as WorkerTrack[];
-      console.log(`[worker] update_edit_list: ${clips.length} clips, ${tracks.length} tracks`, tracks.map(t=>`${t.kind}:${t.id}`));
       break;
     }
 
     case 'set_resolution': {
-      // Project/preview resolution is driven by the export settings on the main
-      // thread (App), so the preview always reflects what export will produce.
       const { width, height } = msg as { width: number; height: number };
       if (width > 0 && height > 0) {
         pendingResolution = { width, height };
-        if (compositor) { compositor.resize(width, height); console.log(`[worker] resolution → ${width}×${height}`); }
+        applyResolution(width, height);
       }
       break;
     }
 
-    case 'seek': {
-      // Main thread posts 'seek' continuously during playback (driven by AudioContext clock).
-      // Do NOT reset the decoder on every message — at 60fps the resets cancel pending decodes
-      // before they complete, so no frames ever accumulate. Only seek the decoder on backward
-      // jumps (can't decode backward) or large forward jumps (user scrubbing to a new position).
-      // Smooth playback advances by ~16ms per message and never triggers a reset.
-      const newTime = msg.time as number;
-      const delta = newTime - currentTime;
-      currentTime = newTime;
-      if ((delta < 0 || delta > 0.3) && decoder) {
-        for (const c of clips) {
-          if (currentTime >= c.trackStart && currentTime < c.trackStart + clipDur(c)) {
-            decoder.seekTo(c.sourceId, c.in + (currentTime - c.trackStart) * c.speed);
-          }
-        }
-      }
-      break;
-    }
-
+    case 'seek':
     case 'play': {
-      const playhead = msg.playhead as number;
-      currentTime = playhead;
-      console.log(`[worker] play playhead=${playhead.toFixed(3)}s clips=${clips.length}`);
-      if (decoder) {
-        for (const c of clips) {
-          if (!c.missing && sources.has(c.sourceId)) {
-            const srcTime = c.in + Math.max(0, playhead - c.trackStart) * c.speed;
-            console.log(`  seekTo ${c.sourceId} srcTime=${srcTime.toFixed(3)}s`);
-            decoder.seekTo(c.sourceId, srcTime);
-          }
-        }
-      }
+      currentTime = (msg.type === 'play' ? msg.playhead : msg.time) as number;
       break;
     }
 
-    case 'pause': {
-      // No-op for the worker — rendering just stops changing at the last currentTime
+    // pause is a no-op (the canvas just stops changing); scrub modes are no-ops now
+    // that mediabunny's VideoSampleSink handles random-access seeking itself.
+    case 'pause':
+    case 'scrub_start':
+    case 'scrub_end':
       break;
-    }
-
-    case 'scrub_start': {
-      if (decoder) {
-        for (const id of sources.keys()) decoder.setScrubMode(id, true);
-      }
-      break;
-    }
-
-    case 'scrub_end': {
-      if (decoder) {
-        for (const id of sources.keys()) decoder.setScrubMode(id, false);
-      }
-      break;
-    }
-
-    // NOTE: export no longer runs in the worker — it runs on the main thread
-    // (Exporter.ts) where OfflineAudioContext is available. See App.svelte.
   }
 };
