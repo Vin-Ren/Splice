@@ -2,3 +2,6 @@ node_modules/
 dist/
 reference/
 Prompt.md
+
+# Claude's auto-memory lives in ~/.claude/projects/.../memory; this is a stale local copy
+memory/
