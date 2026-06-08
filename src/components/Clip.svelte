@@ -22,13 +22,14 @@
     onSnapHint: (time: number | null) => void;
     xToTime: (clientX: number) => number;
     yToTrackId: (clientY: number) => string | null;
+    canDropTrack: (trackId: string) => boolean;
     targets: number[];
   }
 
   let {
     clip, asset, selected, trackKind, otherClips,
     onSelect, onMove, onMoveToTrack, onTrim, onTrimStart, onTrimEnd, onBeginDrag, onSplit,
-    onDuplicate, onDelete, onCrossTrackHint, onSnapHint, xToTime, yToTrackId, targets,
+    onDuplicate, onDelete, onCrossTrackHint, onSnapHint, xToTime, yToTrackId, canDropTrack, targets,
   }: Props = $props();
 
   // Minimum timeline length a clip may ever occupy (seconds). Guards against
@@ -105,11 +106,14 @@
       }
       if (!begun) return;
 
-      // Cross-track detection
-      const newTrackId = yToTrackId(ev.clientY);
-      if (newTrackId && newTrackId !== targetTrackId) targetTrackId = newTrackId;
-      if (newTrackId && newTrackId !== origTrackId) {
-        onCrossTrackHint({ trackId: newTrackId, px: Math.max(0, ev.clientX - scrollLeft()) });
+      // Cross-track detection — only retarget onto a kind-compatible track. Hovering
+      // an incompatible lane (audio→video, or video/image→audio) keeps the clip on its
+      // own track and shows no drop hint.
+      const overTrackId = yToTrackId(ev.clientY);
+      const ok = !!overTrackId && canDropTrack(overTrackId);
+      targetTrackId = ok ? overTrackId! : origTrackId;
+      if (ok && overTrackId !== origTrackId) {
+        onCrossTrackHint({ trackId: overTrackId!, px: Math.max(0, ev.clientX - scrollLeft()) });
       } else {
         onCrossTrackHint(null);
       }

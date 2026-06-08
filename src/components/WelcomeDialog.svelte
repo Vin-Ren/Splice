@@ -24,11 +24,15 @@
           <li><span class="w-icon">💾</span><span><strong>Auto-saves locally</strong> — your edit is saved to localStorage. Clearing browser data will erase it.</span></li>
         </ul>
         <div class="welcome-divider"></div>
+        <p class="welcome-notice mono">HOW TO USE</p>
         <ul class="welcome-list">
-          <li><span class="w-icon">▶</span>Drag assets from the left rail onto the timeline to build your edit</li>
-          <li><span class="w-icon">✂</span>Use blade mode ( B ) or S to split clips at the playhead</li>
-          <li><span class="w-icon">⌘</span>Undo / redo with ⌘Z / ⌘⇧Z — full history is tracked</li>
-          <li><span class="w-icon">?</span>Press ? anytime to see the full keyboard map</li>
+          <li><span class="w-icon">1</span><span><strong>Import</strong> — click <em>+ IMPORT</em> in the left rail (or drag files in) to add video, audio and images. Select an asset to preview it and see its details (and an image's length) in the <em>Properties</em> panel.</span></li>
+          <li><span class="w-icon">2</span><span><strong>Build the timeline</strong> — drag assets onto a track. Drop onto empty space to make a new track. Drag clips to move them, or across tracks to restack. Edges snap to clips and the playhead.</span></li>
+          <li><span class="w-icon">3</span><span><strong>Trim &amp; cut</strong> — drag a clip's left/right edge to trim, or select it and set exact <em>START / DURATION / END</em> (plus speed &amp; gain) in the <em>Properties</em> panel. Split at the playhead with <em>S</em>, or toggle blade mode (<em>B</em>) and click. <em>Delete</em> ripple-removes (hold <em>Alt</em> to leave a gap).</span></li>
+          <li><span class="w-icon">4</span><span><strong>Tracks</strong> — add video/audio tracks, mute with <em>M</em>, double-click a track name to rename, right-click for more. Upper tracks composite over lower ones.</span></li>
+          <li><span class="w-icon">5</span><span><strong>Play &amp; navigate</strong> — <em>Space</em> to play/pause, <em>J / K / L</em> to shuttle, <em>←/→</em> to step, <em>Home/End</em> to jump, <em>↻</em> to toggle loop. Scroll to pan; <em>Ctrl/⌘+scroll</em> or scroll over the ruler to zoom; <em>F</em> fits.</span></li>
+          <li><span class="w-icon">6</span><span><strong>Export</strong> — the <em>EXPORT</em> button renders to MP4 (H.264/AAC) or WebM. <em>⚡ Fast Remux</em> joins compatible clips with no re-encode — instant and lossless. In <em>⚙ Settings</em> set the resolution/format defaults and an optional fixed <em>Sequence Length</em>.</span></li>
+          <li><span class="w-icon">⌘</span><span><strong>Undo / redo</strong> with ⌘Z / ⌘⇧Z (full history). Edits auto-save locally. Press <em>?</em> anytime for the full keyboard map.</span></li>
         </ul>
       </div>
       <div class="welcome-foot">

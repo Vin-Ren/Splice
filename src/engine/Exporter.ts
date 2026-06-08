@@ -66,16 +66,21 @@ function audioBitrate(quality: Quality): number {
   return quality === 'high' ? 256_000 : quality === 'medium' ? 160_000 : 96_000;
 }
 
-// AAC isn't natively encodable on every browser. Register the WASM AAC encoder only
-// when native is missing — a registered coder takes PRECEDENCE, so registering
-// unconditionally would force software AAC even where native works. Loaded lazily.
-let aacReady: Promise<void> | null = null;
-function ensureAacEncoder(): Promise<void> {
-  return (aacReady ??= (async () => {
-    if (await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000 }).catch(() => false)) return;
+// AAC isn't reliably encodable on every browser: some Chrome builds report native AAC
+// as supported but throw on encode. Register the WASM AAC encoder (which takes
+// PRECEDENCE over native) lazily — `force` always installs it (used by the all-software
+// fallback so it can't inherit a flaky native AAC), otherwise only when native is absent.
+let softwareAacReady: Promise<void> | null = null;
+function registerSoftwareAac(): Promise<void> {
+  return (softwareAacReady ??= (async () => {
     try { (await import('@mediabunny/aac-encoder')).registerAacEncoder(); }
     catch (e) { console.warn('[Exporter] AAC encoder registration failed', e); }
   })());
+}
+async function ensureAac(force: boolean): Promise<void> {
+  if (force) return registerSoftwareAac();
+  if (await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000 }).catch(() => false)) return;
+  return registerSoftwareAac();
 }
 
 // ── Shared compositing / audio / progress ───────────────────────────────────────
@@ -222,7 +227,7 @@ class CanvasEncoder implements Encoder {
     const video = new CanvasSource(canvas, { codec: videoCodec, bitrate: videoBitrate(width, height, frameRate, quality) });
     output.addVideoTrack(video);
 
-    if (audioBuf && audioCodec === 'aac') await ensureAacEncoder();
+    if (audioBuf && audioCodec === 'aac') await ensureAac(false);
     const audio = audioBuf ? new AudioBufferSource({ codec: audioCodec, bitrate: audioBitrate(quality) }) : null;
     if (audio) output.addAudioTrack(audio);
     await output.start();
@@ -270,7 +275,9 @@ class SoftwareMp4Encoder implements Encoder {
     } catch (err) { enc.cancel(); throw err; }
 
     onProgress(90, null);
-    if (audioBuf) await ensureAacEncoder();
+    // Force the software AAC encoder — this is the all-software fallback, so it must not
+    // inherit a flaky native AAC that may have just failed the native path.
+    if (audioBuf) await ensureAac(true);
     const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
     const video = new EncodedVideoPacketSource('avc');
     output.addVideoTrack(video);
@@ -327,6 +334,7 @@ export async function exportTimeline(opts: ExportOptions): Promise<Blob> {
   const chain = await selectChain(opts);
   console.log(`[Exporter] ${opts.width}×${opts.height} @${opts.frameRate}fps ${opts.format} → ${chain.map((e) => e.label).join(' → ')}`);
 
+  _lastFailures = [];
   try {
     let lastErr: unknown;
     for (const encoder of chain) {
@@ -334,6 +342,8 @@ export async function exportTimeline(opts: ExportOptions): Promise<Blob> {
       catch (err) {
         if (err instanceof ExportCanceled) throw err;
         lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        _lastFailures.push(`${encoder.label}: ${msg}`);
         console.warn(`[Exporter] ${encoder.label} failed — trying next`, err);
       }
     }
@@ -341,4 +351,11 @@ export async function exportTimeline(opts: ExportOptions): Promise<Blob> {
   } finally {
     for (const b of src.bitmaps.values()) b.close();
   }
+}
+
+// Encoder failures from the most recent export (the ones that were tried before the
+// one that succeeded). Lets the UI explain why a requested MP4 fell back to WebM.
+let _lastFailures: string[] = [];
+export function lastExportFailures(): string {
+  return _lastFailures.join('; ');
 }

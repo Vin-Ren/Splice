@@ -1,5 +1,5 @@
 import { clipDur, type Asset, type Clip } from '../utils/helpers.js';
-import { doc, assets } from './document.svelte.js';
+import { doc, assets, project } from './document.svelte.js';
 
 // Re-export the shared render-settings types/consts (defined in helpers so the
 // document store can own per-project settings without importing this module).
@@ -71,6 +71,9 @@ export const ui = $state({
   loop: false,
   railOpen: true,
   selectedAssetId: 'a1',
+  // Which kind of item was focused most recently — drives what the settings panel
+  // shows (asset properties vs. project settings).
+  lastFocused: 'asset' as 'asset' | 'clip',
   previewMode: 'timeline' as 'timeline' | 'asset',
   railWidth: 180,
   menu: null as MenuState | null,
@@ -87,6 +90,13 @@ export const ui = $state({
   exportJob: null as ExportJob | null,
   // project settings dialog visibility
   projectSettingsOpen: false,
+  // "report an issue" dialog visibility
+  reportOpen: false,
+  // "new project" chooser (blank vs. import .splice) visibility
+  newProjectOpen: false,
+  // Onboarding "you did it" flags for actions that can't be inferred from doc state
+  // alone (this session only). Set at the relevant handlers; read by the guide.
+  tour: { moved: false, resized: false, exported: false, sharedFile: false, openedProjects: false, tracks: false },
   // in-page confirm dialog (replaces native confirm())
   confirm: null as { message: string; title: string; confirmLabel: string; danger: boolean } | null,
 });
@@ -123,9 +133,20 @@ export function getTotal(): number {
   return doc.clips.reduce((m: number, c: Clip) => Math.max(m, c.trackStart + clipDur(c)), 0);
 }
 
+// Sequence/export length: the explicit project duration if set, else the clips' extent.
+export function getDuration(): number {
+  return project.settings.duration > 0 ? project.settings.duration : getTotal();
+}
+
+// Visible/navigable timeline extent: never shorter than the clips, so a sequence length
+// set below the content still shows (and lets you reach) the overhanging clips.
+export function getTimelineEnd(): number {
+  return Math.max(getDuration(), getTotal());
+}
+
 export function getFitZoom(): number {
   const w = Math.max(120, ui.viewportW - 34);
-  return Math.max(ZMIN, Math.min(ZMAX, w / Math.max(getTotal(), 0.5)));
+  return Math.max(ZMIN, Math.min(ZMAX, w / Math.max(getTimelineEnd(), 0.5)));
 }
 
 export const zoomMax = ZMAX;
@@ -153,7 +174,7 @@ export function getPreviewFrame(): PreviewFrame {
 // ── action helpers ──
 export function seek(t: number) {
   ui.previewMode = 'timeline';
-  ui.playhead = Math.max(0, Math.min(getTotal() || 0, t));
+  ui.playhead = Math.max(0, Math.min(getTimelineEnd() || 0, t));
 }
 
 export function zoomTo(z: number) {

@@ -51,6 +51,7 @@ export interface Action {
   v?: number;
   playhead?: number;
   name?: string;
+  dir?: 'up' | 'down';
   doc?: Doc;
 }
 
@@ -153,6 +154,14 @@ function docReducer(doc: Doc, a: Action): Doc {
     case 'REMOVE_TRACK': {
       if (tracks.length <= 1) return doc;
       return { ...doc, tracks: tracks.filter((t) => t.id !== a.id), clips: clips.filter((c) => c.trackId !== a.id) };
+    }
+    case 'MOVE_TRACK': {
+      const i = tracks.findIndex((t) => t.id === a.id);
+      const j = a.dir === 'up' ? i - 1 : i + 1;
+      if (i < 0 || j < 0 || j >= tracks.length) return doc;
+      const next = tracks.slice();
+      [next[i], next[j]] = [next[j], next[i]];
+      return { ...doc, tracks: next };
     }
     case 'TOGGLE_MUTE':
       return { ...doc, tracks: tracks.map((t) => t.id === a.id ? { ...t, muted: !t.muted } : t) };
@@ -489,6 +498,18 @@ export const assets = $state<Asset[]>(_loaded.assets);
 
 export function addAssets(newAssets: Asset[]) {
   for (const a of newAssets) assets.push(a);
+}
+
+// Set an asset's default duration (seconds). Intended for images, whose timeline
+// length is arbitrary. Only affects clips created from this point on — existing copies
+// on the timeline keep their length (edit a clip directly to resize it). Subsecond
+// values are allowed.
+export function setAssetDuration(assetId: string, seconds: number) {
+  const idx = assets.findIndex((a) => a.id === assetId);
+  if (idx < 0) return;
+  const dur = Math.max(0.05, seconds);
+  assets.splice(idx, 1, { ...assets[idx], duration: dur });
+  scheduleSave();
 }
 
 // Remove an asset from the bin and ripple-delete every clip that referenced it.

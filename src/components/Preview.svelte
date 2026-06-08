@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ui, seek, getTotal, getPreviewFrame } from '../state/ui.svelte.js';
+  import { ui, seek, getTimelineEnd, getPreviewFrame } from '../state/ui.svelte.js';
   import { formatTC } from '../utils/helpers.js';
   import { engineSend, getWorker } from '../engine/bridge.js';
   import { meterReader } from '../engine/mediaStore.js';
@@ -76,14 +76,14 @@
   function stepFrame(dir: number) {
     ui.playing = false;
     ui.previewMode = 'timeline';
-    const t = getTotal() || 0;
+    const t = getTimelineEnd() || 0;
     seek(Math.max(0, Math.min(t, ui.playhead + dir / 30)));
   }
 
   function jumpTo(where: 'start' | 'end') {
     ui.playing = false;
     ui.previewMode = 'timeline';
-    seek(where === 'start' ? 0 : getTotal() || 0);
+    seek(where === 'start' ? 0 : getTimelineEnd() || 0);
   }
 
   let scrubEl: HTMLDivElement;
@@ -102,7 +102,7 @@
     if (!scrubEl) return;
     const r = scrubEl.getBoundingClientRect();
     const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-    seek(frac * (getTotal() || 0));
+    seek(frac * (getTimelineEnd() || 0));
   }
 
   const frameLabel = $derived(() => {
@@ -126,6 +126,12 @@
   // sit at even intervals like a real meter. METER_MIN_DB is the bottom of the scale.
   const METER_MIN_DB = -48;
   const METER_TICKS = [0, -10, -20, -30, -40]; // dBFS labels, top → bottom
+  // Level zones drawn as darker bands behind the meter: a mid band for conversational
+  // levels and a darker high band for loud/peaking levels.
+  const METER_REGIONS = [
+    { fromDb: -24, toDb: -12, cls: 'region-mid' },  // talking
+    { fromDb: -12, toDb: 0, cls: 'region-high' },   // shouting / near clipping
+  ];
   /** Vertical position (0..1) for an amplitude on the dB scale. */
   function ampToPos(amp: number): number {
     if (amp <= 0) return 0;
@@ -159,6 +165,9 @@
       </div>
       <div class="meter-ch">
         <div class="meter-track">
+          {#each METER_REGIONS as r}
+            <div class="meter-region {r.cls}" style="bottom:{dbPos(r.fromDb) * 100}%;height:{(dbPos(r.toDb) - dbPos(r.fromDb)) * 100}%"></div>
+          {/each}
           {#each METER_TICKS as t}
             <div class="meter-gridline" style="bottom:{dbPos(t) * 100}%"></div>
           {/each}
@@ -169,6 +178,9 @@
       </div>
       <div class="meter-ch">
         <div class="meter-track">
+          {#each METER_REGIONS as r}
+            <div class="meter-region {r.cls}" style="bottom:{dbPos(r.fromDb) * 100}%;height:{(dbPos(r.toDb) - dbPos(r.fromDb)) * 100}%"></div>
+          {/each}
           {#each METER_TICKS as t}
             <div class="meter-gridline" style="bottom:{dbPos(t) * 100}%"></div>
           {/each}
@@ -197,7 +209,7 @@
       <div class="transport-tc mono">
         <span>{formatTC(ui.playhead)}</span>
         <span class="tc-sep">/</span>
-        <span>{formatTC(getTotal() || 0)}</span>
+        <span>{formatTC(getTimelineEnd() || 0)}</span>
       </div>
       <select class="speed-select mono" bind:value={ui.playbackRate} data-tip="Playback speed (preview only)">
         {#each [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4] as r}
@@ -211,7 +223,7 @@
       role="slider"
       aria-label="Timeline position"
       aria-valuemin={0}
-      aria-valuemax={getTotal() || 0}
+      aria-valuemax={getTimelineEnd() || 0}
       aria-valuenow={ui.playhead}
       tabindex="0"
       bind:this={scrubEl}
@@ -220,7 +232,7 @@
       <div class="scrub-track"></div>
       <div
         class="scrub-head"
-        style="left:{getTotal() ? (ui.playhead / getTotal()) * 100 : 0}%"
+        style="left:{getTimelineEnd() ? (ui.playhead / getTimelineEnd()) * 100 : 0}%"
       ></div>
     </div>
   </div>

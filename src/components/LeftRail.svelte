@@ -42,6 +42,7 @@
   function selectAsset(id: string) {
     ui.selectedAssetId = id;
     ui.previewMode = 'asset';
+    ui.lastFocused = 'asset';
   }
 
   // Open a file picker bound to a specific asset, to rebind ANY chosen file to it
@@ -63,6 +64,7 @@
   function startResize(e: MouseEvent) {
     if (e.button !== 0) return;
     e.preventDefault();
+    ui.tour.resized = true;
     const startX = e.clientX;
     const startW = ui.railWidth;
     function onMove(ev: MouseEvent) {
@@ -138,7 +140,7 @@
   <div class="rail-head">
     <div class="rail-head-title">
       <span class="mono-caps">Assets {#if assets.length}<span class="rail-count">{assets.length}</span>{/if}</span>
-      <button class="btn btn--icon" onclick={() => { ui.railOpen = false; }} data-tip="Collapse rail">‹</button>
+      <button class="btn btn--icon" onclick={() => { ui.railOpen = false; ui.tour.resized = true; }} data-tip="Collapse rail">‹</button>
     </div>
     <div class="rail-head-actions">
       <button class="btn btn--mono rail-head-import" onclick={handleImportClick} data-tip="Import media files">+ IMPORT</button>

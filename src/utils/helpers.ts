@@ -58,13 +58,16 @@ export function formatTC(sec: number): string {
   return `${p(h)}:${p(m)}:${p(s)}`;
 }
 
-// MM:SS for the ruler (tighter)
+// M:SS for the ruler, with subsecond precision (e.g. 0:05.5) when the tick is fractional.
 export function formatRuler(sec: number): string {
   sec = Math.max(0, sec || 0);
   const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(m)}:${p(s)}`;
+  const s = sec - m * 60;
+  const whole = Math.floor(s);
+  const ss = String(whole).padStart(2, '0');
+  const frac = s - whole;
+  if (frac < 0.001) return `${m}:${ss}`;
+  return `${m}:${ss}${frac.toFixed(2).slice(1).replace(/0+$/, '')}`; // ".5", ".25"
 }
 
 // timeline-space duration of a clip = trimmed source length / speed
@@ -148,6 +151,9 @@ export interface ExportSettings {
   // faster, lossless, and keeps the source codec (e.g. real H.264 MP4 even when the
   // browser can't ENCODE H.264). Falls back to re-encode when not eligible.
   fastConcat: boolean;
+  // Explicit sequence length (seconds). 0 = auto (derived from the clips). When set,
+  // the ruler/playhead extend to it and export renders exactly this long.
+  duration: number;
 }
 
 /** Target height (px) for each resolution preset; width is derived from source aspect. */
@@ -156,7 +162,7 @@ export const RESOLUTION_HEIGHTS: Record<Exclude<ExportResolution, 'source'>, num
 };
 
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
-  resolution: 'source', fps: 30, quality: 'high', format: 'auto', fastConcat: true,
+  resolution: 'source', fps: 30, quality: 'high', format: 'auto', fastConcat: true, duration: 0,
 };
 
 export const DEFAULT_PROJECT_NAME = 'Untitled Project';

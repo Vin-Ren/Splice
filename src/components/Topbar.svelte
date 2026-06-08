@@ -7,16 +7,12 @@
   import { ui, askConfirm } from '../state/ui.svelte.js';
 
   let {
-    onImport, onReset, onExport, onNewProject, onProjectSettings,
+    onExport, onNewProject, onProjectSettings,
   }: {
-    onImport?: (files: File[]) => void;
-    onReset?: () => void;
     onExport?: () => void;
     onNewProject?: () => void;
     onProjectSettings?: () => void;
   } = $props();
-
-  let fileInput: HTMLInputElement;
 
   // ── Project switcher dropdown ──
   let switcherOpen = $state(false);
@@ -39,6 +35,7 @@
   function switchTo(id: string) {
     switcherOpen = false;
     openProject(id);
+    ui.tour.openedProjects = true;
   }
 
   async function removeProject(e: MouseEvent, p: ProjectRegistryEntry) {
@@ -55,17 +52,6 @@
   function fmtDate(ts: number): string {
     try { return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); }
     catch { return ''; }
-  }
-
-  function handleImport() {
-    fileInput?.click();
-  }
-
-  function handleFiles(e: Event) {
-    const input = e.target as HTMLInputElement;
-    const files = Array.from(input.files ?? []);
-    if (files.length) onImport?.(files);
-    input.value = '';
   }
 
   function handleExport() {
@@ -164,8 +150,11 @@
         localStorage.removeItem('splice_onboard');
       }}
     >GUIDE</button>
-    <button class="btn btn--mono" data-tip="Import media" onclick={handleImport}>IMPORT</button>
-    <button class="btn btn--mono" data-tip="Reset the edit" onclick={onReset}>RESET</button>
+    <button
+      class="btn btn--icon"
+      data-tip="Report a bug or request a feature"
+      onclick={() => { ui.reportOpen = true; }}
+    >⚑ REPORT</button>
     <button
       class="btn btn--mono btn--solid"
       disabled={ui.exportJob?.status === 'running'}
@@ -174,12 +163,3 @@
     >{ui.exportJob?.status === 'running' ? `${ui.exportJob.pct}%` : 'EXPORT'}</button>
   </div>
 </header>
-
-<input
-  bind:this={fileInput}
-  type="file"
-  multiple
-  accept="video/*,audio/*,image/*"
-  style="display:none"
-  onchange={handleFiles}
-/>

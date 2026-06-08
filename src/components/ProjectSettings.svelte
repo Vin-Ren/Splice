@@ -1,13 +1,29 @@
 <script lang="ts">
   import { ui } from '../state/ui.svelte.js';
   import {
-    project, renameProject,
+    project, renameProject, assets, setAssetDuration,
     exportProjectJSON, projectFileName, importProjectJSON,
   } from '../state/document.svelte.js';
   import type { ExportResolution } from '../state/ui.svelte.js';
 
   let fileInput = $state<HTMLInputElement>();
   let importError = $state('');
+
+  // Properties of the most-recently-focused asset (shown when an asset was focused last).
+  const focusedAsset = $derived(
+    ui.lastFocused === 'asset' ? (assets.find((a) => a.id === ui.selectedAssetId) ?? null) : null
+  );
+
+  function onAssetDuration(e: Event) {
+    const v = parseFloat((e.target as HTMLInputElement).value);
+    if (focusedAsset && Number.isFinite(v) && v > 0) setAssetDuration(focusedAsset.id, v);
+  }
+
+  // Explicit sequence length (0 = auto, derived from clips).
+  function onSeqDuration(e: Event) {
+    const v = parseFloat((e.target as HTMLInputElement).value);
+    project.settings.duration = Number.isFinite(v) && v > 0 ? v : 0;
+  }
 
   const resolutions: { value: ExportResolution; label: string }[] = [
     { value: 'source', label: 'Source' },
@@ -37,6 +53,7 @@
     a.href = url;
     a.download = projectFileName();
     a.click();
+    ui.tour.sharedFile = true;
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
 
@@ -72,6 +89,24 @@
       </div>
 
       <div class="export-body">
+        {#if focusedAsset}
+          <div class="ps-section mono">ASSET · {focusedAsset.kind.toUpperCase()}</div>
+          <div class="ps-prop"><span class="export-label mono">NAME</span><span class="ps-val mono">{focusedAsset.name}</span></div>
+          {#if focusedAsset.width > 0}
+            <div class="ps-prop"><span class="export-label mono">DIMENSIONS</span><span class="ps-val mono">{focusedAsset.width}×{focusedAsset.height}</span></div>
+          {/if}
+          <div class="ps-prop"><span class="export-label mono">STATUS</span><span class="ps-val mono">{focusedAsset.missing ? 'OFFLINE' : focusedAsset.loading ? 'LOADING…' : 'ONLINE'}</span></div>
+          <label class="export-field">
+            <span class="export-label mono">DURATION</span>
+            {#if focusedAsset.kind === 'image'}
+              <input class="export-select mono" type="number" min="0.05" step="0.1" value={focusedAsset.duration.toFixed(2)} onchange={onAssetDuration} data-tip="Default length for new clips made from this image (existing clips keep their length)" />
+            {:else}
+              <span class="ps-val mono">{focusedAsset.duration.toFixed(2)}s · source</span>
+            {/if}
+          </label>
+          <div class="ps-section mono">PROJECT</div>
+        {/if}
+
         <label class="export-field">
           <span class="export-label mono">PROJECT NAME</span>
           <input
@@ -126,14 +161,36 @@
           </select>
         </label>
 
+        <label class="export-field">
+          <span class="export-label mono">SEQUENCE LENGTH</span>
+          <span class="ps-res">
+            <input
+              class="export-select mono"
+              type="number" min="0" step="0.1"
+              value={project.settings.duration > 0 ? project.settings.duration : ''}
+              placeholder="Auto (clips)"
+              onchange={onSeqDuration}
+              data-tip="Explicit timeline length in seconds; export renders exactly this long"
+            />
+            <button
+              class="btn btn--mono"
+              onclick={() => (project.settings.duration = 0)}
+              disabled={project.settings.duration === 0}
+              data-tip="Use the clips' length"
+            >AUTO</button>
+          </span>
+        </label>
+
         <div class="ps-section mono">PROJECT FILE</div>
         <div class="ps-file-row">
           <button class="btn btn--mono" onclick={exportProjectFile} data-tip="Save this project to a .splice file">⬇ EXPORT .splice</button>
           <button class="btn btn--mono" onclick={pickProjectFile} data-tip="Open a .splice file as a new project">⬆ IMPORT .splice</button>
         </div>
         <div class="ps-note mono">
-          A .splice file stores the timeline, tracks and settings (not the media). Importing
-          opens it as a new project; re-import the media files to relink them.
+          A .splice file stores the timeline, tracks and settings (not the media). To share a
+          project, zip a folder with the .splice file next to its asset files: the recipient
+          imports the .splice, then re-imports the whole folder (select all) to relink clips by
+          filename.
         </div>
         {#if importError}<div class="ps-error mono">⚠ {importError}</div>{/if}
 
@@ -167,6 +224,8 @@
     font-size: 10px; letter-spacing: .1em; color: var(--muted);
     border-top: 2px solid var(--ink); padding-top: 12px; margin-top: 2px;
   }
+  .ps-prop { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .ps-val { font-size: 12px; color: var(--ink); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
   .ps-res { display: flex; gap: 6px; align-items: center; }
   .ps-res .export-select { min-width: 120px; }
   .ps-file-row { display: flex; gap: 6px; }

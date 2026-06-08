@@ -13,14 +13,16 @@
   import ConfirmDialog from './components/ConfirmDialog.svelte';
   import ExportDialog from './components/ExportDialog.svelte';
   import ProjectSettings from './components/ProjectSettings.svelte';
+  import ReportIssue from './components/ReportIssue.svelte';
+  import NewProjectDialog from './components/NewProjectDialog.svelte';
 
-  import { dispatch, doc, assets, addAssets, relinkByName, INITIAL_DOC, project, newProject } from './state/document.svelte.js';
-  import { ui, seek, zoomTo, getFitZoom, getTotal, flash, RESOLUTION_HEIGHTS, askConfirm } from './state/ui.svelte.js';
+  import { dispatch, doc, assets, addAssets, relinkByName, project } from './state/document.svelte.js';
+  import { ui, seek, zoomTo, getFitZoom, getTimelineEnd, getDuration, flash, RESOLUTION_HEIGHTS } from './state/ui.svelte.js';
   import { uid, FRAME, detectKind } from './utils/helpers.js';
   import type { Asset } from './utils/helpers.js';
   import { setWorker, engineSend } from './engine/bridge.js';
   import { AudioMixer, type AudioClipDesc } from './engine/AudioMixer.js';
-  import { exportTimeline, ExportCanceled, type ExportClip } from './engine/Exporter.js';
+  import { exportTimeline, ExportCanceled, lastExportFailures, type ExportClip } from './engine/Exporter.js';
   import { fastConcatExport, FastConcatIneligible, type FastClip } from './engine/FastConcat.js';
   import { fileStore, setMeterReader, setBufferReleaser } from './engine/mediaStore.js';
 
@@ -114,7 +116,7 @@
     function tick() {
       if (ui.playing && mixer) {
         const t = mixer.currentTime;
-        const total = getTotal() || 0;
+        const total = getTimelineEnd() || 0;
         if (t >= total && total > 0) {
           if (ui.loop) {
             // Restart from the top without dropping playback (re-cue audio from 0).
@@ -426,7 +428,7 @@
           frameRate: project.settings.fps,
           quality: project.settings.quality,
           format: project.settings.format,
-          totalDuration: getTotal() || 0,
+          totalDuration: getDuration() || 0,
           clips: exportClips,
           files: fileStore,
           audioBuffers,
@@ -442,7 +444,8 @@
 
       // Asked for MP4 but got WebM → both the native and software H.264 paths failed.
       if (!usedFast && ext === 'webm' && project.settings.format === 'mp4') {
-        note = 'MP4 encoding failed on this browser — exported WebM instead.';
+        const why = lastExportFailures();
+        note = 'MP4 encoding failed on this browser — exported WebM instead.' + (why ? ` (${why})` : '');
       }
       // 'auto' keeps WebM (no native H.264) for speed; MP4 is one setting away.
       if (!note && !usedFast && ext === 'webm' && project.settings.format === 'auto') {
@@ -452,6 +455,7 @@
 
       const url = URL.createObjectURL(blob);
       ui.exportJob = { status: 'done', pct: 100, etaSec: 0, url, filename: `${base}.${ext}`, note, sizeBytes: blob.size };
+      ui.tour.exported = true;
     } catch (err) {
       if (err instanceof ExportCanceled) {
         ui.exportJob = { status: 'canceled', pct: 0, etaSec: null };
@@ -474,21 +478,12 @@
     ui.exportJob = null;
   }
 
-  function handleReset() {
-    dispatch({ type: 'RESET', doc: INITIAL_DOC });
-    seek(0);
+  function handleNewProject() {
+    ui.newProjectOpen = true;
   }
 
-  async function handleNewProject() {
-    const hasWork = doc.clips.length > 0 || assets.length > 0;
-    if (hasWork) {
-      const ok = await askConfirm(
-        'Start a new project?\n\nThe current timeline and asset bin will be cleared. Your current project stays saved and can be restored later.',
-        { title: 'New project', confirmLabel: 'NEW PROJECT' },
-      );
-      if (!ok) return;
-    }
-    newProject();
+  // Reset the view after a blank project is created or a .splice is imported.
+  function afterNewProject() {
     seek(0);
     ui.previewMode = 'timeline';
     ui.selectedAssetId = '';
@@ -496,18 +491,19 @@
 
   function openProjectSettings() {
     ui.projectSettingsOpen = true;
+    ui.tour.openedProjects = true;
   }
 
   function stepFrame(dir: number) {
     ui.playing = false;
     ui.previewMode = 'timeline';
-    seek(Math.max(0, Math.min(getTotal() || 0, ui.playhead + dir * FRAME)));
+    seek(Math.max(0, Math.min(getTimelineEnd() || 0, ui.playhead + dir * FRAME)));
   }
 
   function jump(where: 'start' | 'end') {
     ui.playing = false;
     ui.previewMode = 'timeline';
-    seek(where === 'start' ? 0 : getTotal() || 0);
+    seek(where === 'start' ? 0 : getTimelineEnd() || 0);
   }
 
   // J/K/L shuttle: K pauses, L plays/faster, J slower (no reverse playback support).
@@ -593,6 +589,7 @@
   function startResizeTimeline(e: MouseEvent) {
     if (e.button !== 0) return;
     e.preventDefault();
+    ui.tour.resized = true;
     const startY = e.clientY;
     const startH = tlHPx;
     const move = (ev: MouseEvent) => {
@@ -610,6 +607,7 @@
   function startResizeProps(e: MouseEvent) {
     if (e.button !== 0) return;
     e.preventDefault();
+    ui.tour.resized = true;
     const startX = e.clientX;
     const startFrac = propsFrac;
     const move = (ev: MouseEvent) => {
@@ -643,8 +641,6 @@
   <Tooltip />
   <LeftRail onImport={handleImport} onRebind={rebindFile} />
   <Topbar
-    onImport={handleImport}
-    onReset={handleReset}
     onExport={openExport}
     onNewProject={handleNewProject}
     onProjectSettings={openProjectSettings}
@@ -677,4 +673,6 @@
   <ConfirmDialog />
   <ExportDialog onStart={startExport} onCancel={cancelExport} onClose={closeExport} />
   <ProjectSettings />
+  <ReportIssue />
+  <NewProjectDialog onCreated={afterNewProject} />
 </div>

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { doc, dispatch, assets } from '../state/document.svelte.js';
-  import { ui, seek, zoomTo, fit, openMenu, flash, getFitZoom, zoomMax, zoomMin, getTotal } from '../state/ui.svelte.js';
+  import { doc, dispatch, assets, project } from '../state/document.svelte.js';
+  import { ui, seek, zoomTo, fit, openMenu, flash, getFitZoom, zoomMax, zoomMin, getTimelineEnd, getDuration } from '../state/ui.svelte.js';
   import { clipDur, clipInterval, snapValue, clampToGap, formatRuler, type Clip, type Asset } from '../utils/helpers.js';
   import ClipComponent from './Clip.svelte';
 
@@ -14,7 +14,8 @@
 
   function tickInterval(z: number): number {
     const target = 84 / z;
-    const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 3600];
+    // Subsecond steps kick in when zoomed in far enough (short clips / fine trims).
+    const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 3600];
     for (const s of steps) if (s >= target) return s;
     return 7200;
   }
@@ -23,6 +24,14 @@
   let scrollRef: HTMLDivElement;
   let rulerRowRef: HTMLDivElement;
   let anchorRef: { time: number; clientX: number } | null = null;
+
+  // Horizontal scroll offset, tracked so full-height markers (playhead, snap guide,
+  // sequence end) can be hidden once they scroll left of the lane area — otherwise the
+  // line bleeds through the gaps in the sticky track-header gutter at deep zoom.
+  let scrollX = $state(0);
+  // A marker at timeline time `t` sits inside the gutter overlap when its on-screen x
+  // (t * zoom − scrollX) would be negative, i.e. behind the track-info column.
+  const inGutter = (t: number) => t * ui.zoom < scrollX;
 
   // inline track rename state
   let editingTrackId = $state<string | null>(null);
@@ -46,7 +55,7 @@
     Object.fromEntries(assets.map((a: Asset) => [a.id, a]))
   );
 
-  const contentW = $derived(Math.max(getTotal() * ui.zoom + 28, 400));
+  const contentW = $derived(Math.max(getTimelineEnd() * ui.zoom + 28, 400));
   const totalW = $derived(GUTTER_W + contentW);
   const lanesH = $derived(
     doc.tracks.reduce((s: number, t: { kind: string }) => s + (t.kind === 'video' ? VIDEO_LANE_H : LANE_H), 0) +
@@ -55,7 +64,7 @@
 
   const ticks = $derived(() => {
     const interval = tickInterval(ui.zoom);
-    const maxT = (Math.ceil(getTotal() / interval) + 1) * interval;
+    const maxT = (Math.ceil(getTimelineEnd() / interval) + 1) * interval;
     const arr: number[] = [];
     for (let t = 0; t <= maxT; t += interval) arr.push(t);
     return arr;
@@ -191,13 +200,26 @@
     return targets;
   }
 
+  // Track add / mute go through these so the guide's "tracks" step latches done — it
+  // stays complete even if the track is later removed.
+  function addTrack(kind: 'video' | 'audio') {
+    dispatch({ type: 'ADD_TRACK', kind });
+    ui.tour.tracks = true;
+  }
+  function toggleMute(id: string) {
+    dispatch({ type: 'TOGGLE_MUTE', id });
+    ui.tour.tracks = true;
+  }
+
   function handleMoveClip(clipId: string, newStart: number) {
     dispatch({ type: 'MOVE', clipId, newStart });
+    ui.tour.moved = true;
   }
 
   function handleMoveToTrack(clipId: string, newTrackId: string, newStart: number) {
     dispatch({ type: 'MOVE_TO_TRACK', clipId, trackId: newTrackId, t: newStart });
     crossTrackHint = null;
+    ui.tour.moved = true;
   }
 
   function handleTrimClip(clipId: string, inS: number, outS: number, ts: number) {
@@ -206,6 +228,7 @@
 
   function handleSelectClip(id: string) {
     dispatch({ type: 'SELECT', id });
+    ui.lastFocused = 'clip';
   }
 
   function handleSplit(clipId: string, t: number) {
@@ -272,12 +295,16 @@
 
   function trackMenu(e: MouseEvent, t: { id: string; name: string; muted: boolean }) {
     e.preventDefault(); e.stopPropagation();
+    const idx = doc.tracks.findIndex((x) => x.id === t.id);
     openMenu(e.clientX, e.clientY, [
       { label: 'Rename track', onClick: () => startRenameTrack(t) },
-      { label: t.muted ? 'Unmute track' : 'Mute track', hint: 'M', onClick: () => dispatch({ type: 'TOGGLE_MUTE', id: t.id }) },
+      { label: t.muted ? 'Unmute track' : 'Mute track', hint: 'M', onClick: () => toggleMute(t.id) },
       { divider: true },
-      { label: 'Add video track', onClick: () => dispatch({ type: 'ADD_TRACK', kind: 'video' }) },
-      { label: 'Add audio track', onClick: () => dispatch({ type: 'ADD_TRACK', kind: 'audio' }) },
+      { label: 'Move track up', disabled: idx <= 0, onClick: () => dispatch({ type: 'MOVE_TRACK', id: t.id, dir: 'up' }) },
+      { label: 'Move track down', disabled: idx >= doc.tracks.length - 1, onClick: () => dispatch({ type: 'MOVE_TRACK', id: t.id, dir: 'down' }) },
+      { divider: true },
+      { label: 'Add video track', onClick: () => addTrack('video') },
+      { label: 'Add audio track', onClick: () => addTrack('audio') },
       { divider: true },
       { label: 'Remove track', danger: true, disabled: doc.tracks.length <= 1, onClick: () => dispatch({ type: 'REMOVE_TRACK', id: t.id }) },
     ]);
@@ -286,8 +313,8 @@
   function bgMenu(e: MouseEvent) {
     e.preventDefault();
     openMenu(e.clientX, e.clientY, [
-      { label: 'Add video track', onClick: () => dispatch({ type: 'ADD_TRACK', kind: 'video' }) },
-      { label: 'Add audio track', onClick: () => dispatch({ type: 'ADD_TRACK', kind: 'audio' }) },
+      { label: 'Add video track', onClick: () => addTrack('video') },
+      { label: 'Add audio track', onClick: () => addTrack('audio') },
       { divider: true },
       { label: 'Fit to window', hint: 'F', onClick: fit },
       { label: 'Reset edit', danger: true, onClick: () => dispatch({ type: 'RESET' }) },
@@ -378,8 +405,8 @@
         data-tip="Delete clip — ripple ( Del ) · Alt: leave gap"
       >DELETE</button>
       <span class="tl-div"></span>
-      <button class="btn btn--mono" onclick={() => dispatch({ type: 'ADD_TRACK', kind: 'video' })} data-tip="Add a new video track">+ VIDEO TRACK</button>
-      <button class="btn btn--mono" onclick={() => dispatch({ type: 'ADD_TRACK', kind: 'audio' })} data-tip="Add a new audio track">+ AUDIO TRACK</button>
+      <button class="btn btn--mono" onclick={() => addTrack('video')} data-tip="Add a new video track">+ VIDEO TRACK</button>
+      <button class="btn btn--mono" onclick={() => addTrack('audio')} data-tip="Add a new audio track">+ AUDIO TRACK</button>
     </div>
     <div class="tl-zoom">
       <button class="btn btn--icon" onclick={() => zoomAtPlayhead(ui.zoom / 1.3)} disabled={ui.zoom <= zoomMin} data-tip="Zoom out ( − )">−</button>
@@ -391,7 +418,7 @@
 
   <div class="tl-body">
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="tl-scroll" bind:this={scrollRef}>
+    <div class="tl-scroll" bind:this={scrollRef} onscroll={() => { scrollX = scrollRef.scrollLeft; }}>
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="tl-content{ui.bladeMode ? ' is-blade' : ''}"
@@ -448,7 +475,7 @@
                   <button
                     class="th-btn{track.muted ? ' is-on' : ''}"
                     data-tip={track.muted ? 'Unmute track' : 'Mute track'}
-                    onclick={() => dispatch({ type: 'TOGGLE_MUTE', id: track.id })}
+                    onclick={() => toggleMute(track.id)}
                   >M</button>
                   <button
                     class="th-btn th-del"
@@ -489,6 +516,7 @@
                     onSnapHint={handleSnapHint}
                     {xToTime}
                     {yToTrackId}
+                    canDropTrack={(tid) => isCompatible(doc.tracks.find((t) => t.id === tid)?.kind ?? '', assetMap[clip.sourceId]?.kind)}
                     targets={laneTargets(track.id, clip.id)}
                   />
                 {/each}
@@ -525,14 +553,18 @@
         </div>
 
         <!-- playhead -->
-        <div class="playhead" style="left:{GUTTER_W + ui.playhead * ui.zoom}px">
+        <div class="playhead" style="left:{GUTTER_W + ui.playhead * ui.zoom}px{inGutter(ui.playhead) ? ';visibility:hidden' : ''}">
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="playhead-grip" onmousedown={(e) => { e.stopPropagation(); startSeek(e); }}></div>
           <div class="playhead-line"></div>
         </div>
 
-        {#if snapTime != null}
+        {#if snapTime != null && !inGutter(snapTime)}
           <div class="snap-guide" style="left:{GUTTER_W + snapTime * ui.zoom}px"></div>
+        {/if}
+
+        {#if project.settings.duration > 0 && !inGutter(getDuration())}
+          <div class="seq-end-marker" style="left:{GUTTER_W + getDuration() * ui.zoom}px" data-tip="Sequence end — export stops here"></div>
         {/if}
       </div>
     </div>
