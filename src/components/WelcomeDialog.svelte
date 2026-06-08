@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ui } from '../state/ui.svelte.js';
+  import { APP_VERSION } from '../version.js';
 
   function close() {
     ui.welcomeDone = true;
@@ -12,7 +13,7 @@
     <div class="welcome-dialog">
       <div class="welcome-head">
         <span class="mono-caps">Welcome to Splice</span>
-        <span class="welcome-version mono">v0.1-ALPHA</span>
+        <span class="welcome-version mono">v{APP_VERSION} ALPHA</span>
       </div>
       <div class="welcome-body">
         <p class="welcome-notice mono">⚠ PLEASE READ BEFORE USING</p>

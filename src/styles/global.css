@@ -200,7 +200,13 @@ body {
   display: flex; align-items: center; justify-content: space-between;
   padding: 0 16px;
 }
-.topbar-brand { font-size: 13px; letter-spacing: .14em; flex: 0 0 auto; }
+.topbar-brand {
+  font-size: 13px; letter-spacing: .14em; flex: 0 0 auto;
+  /* Reset native button chrome — it's a clickable wordmark, not a button. */
+  background: none; border: 0; padding: 0; margin: 0;
+  font-family: inherit; color: inherit; cursor: pointer;
+}
+.topbar-brand:hover { color: var(--accent, var(--ink)); opacity: .8; }
 .brand-dot { color: var(--muted); margin: 0 2px; }
 /* Project chip + switcher dropdown; pushes the action cluster to the right. */
 .topbar-project-wrap { position: relative; margin-right: auto; margin-left: 14px; }

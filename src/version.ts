@@ -1,0 +1,49 @@
+// ── App version + release notes ─────────────────────────────────────────────────
+// Single source of truth for the version shown across the UI. On each release, bump
+// APP_VERSION and prepend a CHANGELOG entry. The changelog dialog pops up the first
+// time a user loads a version newer than the one they last saw (tracked in
+// localStorage under LAST_VERSION_KEY), then records the new version.
+
+export const APP_VERSION = '0.1.0';
+
+// localStorage key holding the last version the user has been shown the changelog for.
+export const LAST_VERSION_KEY = 'splice_last_version';
+
+export interface ChangelogEntry {
+  version: string;
+  date: string;            // ISO date (YYYY-MM-DD); display-formatted in the dialog
+  title?: string;          // optional one-line headline for the release
+  changes: string[];
+}
+
+// Most recent first — the dialog renders them in this order. Add a new entry (and bump
+// APP_VERSION) on each release; the changelog pops up for users on an older version.
+export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.1.0',
+    date: '2026-06-08',
+    title: 'First release',
+    changes: [
+      'Local-only editor — import video, audio and images and build a multi-track timeline; nothing leaves your browser.',
+      'Trim, split, ripple-delete, speed and gain, with full undo/redo.',
+      'In-browser H.264/AAC MP4 and WebM export, plus ⚡ Fast Remux for compatible clips (no re-encode).',
+      'Per-project autosave, a project switcher, and portable .splice project files.',
+      'Reopening a project prompts you to relink its media — re-import several files at once and they rebind to the matching clips by filename.',
+      'New Project dialog (start blank or open a .splice file), in-app issue reporting, and timecode fields for precise clip start / duration / end.',
+    ],
+  },
+];
+
+// Compare dot-separated numeric versions. Returns true when `a` is strictly newer
+// than `b`. Missing/short parts count as 0 (so "1.1" < "1.1.1").
+export function isNewerVersion(a: string, b: string): boolean {
+  const pa = a.split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = b.split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const x = pa[i] ?? 0;
+    const y = pb[i] ?? 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}

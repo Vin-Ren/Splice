@@ -4,7 +4,8 @@
     project, listProjects, openProject, deleteProject,
     type ProjectRegistryEntry,
   } from '../state/document.svelte.js';
-  import { ui, askConfirm } from '../state/ui.svelte.js';
+  import { ui, askConfirm, openChangelog } from '../state/ui.svelte.js';
+  import { APP_VERSION } from '../version.js';
 
   let {
     onExport, onNewProject, onProjectSettings,
@@ -76,7 +77,11 @@
 </script>
 
 <header class="topbar">
-  <div class="topbar-brand mono-caps">SPLICE</div>
+  <button
+    class="topbar-brand mono-caps"
+    onclick={() => openChangelog()}
+    data-tip="What’s new — v{APP_VERSION}"
+  >SPLICE</button>
   <div class="topbar-project-wrap">
     <button
       class="topbar-project mono{switcherOpen ? ' is-open' : ''}"

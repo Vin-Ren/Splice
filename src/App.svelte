@@ -15,9 +15,12 @@
   import ProjectSettings from './components/ProjectSettings.svelte';
   import ReportIssue from './components/ReportIssue.svelte';
   import NewProjectDialog from './components/NewProjectDialog.svelte';
+  import RelinkPrompt from './components/RelinkPrompt.svelte';
+  import ChangelogDialog from './components/ChangelogDialog.svelte';
 
-  import { dispatch, doc, assets, addAssets, relinkByName, project } from './state/document.svelte.js';
-  import { ui, seek, zoomTo, getFitZoom, getTimelineEnd, getDuration, flash, RESOLUTION_HEIGHTS } from './state/ui.svelte.js';
+  import { dispatch, doc, assets, addAssets, relinkByName, project, projectLoad } from './state/document.svelte.js';
+  import { ui, seek, zoomTo, getFitZoom, getTimelineEnd, getDuration, flash, openChangelog, RESOLUTION_HEIGHTS } from './state/ui.svelte.js';
+  import { APP_VERSION, LAST_VERSION_KEY, isNewerVersion } from './version.js';
   import { uid, FRAME, detectKind } from './utils/helpers.js';
   import type { Asset } from './utils/helpers.js';
   import { setWorker, engineSend } from './engine/bridge.js';
@@ -110,6 +113,25 @@
     };
   });
 
+  // ── Changelog on version bump ──
+  // Show "what's new" the first time the user loads a version newer than the one they
+  // last saw, then record the current version. A first-ever visitor with no record
+  // gets the changelog only if they're an EXISTING user upgrading from a pre-versioning
+  // build (welcome already dismissed) — brand-new users get the WelcomeDialog instead.
+  onMount(() => {
+    let stored: string | null = null;
+    try { stored = localStorage.getItem(LAST_VERSION_KEY); } catch { /* private mode */ }
+
+    if (stored === null) {
+      const isExistingUser = !!localStorage.getItem('splice_welcome');
+      if (isExistingUser) openChangelog('0.0.0'); // flag every entry as NEW
+    } else if (isNewerVersion(APP_VERSION, stored)) {
+      openChangelog(stored);
+    }
+
+    try { localStorage.setItem(LAST_VERSION_KEY, APP_VERSION); } catch { /* private mode */ }
+  });
+
   // ── Main-thread rAF clock — AudioContext drives playhead ──
   onMount(() => {
     let rafId = 0;
@@ -152,6 +174,19 @@
     } else {
       mixer.pause();
     }
+  });
+
+  // ── Relink prompt ──
+  // When a stored project becomes active (initial load, project switch, or .splice
+  // import) its media comes back as offline stubs — only the manifest is persisted.
+  // Prompt the user to re-import those files. Runs once on setup (initial load) and
+  // again on each project (re)load; the asset check is untracked so mid-session
+  // availability changes don't re-trigger it.
+  $effect(() => {
+    projectLoad.epoch;
+    untrack(() => {
+      if (assets.some((a: Asset) => a.missing && !a.unsupported)) ui.relinkPromptOpen = true;
+    });
   });
 
   function isClipMissing(c: { sourceId: string }): boolean {
@@ -675,4 +710,6 @@
   <ProjectSettings />
   <ReportIssue />
   <NewProjectDialog onCreated={afterNewProject} />
+  <RelinkPrompt onImport={handleImport} />
+  <ChangelogDialog />
 </div>

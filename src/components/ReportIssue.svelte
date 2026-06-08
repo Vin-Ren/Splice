@@ -1,10 +1,10 @@
 <script lang="ts">
   import { ui } from '../state/ui.svelte.js';
   import { project, doc, assets } from '../state/document.svelte.js';
+  import { APP_VERSION } from '../version.js';
 
   // Dummy endpoint for now — swap for the real intake URL when the backend exists.
   const REPORT_ENDPOINT = 'https://example.com/api/report';
-  const APP_VERSION = '0.1.0';
 
   type Status = 'idle' | 'sending' | 'done' | 'error';
 

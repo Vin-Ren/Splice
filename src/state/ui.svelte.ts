@@ -1,5 +1,6 @@
 import { clipDur, type Asset, type Clip } from '../utils/helpers.js';
 import { doc, assets, project } from './document.svelte.js';
+import { APP_VERSION } from '../version.js';
 
 // Re-export the shared render-settings types/consts (defined in helpers so the
 // document store can own per-project settings without importing this module).
@@ -94,6 +95,14 @@ export const ui = $state({
   reportOpen: false,
   // "new project" chooser (blank vs. import .splice) visibility
   newProjectOpen: false,
+  // "relink media" prompt — shown when a (re)loaded project has offline assets whose
+  // bytes must be re-imported (media isn't persisted, only the manifest).
+  relinkPromptOpen: false,
+  // "what's new" changelog dialog. `changelogSince` is the version the user last saw —
+  // entries newer than it are flagged NEW. Auto-shown on a version bump (see App), or
+  // opened manually (since = current version, so nothing is flagged).
+  changelogOpen: false,
+  changelogSince: APP_VERSION,
   // Onboarding "you did it" flags for actions that can't be inferred from doc state
   // alone (this session only). Set at the relevant handlers; read by the guide.
   tour: { moved: false, resized: false, exported: false, sharedFile: false, openedProjects: false, tracks: false },
@@ -191,6 +200,13 @@ export function fit() {
 export function flash(id: string) {
   ui.flashId = id;
   setTimeout(() => { if (ui.flashId === id) ui.flashId = null; }, 380);
+}
+
+// Open the changelog. `since` flags entries newer than that version as NEW; omit it
+// (manual open from the brand logo) to show the notes without any NEW badges.
+export function openChangelog(since?: string) {
+  ui.changelogSince = since ?? APP_VERSION;
+  ui.changelogOpen = true;
 }
 
 export function openMenu(x: number, y: number, items: MenuItem[]) {

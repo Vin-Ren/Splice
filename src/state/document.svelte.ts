@@ -281,6 +281,12 @@ export const project = $state<{ id: string; name: string; settings: ExportSettin
   settings: _loaded.settings,
 });
 
+// Bumped whenever a STORED project becomes active (project switch or .splice import;
+// the initial load is the effect's first run). Lets the UI react to "a project came
+// back" — e.g. prompt the user to relink offline media. Not bumped for newProject(),
+// which starts empty and has nothing to relink.
+export const projectLoad = $state({ epoch: 0 });
+
 let _saveTimer = 0;
 
 // Synchronously write the active project blob + pointer + registry entry.
@@ -364,6 +370,7 @@ function activateLoaded(loaded: LoadedProject) {
   hist.future = [];
   localStorage.setItem(ACTIVE_KEY, loaded.id);
   persistNow();
+  projectLoad.epoch++;
 }
 
 // Switch to an existing saved project, loading its doc + asset stubs + settings.
