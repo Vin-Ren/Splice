@@ -4,7 +4,7 @@
 // time a user loads a version newer than the one they last saw (tracked in
 // localStorage under LAST_VERSION_KEY), then records the new version.
 
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.1.1';
 
 // localStorage key holding the last version the user has been shown the changelog for.
 export const LAST_VERSION_KEY = 'splice_last_version';
@@ -19,6 +19,19 @@ export interface ChangelogEntry {
 // Most recent first — the dialog renders them in this order. Add a new entry (and bump
 // APP_VERSION) on each release; the changelog pops up for users on an older version.
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.1.1',
+    date: '2026-06-10',
+    title: 'Massive preview & export performance improvements',
+    changes: [
+      'Preview playback is dramatically faster and smoother — frames now decode ahead of the playhead instead of one at a time, so even large / high-resolution sources play at full frame rate.',
+      'Export is faster and more reliable: it stays on the fast hardware H.264 path and automatically falls back to a built-in AAC encoder when the browser rejects native AAC (which previously dropped exports onto a slow path).',
+      'Move the playhead during playback — click or drag the timeline cursor while playing and it keeps going from the new spot.',
+      'Smoother, steadier export time-remaining estimate.',
+      'Fixed a black preview and muted audio after leaving the tab and coming back.',
+      'Fixed preview flicker on some videos (e.g. MKV).',
+    ],
+  },
   {
     version: '0.1.0',
     date: '2026-06-08',

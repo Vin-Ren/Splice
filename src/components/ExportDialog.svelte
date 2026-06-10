@@ -116,7 +116,7 @@
               Anything else re-encodes automatically.
             </div>
             {#if mp4Cap === false}
-              <div class="export-cap mono">This browser can't <b>natively</b> encode H.264/AAC. Choosing <b>MP4</b> uses a built-in software H.264 encoder (single-pass, ~1.7 MB one-time download) plus AAC audio — a real MP4, just slower than native. ⚡ Fast Remux still makes an MP4 instantly for compatible clips.</div>
+              <div class="export-cap mono">This browser can't <b>natively</b> encode H.264/AAC. Choosing <b>MP4</b> uses a built-in software H.264 encoder (single-pass, ~1.7 MB one-time download) plus AAC audio — a real MP4, just slower (CPU-bound). For the <b>fastest</b> re-encode, pick <b>WebM</b> (GPU-accelerated VP9), or use ⚡ Fast Remux to make an MP4 instantly from compatible clips.</div>
             {:else if mp4Cap === true}
               <div class="export-cap export-cap--ok mono">✓ This browser can natively encode H.264/AAC — fast MP4 export available.</div>
             {/if}

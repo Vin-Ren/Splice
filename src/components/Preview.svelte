@@ -37,8 +37,9 @@
   });
 
   $effect(() => {
-    // Forward seek when playhead changes while paused (scrubbing)
-    if (!ui.playing) {
+    // Forward seeks to the worker whenever the user drives the playhead: while paused, or
+    // while scrubbing during playback (so the preview follows the cursor mid-playback).
+    if (!ui.playing || ui.scrubbing) {
       engineSend({ type: 'seek', time: ui.playhead });
     }
   });
@@ -89,9 +90,11 @@
   let scrubEl: HTMLDivElement;
   function onScrubDown(e: MouseEvent) {
     if (e.button !== 0) return;
+    ui.scrubbing = true; // suspend the playback clock; audio re-cues on release
     updateScrub(e);
     const move = (ev: MouseEvent) => updateScrub(ev);
     const up = () => {
+      ui.scrubbing = false;
       window.removeEventListener('mousemove', move);
       window.removeEventListener('mouseup', up);
     };

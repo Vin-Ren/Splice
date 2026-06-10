@@ -78,6 +78,7 @@ export async function createRawH264Encoder(
   height: number,
   frameRate: number,
   kbps: number,
+  speed = 4,
 ): Promise<RawH264Encoder> {
   const hme = await loadHME();
   const enc = await hme.createH264MP4Encoder();
@@ -87,7 +88,9 @@ export async function createRawH264Encoder(
   enc.height = h;
   enc.frameRate = Math.max(1, Math.round(frameRate));
   enc.kbps = Math.max(1, Math.round(kbps));
-  enc.speed = 4;           // openh264 0=best…10=fastest; 4 ≈ x264 "veryfast"
+  // openh264 0=best…10=fastest (4 ≈ x264 "veryfast"). This WASM encoder runs on the CPU,
+  // so the caller raises `speed` for lower-quality exports to cut encode time.
+  enc.speed = Math.max(0, Math.min(10, Math.round(speed)));
   enc.groupOfPictures = Math.max(1, Math.round(frameRate * 2)); // ~2 s keyframe interval
   enc.initialize();
 

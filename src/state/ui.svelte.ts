@@ -69,6 +69,10 @@ export const ui = $state({
   viewportW: 800,
   bladeMode: false,
   playing: false,
+  // True while the user is dragging the playhead/ruler/scrub bar. Lets playback continue:
+  // the rAF clock stops overwriting the playhead, and audio is muted during the drag then
+  // re-cued from the drop point on release (see App.svelte).
+  scrubbing: false,
   loop: false,
   railOpen: true,
   selectedAssetId: 'a1',

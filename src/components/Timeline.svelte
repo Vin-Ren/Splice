@@ -179,9 +179,11 @@
 
   function startSeek(e: MouseEvent) {
     if (e.button !== 0) return;
+    ui.scrubbing = true; // suspend the playback clock so the drag isn't overwritten
     seek(xToTime(e.clientX));
     const move = (ev: MouseEvent) => seek(xToTime(ev.clientX));
     const up = () => {
+      ui.scrubbing = false; // release → playback re-cues from the drop point (App.svelte)
       window.removeEventListener('mousemove', move);
       window.removeEventListener('mouseup', up);
     };

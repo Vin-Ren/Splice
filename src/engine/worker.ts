@@ -18,7 +18,7 @@
  *   { type: 'source_ready', assetId, duration, width, height, kind }
  *   { type: 'source_error', assetId, message }
  */
-import { Input, BufferSource, ALL_FORMATS, VideoSampleSink } from 'mediabunny';
+import { Input, BufferSource, ALL_FORMATS, VideoSampleSink, type VideoSample } from 'mediabunny';
 
 // ── Edit-list types (mirror of the main-thread Doc types) ────────────────────
 interface WorkerClip {
@@ -72,10 +72,17 @@ function containRect(sw: number, sh: number, dw: number, dh: number) {
   return { x: (dw - w) / 2, y: (dh - h) / 2, w, h };
 }
 
+// The preview is displayed small, so it doesn't need full project resolution. Compositing
+// a huge project (e.g. 3200×2000 = 6.4 MP) every frame floods the shared GPU process and
+// caps preview FPS; we render at a capped size instead. Aspect ratio is preserved so the
+// letterboxing still matches the export. Export is unaffected — it uses its own full-res canvas.
+const MAX_PREVIEW_DIM = 1600;
+
 function applyResolution(width: number, height: number) {
-  canvasW = width;
-  canvasH = height;
-  if (canvas) { canvas.width = width; canvas.height = height; }
+  const scale = Math.min(1, MAX_PREVIEW_DIM / Math.max(width, height));
+  canvasW = Math.max(2, Math.round(width * scale));
+  canvasH = Math.max(2, Math.round(height * scale));
+  if (canvas) { canvas.width = canvasW; canvas.height = canvasH; }
 }
 
 // ── Render loop ───────────────────────────────────────────────────────────────
@@ -84,6 +91,63 @@ function applyResolution(width: number, height: number) {
 // async getSample()s so ticks never overlap.
 let _hasContent = false;
 let rendering = false;
+// Render only when something actually changed (seek/play/edit/resolution/source-load)
+// instead of every animation frame. A continuous 60 fps re-decode of the SAME frame wastes
+// the shared GPU process + HW decoder — and during an export it fights the exporter for the
+// same decoder (the `getSample failed: Decoding error` spam on big sources). Starts dirty so
+// the first frame paints once sources arrive.
+let dirty = true;
+function markDirty() { dirty = true; }
+
+// ── Sequential read-ahead playback decode ───────────────────────────────────────
+// getSample() is random-access: during playback it re-seeks and re-decodes from a keyframe
+// every frame (40–1000+ ms/frame on big sources — the preview-lag cause). VideoSampleSink
+// .samples() decodes IN ORDER with read-ahead, so the next frame is ready when the playhead
+// reaches it. We keep ONE reader for the single active clip (the common case); compositing
+// >1 overlapping clip falls back to getSample. The reader is rebuilt whenever the source
+// changes or time jumps (seek / scrub / loop), so random seeks still work.
+interface FrameReader {
+  sourceId: string;
+  gen: AsyncGenerator<VideoSample, void, unknown>;
+  buffered: VideoSample | null; // next decoded frame, read ahead
+  shown: VideoSample | null;    // frame on screen — the reader OWNS it (don't close in render)
+  lastSrc: number;
+}
+let reader: FrameReader | null = null;
+
+async function closeReader() {
+  if (!reader) return;
+  const r = reader;
+  reader = null;
+  try { await r.gen.return(undefined); } catch { /* already done */ }
+  // Defensive closes: after a tab is backgrounded the browser may have already invalidated
+  // these frames/decoder, so a stray close() must not throw.
+  try { if (r.shown && r.shown !== r.buffered) r.shown.close(); } catch { /* already gone */ }
+  try { r.buffered?.close(); } catch { /* already gone */ }
+}
+
+/** Decoded frame for `srcTime`, advancing the in-order iterator (rebuilding it on a jump). */
+async function readFrameSequential(sink: VideoSampleSink, sourceId: string, srcTime: number): Promise<VideoSample | null> {
+  const FWD_WINDOW = 0.5; // a backward jump or forward jump > this rebuilds the iterator
+  if (!reader || reader.sourceId !== sourceId || srcTime < reader.lastSrc - 1e-3 || srcTime > reader.lastSrc + FWD_WINDOW) {
+    await closeReader();
+    const gen = sink.samples(srcTime);
+    reader = { sourceId, gen, buffered: (await gen.next()).value ?? null, shown: null, lastSrc: srcTime };
+  }
+  // Take the first frame if we have none yet, then advance while the NEXT buffered frame is
+  // still at/under srcTime — so `shown` is the frame the playhead currently sits on.
+  if (!reader.shown && reader.buffered) {
+    reader.shown = reader.buffered;
+    reader.buffered = (await reader.gen.next()).value ?? null;
+  }
+  while (reader.buffered && reader.buffered.timestamp <= srcTime + 1e-3) {
+    reader.shown?.close();
+    reader.shown = reader.buffered;
+    reader.buffered = (await reader.gen.next()).value ?? null;
+  }
+  reader.lastSrc = srcTime;
+  return reader.shown;
+}
 
 async function render() {
   if (!ctx) return;
@@ -101,6 +165,7 @@ async function render() {
     .sort((a, b) => getTrackIndex(b.trackId) - getTrackIndex(a.trackId)); // back-to-front: highest track index drawn first, track 0 (front-most) drawn last
 
   if (!active.length) {
+    await closeReader();
     if (_hasContent) {
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, canvasW, canvasH);
@@ -109,30 +174,70 @@ async function render() {
     return;
   }
 
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, canvasW, canvasH);
+  // Fast path: a single active clip uses the sequential read-ahead reader (smooth playback,
+  // no per-frame re-seek). The frame is awaited BEFORE the clear+draw, so paint stays atomic.
+  if (active.length === 1) {
+    const c = active[0];
+    const sink = sources.get(c.sourceId)!.sink!;
+    const srcTime = Math.max(0, c.in + (currentTime - c.trackStart) * c.speed);
+    let frame: VideoSample | null = null;
+    try {
+      frame = await readFrameSequential(sink, c.sourceId, srcTime);
+    } catch (err) {
+      console.warn('[worker] sequential read failed', c.sourceId, err);
+      await closeReader();
+    }
+    if (!frame) return; // transient miss — keep the previous frame (no black flash)
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvasW, canvasH);
+    const r = containRect(frame.displayWidth, frame.displayHeight, canvasW, canvasH);
+    frame.draw(ctx, r.x, r.y, r.w, r.h); // reader owns `frame`; do NOT close it here
+    _hasContent = true;
+    return;
+  }
+
+  // Compositing path (>1 overlapping clip): random-access getSample, atomic paint. Decode
+  // all frames BEFORE touching the canvas so the clear+draw runs synchronously (no flicker).
+  await closeReader();
+  const frames: VideoSample[] = [];
   for (const c of active) {
     const src = sources.get(c.sourceId);
     if (!src?.sink) continue;
     const srcTime = c.in + (currentTime - c.trackStart) * c.speed;
     try {
       const sample = await src.sink.getSample(Math.max(0, srcTime));
-      if (sample) {
-        const r = containRect(sample.displayWidth, sample.displayHeight, canvasW, canvasH);
-        sample.draw(ctx, r.x, r.y, r.w, r.h);
-        sample.close();
-      }
+      if (sample) frames.push(sample);
     } catch (err) {
       console.warn('[worker] getSample failed', c.sourceId, err);
     }
   }
+  if (!frames.length) return;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, canvasW, canvasH);
+  for (const sample of frames) { // already back-to-front (front-most clip drawn last)
+    const r = containRect(sample.displayWidth, sample.displayHeight, canvasW, canvasH);
+    sample.draw(ctx, r.x, r.y, r.w, r.h);
+    sample.close();
+  }
   _hasContent = true;
 }
 
+let lastPreviewLog = 0;
 async function tick() {
-  if (ctx && !rendering) {
+  if (ctx && dirty && !rendering) {
+    // Clear before rendering: a state change arriving mid-render re-dirties for the next
+    // tick, and a decode failure won't re-trigger every frame (no error spam).
+    dirty = false;
     rendering = true;
+    const t0 = performance.now();
     try { await render(); } finally { rendering = false; }
+    // Quiet perf probe: only when a frame is genuinely slow (<~30 fps) and at most ~1×/sec,
+    // so playback that's already smooth stays silent. Reveals decode/composite cost if low.
+    const ms = performance.now() - t0;
+    if (ms > 33 && performance.now() - lastPreviewLog > 1000) {
+      console.log(`[preview] ${ms | 0} ms/frame (~${(1000 / ms).toFixed(0)} fps) · ${canvasW}×${canvasH}`);
+      lastPreviewLog = performance.now();
+    }
   }
   rafId = requestAnimationFrame(tick);
 }
@@ -175,6 +280,8 @@ self.onmessage = async (e: MessageEvent) => {
         }
         const duration = await input.computeDuration();
         sources.set(assetId, { sink, width, height, duration, kind });
+        await closeReader(); // a (re)loaded source invalidates any open sequential reader
+        markDirty(); // newly loaded media should paint
         self.postMessage({ type: 'source_ready', assetId, duration, width, height, kind });
       } catch (err) {
         console.error('[EngineCore] load_source failed', assetId, err);
@@ -186,6 +293,7 @@ self.onmessage = async (e: MessageEvent) => {
     case 'update_edit_list': {
       clips = msg.clips as WorkerClip[];
       tracks = msg.tracks as WorkerTrack[];
+      markDirty();
       break;
     }
 
@@ -194,6 +302,7 @@ self.onmessage = async (e: MessageEvent) => {
       if (width > 0 && height > 0) {
         pendingResolution = { width, height };
         applyResolution(width, height);
+        markDirty();
       }
       break;
     }
@@ -201,8 +310,17 @@ self.onmessage = async (e: MessageEvent) => {
     case 'seek':
     case 'play': {
       currentTime = (msg.type === 'play' ? msg.playhead : msg.time) as number;
+      markDirty();
       break;
     }
+
+    // Tab became visible again after being backgrounded: the browser may have dropped the
+    // canvas content and invalidated the decoder/frames. Throw the reader away and force a
+    // fresh decode + repaint of the current frame.
+    case 'redraw':
+      await closeReader();
+      markDirty();
+      break;
 
     // pause is a no-op (the canvas just stops changing); scrub modes are no-ops now
     // that mediabunny's VideoSampleSink handles random-access seeking itself.

@@ -11,7 +11,7 @@ import {
   Output, Mp4OutputFormat, WebMOutputFormat, BufferTarget,
   CanvasSource, AudioBufferSource, EncodedVideoPacketSource,
   getFirstEncodableVideoCodec, canEncodeVideo, canEncodeAudio,
-  type VideoCodec,
+  type VideoCodec, type VideoSample,
 } from 'mediabunny';
 import { createRawH264Encoder } from './h264wasm.js';
 import { fixAvcMp4IfNeeded } from './avcFix.js';
@@ -65,6 +65,11 @@ function videoBitrate(width: number, height: number, fps: number, quality: Quali
 function audioBitrate(quality: Quality): number {
   return quality === 'high' ? 256_000 : quality === 'medium' ? 160_000 : 96_000;
 }
+// openh264 (CPU) speed preset by quality: faster presets for lower quality trade visual
+// fidelity for a shorter encode — the software MP4 path's main speed lever (0…10).
+function softwareH264Speed(quality: Quality): number {
+  return quality === 'high' ? 4 : quality === 'medium' ? 6 : 9;
+}
 
 // AAC isn't reliably encodable on every browser: some Chrome builds report native AAC
 // as supported but throw on encode. Register the WASM AAC encoder (which takes
@@ -77,9 +82,13 @@ function registerSoftwareAac(): Promise<void> {
     catch (e) { console.warn('[Exporter] AAC encoder registration failed', e); }
   })());
 }
-async function ensureAac(force: boolean): Promise<void> {
+async function ensureAac(force: boolean, bitrate = 256_000): Promise<void> {
   if (force) return registerSoftwareAac();
-  if (await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000 }).catch(() => false)) return;
+  // Probe WITH the real bitrate: some Chrome builds report AAC encodable in the abstract
+  // (no bitrate) but then reject the SPECIFIC config (e.g. mp4a.40.2 @ 256 kbps) at encode
+  // time, which killed the whole native MP4 path. A bitrate-aware probe catches that so we
+  // register the reliable software AAC encoder (which takes precedence) instead.
+  if (await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000, bitrate }).catch(() => false)) return;
   return registerSoftwareAac();
 }
 
@@ -121,24 +130,89 @@ async function prepareVideoSources(videoClips: ExportClip[], files: Map<string, 
   return { sinks, bitmaps };
 }
 
-/** Composite every clip active at time `t` onto `ctx`, back-to-front and letterboxed. */
-async function compositeFrame(ctx: OffscreenCanvasRenderingContext2D, t: number, ctxData: EncodeContext, w: number, h: number) {
-  const active = ctxData.videoClips
-    .filter((c) => t >= c.trackStart && t < c.trackStart + (c.out - c.in) / c.speed)
-    .sort((a, b) => b.trackIndex - a.trackIndex);
+/**
+ * Per-clip decode plan. Each video clip's source frames are pulled SEQUENTIALLY via
+ * `VideoSampleSink.samplesAtTimestamps` (which decodes each packet at most once for
+ * monotonic timestamps) instead of a random-access `getSample()` per output frame — the
+ * latter re-seeks and was the dominant cost on every re-encode path.
+ */
+interface ClipPlan {
+  clip: ExportClip;
+  startFrame: number;
+  endFrame: number;          // exclusive
+  times: number[];           // source timestamps, one per active output frame
+  gen: AsyncGenerator<VideoSample | null, void, unknown> | null;
+}
 
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, w, h);
-  for (const c of active) {
-    const srcTime = c.in + (t - c.trackStart) * c.speed;
-    if (c.kind === 'image') {
-      const bmp = ctxData.src.bitmaps.get(c.assetId);
-      if (bmp) { const r = containRect(bmp.width, bmp.height, w, h); ctx.drawImage(bmp, r.x, r.y, r.w, r.h); }
-    } else {
-      const sample = await ctxData.src.sinks.get(c.assetId)?.getSample(Math.max(0, srcTime));
-      if (sample) { const r = containRect(sample.displayWidth, sample.displayHeight, w, h); sample.draw(ctx, r.x, r.y, r.w, r.h); sample.close(); }
+/** Contiguous active output-frame range [start,end) for a clip, with its source times.
+ *  Exported for unit testing (verifies the frame range matches the old active predicate). */
+export function planVideoClips(videoClips: ExportClip[], frameDur: number, totalFrames: number): ClipPlan[] {
+  const EPS = 1e-9;
+  return videoClips.map((clip) => {
+    const dur = (clip.out - clip.in) / clip.speed;
+    const startFrame = Math.max(0, Math.ceil(clip.trackStart / frameDur - EPS));
+    const endFrame = Math.min(totalFrames, Math.max(startFrame, Math.ceil((clip.trackStart + dur) / frameDur - EPS)));
+    const times: number[] = [];
+    for (let f = startFrame; f < endFrame; f++) {
+      times.push(Math.max(0, clip.in + (f * frameDur - clip.trackStart) * clip.speed));
     }
-  }
+    return { clip, startFrame, endFrame, times, gen: null };
+  });
+}
+
+/**
+ * Stateful frame compositor. `renderFrame(f, …)` MUST be called once per output frame in
+ * order, so the per-clip sample generators advance in lockstep with the frame index.
+ * Decodes all active clips' samples first (async), then paints back-to-front + letterboxed
+ * SYNCHRONOUSLY so the canvas is never observed half-composited.
+ */
+function createCompositor(ctxData: EncodeContext, frameDur: number, totalFrames: number) {
+  const plans = planVideoClips(ctxData.videoClips, frameDur, totalFrames);
+
+  return {
+    async renderFrame(f: number, c2d: OffscreenCanvasRenderingContext2D, w: number, h: number): Promise<void> {
+      const active = plans
+        .filter((p) => f >= p.startFrame && f < p.endFrame)
+        .sort((a, b) => b.clip.trackIndex - a.clip.trackIndex); // back-to-front
+
+      const draws: { sample?: VideoSample; bitmap?: ImageBitmap }[] = [];
+      for (const p of active) {
+        if (p.clip.kind === 'image') {
+          draws.push({ bitmap: ctxData.src.bitmaps.get(p.clip.assetId) });
+        } else {
+          const sink = ctxData.src.sinks.get(p.clip.assetId);
+          if (!sink) continue;
+          p.gen ??= sink.samplesAtTimestamps(p.times);
+          let res: IteratorResult<VideoSample | null, void>;
+          try {
+            res = await p.gen.next();
+          } catch (err) {
+            console.error(`[Exporter] decode failed · clip ${p.clip.clipId} (asset ${p.clip.assetId}) frame ${f}`, err);
+            throw err;
+          }
+          if (res.value) draws.push({ sample: res.value });
+        }
+      }
+
+      c2d.fillStyle = '#000';
+      c2d.fillRect(0, 0, w, h);
+      for (const d of draws) {
+        if (d.bitmap) {
+          const r = containRect(d.bitmap.width, d.bitmap.height, w, h);
+          c2d.drawImage(d.bitmap, r.x, r.y, r.w, r.h);
+        } else if (d.sample) {
+          const r = containRect(d.sample.displayWidth, d.sample.displayHeight, w, h);
+          d.sample.draw(c2d, r.x, r.y, r.w, r.h);
+          d.sample.close();
+        }
+      }
+    },
+    async close(): Promise<void> {
+      for (const p of plans) {
+        if (p.gen) { try { await p.gen.return(undefined); } catch { /* already done */ } }
+      }
+    },
+  };
 }
 
 /** Mix all non-muted clips that have decoded audio into one stereo buffer, or null. */
@@ -163,32 +237,98 @@ async function mixAudio(clips: ExportClip[], buffers: Map<string, AudioBuffer>, 
   return octx.startRendering();
 }
 
+// Yield a macrotask so the export (which runs on the main thread — OfflineAudioContext
+// isn't available in a worker) doesn't fully starve the UI. Prefers scheduler.yield
+// (no clamp); falls back to a reused MessageChannel hop (also unclamped, unlike
+// setTimeout's 4 ms). Only one yield is ever pending at a time (the loop awaits it).
+let _yieldChannel: MessageChannel | null = null;
+let _yieldResolve: (() => void) | null = null;
+function yieldToUI(): Promise<void> {
+  const sched = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (sched?.yield) return sched.yield();
+  if (!_yieldChannel) {
+    _yieldChannel = new MessageChannel();
+    _yieldChannel.port1.onmessage = () => { const r = _yieldResolve; _yieldResolve = null; r?.(); };
+  }
+  return new Promise<void>((resolve) => {
+    _yieldResolve = resolve;
+    _yieldChannel!.port2.postMessage(null);
+  });
+}
+
+/** JS-heap usage string (Chrome-only) for diagnostics — flags runaway memory growth. */
+function heapStr(): string {
+  const m = (performance as unknown as { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
+  return m ? ` · heap ${(m.usedJSHeapSize / 1048576) | 0}/${(m.jsHeapSizeLimit / 1048576) | 0} MB` : '';
+}
+
 /**
  * Drive the per-frame render loop, reporting progress + ETA. ETA uses an EMA of recent
  * frame times (early frames are unrepresentative); `tailSec` covers the finalize tail.
+ * Yields to the UI roughly every 24 ms of work so the page stays responsive during export.
+ *
+ * Emits a ~1 Hz heartbeat (frame index, fps, render/encode split, heap) and a warning on
+ * any single very slow frame, so a stuck/crawling export shows WHERE it stalls in the
+ * console — the end-of-encode summary never prints if the export never finishes.
  */
 async function runFrameLoop(
   totalFrames: number, frameDur: number, videoPct: number, tailSec: number,
   onProgress: ExportOptions['onProgress'], shouldCancel: () => boolean,
-  renderFrame: (t: number) => Promise<void>, onCancel: () => Promise<void>,
+  renderFrame: (f: number, t: number) => Promise<void>, onCancel: () => Promise<void>,
+  label = '',
 ) {
   let emaFrameMs = 0;
-  let lastTick = performance.now();
+  const loopStart = performance.now();
+  let lastTick = loopStart;
+  let lastYield = loopStart;
+  let lastLog = loopStart;
+  let etaAnchor: number | null = null; // smoothed ETA (s) captured at the last refresh
+  let etaAnchorAt = 0;                  // performance.now() when it was captured
   for (let f = 0; f < totalFrames; f++) {
     if (shouldCancel()) { await onCancel(); throw new ExportCanceled(); }
-    await renderFrame(f * frameDur);
+    await renderFrame(f, f * frameDur);
 
     const now = performance.now();
-    emaFrameMs = emaFrameMs === 0 ? now - lastTick : emaFrameMs * 0.8 + (now - lastTick) * 0.2;
+    const frameMs = now - lastTick;
+    // Slow EMA (α=0.1) so one slow/fast frame barely moves the estimate.
+    emaFrameMs = emaFrameMs === 0 ? frameMs : emaFrameMs * 0.9 + frameMs * 0.1;
     lastTick = now;
     const done = f + 1;
-    const eta = done >= 3 ? (emaFrameMs * (totalFrames - done)) / 1000 + tailSec : null;
+
+    // ETA: re-anchor from the smoothed estimate at most ~once/second, then count down by
+    // real elapsed time between anchors. The number stays steady (no per-frame jitter) but
+    // still ticks down smoothly; the progress % keeps updating every frame.
+    if (done >= 3 && (etaAnchor === null || now - etaAnchorAt > 1000)) {
+      etaAnchor = (emaFrameMs * (totalFrames - done)) / 1000 + tailSec;
+      etaAnchorAt = now;
+    }
+    const eta = etaAnchor === null ? null : Math.max(0, etaAnchor - (now - etaAnchorAt) / 1000);
     onProgress(Math.round((done / totalFrames) * videoPct), eta);
+
+    // ── Diagnostics ──
+    if (frameMs > 750) console.warn(`[Exporter] ${label} slow frame ${f}: ${frameMs | 0} ms (render+encode)`);
+    if (now - lastLog > 1000) {
+      const fps = (done / ((now - loopStart) / 1000)).toFixed(1);
+      console.log(`[Exporter] ${label} …${done}/${totalFrames} frames · ${fps} fps · render ${_t.render | 0} ms · encode ${_t.encode | 0} ms${heapStr()}`);
+      lastLog = now;
+    }
+
+    if (now - lastYield > 24) { await yieldToUI(); lastYield = performance.now(); }
   }
 }
 
 function frameCounts({ frameRate, totalDuration }: ExportOptions) {
   return { frameDur: 1 / frameRate, totalFrames: Math.max(1, Math.ceil(totalDuration * frameRate)) };
+}
+
+// ── Stage timing (diagnostic) ─────────────────────────────────────────────────────
+// Per-export accumulators that reveal whether an export is decode/composite-bound
+// (`render`) or encoder-bound (`encode`). Reset + logged once per export in exportTimeline.
+const _t = { render: 0, encode: 0, finalize: 0, frames: 0 };
+function _resetTimings() { _t.render = 0; _t.encode = 0; _t.finalize = 0; _t.frames = 0; }
+async function _time<T>(key: 'render' | 'encode' | 'finalize', fn: () => Promise<T>): Promise<T> {
+  const start = performance.now();
+  try { return await fn(); } finally { _t[key] += performance.now() - start; }
 }
 
 // ── Encoder strategies ──────────────────────────────────────────────────────────
@@ -227,19 +367,27 @@ class CanvasEncoder implements Encoder {
     const video = new CanvasSource(canvas, { codec: videoCodec, bitrate: videoBitrate(width, height, frameRate, quality) });
     output.addVideoTrack(video);
 
-    if (audioBuf && audioCodec === 'aac') await ensureAac(false);
+    if (audioBuf && audioCodec === 'aac') await ensureAac(false, audioBitrate(quality));
     const audio = audioBuf ? new AudioBufferSource({ codec: audioCodec, bitrate: audioBitrate(quality) }) : null;
     if (audio) output.addAudioTrack(audio);
     await output.start();
+    console.log(`[Exporter] ${this.label} starting · ${width}×${height} · ${videoCodec}${audio ? '+' + audioCodec : ' (no audio)'} · ${(videoBitrate(width, height, frameRate, quality) / 1e6).toFixed(1)} Mbps · ${totalFrames} frames`);
 
-    await runFrameLoop(totalFrames, frameDur, audio ? 90 : 98, audio ? 1.5 : 0.3, onProgress, shouldCancel,
-      async (t) => { await compositeFrame(c2d, t, ctx, width, height); await video.add(t, frameDur); },
-      () => output.cancel());
+    const comp = createCompositor(ctx, frameDur, totalFrames);
+    try {
+      await runFrameLoop(totalFrames, frameDur, audio ? 90 : 98, audio ? 1.5 : 0.3, onProgress, shouldCancel,
+        async (f, t) => {
+          await _time('render', () => comp.renderFrame(f, c2d, width, height));
+          await _time('encode', () => video.add(t, frameDur));
+          _t.frames++;
+        },
+        () => output.cancel(), this.label);
+    } finally { await comp.close(); }
     video.close();
     if (audio && audioBuf) { onProgress(95, 0); await audio.add(audioBuf); audio.close(); }
 
     onProgress(99, 0);
-    await output.finalize();
+    await _time('finalize', () => output.finalize());
     const blob = new Blob([(output.target as BufferTarget).buffer!], { type: isMp4 ? 'video/mp4' : 'video/webm' });
     onProgress(100, 0);
     return isMp4 ? fixAvcMp4IfNeeded(blob) : blob;
@@ -259,20 +407,26 @@ class SoftwareMp4Encoder implements Encoder {
     const { width, height, frameRate, quality, onProgress, shouldCancel } = opts;
     const { frameDur, totalFrames } = frameCounts(opts);
 
-    const enc = await createRawH264Encoder(width, height, frameRate, videoBitrate(width, height, frameRate, quality) / 1000);
+    const enc = await createRawH264Encoder(width, height, frameRate, videoBitrate(width, height, frameRate, quality) / 1000, softwareH264Speed(quality));
+    console.log(`[Exporter] ${this.label} starting · ${enc.width}×${enc.height} · openh264 speed=${softwareH264Speed(quality)} · ${totalFrames} frames`);
     const canvas = new OffscreenCanvas(enc.width, enc.height);
     const c2d = canvas.getContext('2d', { willReadFrequently: true })!;
+    const comp = createCompositor(ctx, frameDur, totalFrames);
     let videoMp4: Uint8Array;
     try {
       await runFrameLoop(totalFrames, frameDur, 88, 1.5, onProgress, shouldCancel,
-        async (t) => {
-          await compositeFrame(c2d, t, ctx, enc.width, enc.height);
-          const px = c2d.getImageData(0, 0, enc.width, enc.height).data;
-          enc.addFrame(new Uint8Array(px.buffer, px.byteOffset, px.byteLength));
+        async (f) => {
+          await _time('render', () => comp.renderFrame(f, c2d, enc.width, enc.height));
+          await _time('encode', async () => {
+            const px = c2d.getImageData(0, 0, enc.width, enc.height).data;
+            enc.addFrame(new Uint8Array(px.buffer, px.byteOffset, px.byteLength));
+          });
+          _t.frames++;
         },
-        async () => { enc.cancel(); });
+        async () => { enc.cancel(); }, this.label);
       videoMp4 = enc.finish();
     } catch (err) { enc.cancel(); throw err; }
+    finally { await comp.close(); }
 
     onProgress(90, null);
     // Force the software AAC encoder — this is the all-software fallback, so it must not
@@ -332,13 +486,22 @@ export async function exportTimeline(opts: ExportOptions): Promise<Blob> {
   const ctx: EncodeContext = { opts, videoClips, src, audioBuf };
 
   const chain = await selectChain(opts);
-  console.log(`[Exporter] ${opts.width}×${opts.height} @${opts.frameRate}fps ${opts.format} → ${chain.map((e) => e.label).join(' → ')}`);
+  const { totalFrames } = frameCounts(opts);
+  console.log(`[Exporter] export ${opts.width}×${opts.height} @${opts.frameRate}fps · ${totalFrames} frames · ${videoClips.length} video clip(s) · audio ${audioBuf ? 'yes' : 'no'}${heapStr()} · format ${opts.format} → ${chain.map((e) => e.label).join(' → ')}`);
 
   _lastFailures = [];
   try {
     let lastErr: unknown;
     for (const encoder of chain) {
-      try { return await encoder.encode(ctx); }
+      try {
+        _resetTimings();
+        const t0 = performance.now();
+        const blob = await encoder.encode(ctx);
+        const total = performance.now() - t0;
+        const fps = _t.frames > 0 ? (_t.frames / (total / 1000)).toFixed(1) : '—';
+        console.log(`[Exporter] ${encoder.label}: ${total | 0}ms total · render(decode+composite) ${_t.render | 0}ms · encode ${_t.encode | 0}ms · finalize ${_t.finalize | 0}ms · ${_t.frames} frames (${fps} fps)`);
+        return blob;
+      }
       catch (err) {
         if (err instanceof ExportCanceled) throw err;
         lastErr = err;

@@ -136,7 +136,9 @@
   onMount(() => {
     let rafId = 0;
     function tick() {
-      if (ui.playing && mixer) {
+      // While scrubbing, the playhead follows the cursor — don't let the audio clock
+      // overwrite it (the drag would be erased every frame). Audio resumes on release.
+      if (ui.playing && mixer && !ui.scrubbing) {
         const t = mixer.currentTime;
         const total = getTimelineEnd() || 0;
         if (t >= total && total > 0) {
@@ -161,14 +163,40 @@
     return () => cancelAnimationFrame(rafId);
   });
 
-  // ── React to play/pause + playback-rate changes ──
-  // Restart audio on play/pause, clip edits, and rate change — but NOT on every
-  // playhead tick (ui.playhead is read untracked), which would re-cue audio 60×/s.
+  // ── Recover from tab backgrounding ──
+  // A hidden tab throttles rAF (the worker's render loop pauses), and the browser drops the
+  // canvas content + suspends the AudioContext. On return we'd otherwise be left with a black
+  // preview and silent audio. Force a fresh repaint, and if we were playing, resume + re-cue
+  // audio from the audio clock (its frozen position) so picture and sound continue.
+  onMount(() => {
+    function onVisible() {
+      if (document.visibilityState !== 'visible') return;
+      engineSend({ type: 'redraw' });
+      // If the AudioContext was suspended while hidden, resume + re-cue from its frozen
+      // position. If it kept running (only briefly hidden), leave it — the rAF clock
+      // re-syncs the playhead on its own, and re-cueing would just add a glitch.
+      if (ui.playing && mixer && !mixer.isRunning) {
+        const t = Math.max(0, Math.min(getTimelineEnd() || 0, mixer.currentTime));
+        ui.playhead = t;
+        mixer.play(buildAudioClips(), t, ui.playbackRate);
+        engineSend({ type: 'seek', time: t });
+      }
+    }
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  });
+
+  // ── React to play/pause + playback-rate + scrub changes ──
+  // Restart audio on play/pause, clip edits, rate change, and scrub start/end — but NOT on
+  // every playhead tick (ui.playhead is read untracked), which would re-cue audio 60×/s.
+  // While scrubbing we mute (pause) audio; on release we re-cue from the dropped playhead so
+  // playback continues from there.
   $effect(() => {
     if (!mixer) return;
     const playing = ui.playing;
+    const scrubbing = ui.scrubbing;
     const rate = ui.playbackRate;
-    if (playing) {
+    if (playing && !scrubbing) {
       const audioClips = buildAudioClips();
       untrack(() => mixer!.play(audioClips, ui.playhead, rate));
     } else {
