@@ -4,7 +4,7 @@
 // time a user loads a version newer than the one they last saw (tracked in
 // localStorage under LAST_VERSION_KEY), then records the new version.
 
-export const APP_VERSION = '0.1.1';
+export const APP_VERSION = '0.1.2';
 
 // localStorage key holding the last version the user has been shown the changelog for.
 export const LAST_VERSION_KEY = 'splice_last_version';
@@ -19,6 +19,19 @@ export interface ChangelogEntry {
 // Most recent first — the dialog renders them in this order. Add a new entry (and bump
 // APP_VERSION) on each release; the changelog pops up for users on an older version.
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.1.2',
+    date: '2026-06-10',
+    title: 'Real timeline previews + faster, more reliable export',
+    changes: [
+      'Timeline clips now show what they actually contain — real audio waveforms drawn from the decoded sound, and a strip of real video thumbnails instead of a placeholder texture.',
+      'Audio waveforms sharpen as you zoom in, resolving finer detail the closer you look.',
+      'Low-power devices automatically get a single poster frame per video clip instead of a full thumbnail strip, to keep things smooth.',
+      'Video clips show a “decoding frames…” indicator while their thumbnails are being generated (e.g. after relinking a reopened project).',
+      'Export no longer wastes a full render pass before falling back: it validates the audio encoder up front, so a browser that rejects native AAC switches to the working path immediately instead of after encoding every frame.',
+      'Added a small version chip next to the logo that opens this changelog.',
+    ],
+  },
   {
     version: '0.1.1',
     date: '2026-06-10',

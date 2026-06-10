@@ -82,6 +82,12 @@
     onclick={() => openChangelog()}
     data-tip="What’s new — v{APP_VERSION}"
   >SPLICE</button>
+  <button
+    class="topbar-version mono"
+    onclick={() => openChangelog()}
+    data-tip="What’s new in v{APP_VERSION}"
+    aria-label="What’s new in version {APP_VERSION}"
+  >v{APP_VERSION}</button>
   <div class="topbar-project-wrap">
     <button
       class="topbar-project mono{switcherOpen ? ' is-open' : ''}"

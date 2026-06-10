@@ -1,6 +1,7 @@
 <script lang="ts">
   import { posterColor, clipDur, clipInterval, snapValue, clampToGap, type Clip, type Asset, type Interval } from '../utils/helpers.js';
   import { ui, openMenu } from '../state/ui.svelte.js';
+  import { getWaveform, getThumbnails, isGenerating } from '../engine/visuals.svelte.js';
 
   interface Props {
     clip: Clip;
@@ -46,33 +47,69 @@
   const w = $derived(Math.max(3, clipDur(clip) * ui.zoom));
   const left = $derived(clip.trackStart * ui.zoom);
 
-  // Higher-res waveform: N=128 bars for crisp display
-  function buildWavePath(sourceId: string, clipIn: number, clipOut: number, seed2 = 0): string {
-    const N = 128;
-    const id = String(sourceId || 'x') + seed2;
-    let hash = 0;
-    for (let k = 0; k < id.length; k++) hash = (hash * 31 + id.charCodeAt(k)) >>> 0;
-    const bars: number[] = [];
-    for (let i = 0; i < N; i++) {
-      const t = clipIn + (i / N) * (clipOut - clipIn);
-      const a = Math.abs(
-        Math.sin(hash * 1e-5 + t * 0.83 + i * 2.399) *
-        Math.cos(t * 0.31 + i * 1.13)
-      );
-      const b = Math.abs(Math.sin(hash * 2e-5 + t * 1.7 + i * 0.87)) * 0.35;
-      bars.push(0.08 + 0.75 * Math.min(1, a + b));
+  // ── Real audio waveform ───────────────────────────────────────────────────────
+  // Build an SVG path of vertical bars from the asset's REAL decoded peaks, sampling only
+  // the source range [clip.in, clip.out] this clip shows — so trimming reveals the matching
+  // part of the wave. Each bar takes the PEAK over the buckets it spans (no aliasing when
+  // zoomed out). Returns '' until the peaks land (async decode); a flat hairline shows then.
+  // Display bar count scales with the clip's on-screen width — i.e. with timeline zoom,
+  // since width = clipDur × zoom — so zooming in keeps resolving finer detail (bounded so a
+  // huge clip can't blow up the SVG path). Audio clips, where the wave IS the content, get a
+  // denser ~1 bar/px with a high cap; the small waveform strip under a video clip stays at
+  // the lighter ~1 bar/2px. The viewBox tracks the bar count (bars spaced ~2 units apart),
+  // so with preserveAspectRatio="none" the on-screen scale stays ~1:1 and strokes are crisp.
+  const WAVE_H = 40, WAVE_MID = WAVE_H / 2;
+  const nBars = $derived(isAud
+    ? Math.max(64, Math.min(6000, Math.round(w)))
+    : Math.max(48, Math.min(1600, Math.round(w / 2))));
+  const waveViewBox = $derived(`0 0 ${nBars * 2} ${WAVE_H}`);
+
+  function buildWavePath(peaks: Float32Array | undefined, dur: number, clipIn: number, clipOut: number, bars: number): string {
+    if (!peaks || peaks.length === 0 || dur <= 0) return '';
+    const total = peaks.length;
+    const span = Math.max(1e-6, clipOut - clipIn);
+    const segs: string[] = [];
+    for (let i = 0; i < bars; i++) {
+      const t0 = clipIn + (i / bars) * span;
+      const t1 = clipIn + ((i + 1) / bars) * span;
+      let a = Math.max(0, Math.floor((t0 / dur) * total));
+      const b = Math.min(total, Math.max(a + 1, Math.ceil((t1 / dur) * total)));
+      let amp = 0;
+      for (; a < b; a++) if (peaks[a] > amp) amp = peaks[a];
+      const x = ((i + 0.5) * 2).toFixed(1);
+      const h = Math.max(0.5, amp * WAVE_MID * 0.92); // hairline floor so silence still reads
+      segs.push(`M${x},${(WAVE_MID - h).toFixed(1)}v${(2 * h).toFixed(1)}`);
     }
-    const W = N * 2, H = 40, mid = H / 2;
-    return bars.map((amp, i) => {
-      const x = ((i + 0.5) / N * W).toFixed(1);
-      const h = (amp * mid * 0.9).toFixed(1);
-      return `M${x},${(mid - +h).toFixed(1)}v${(+h * 2).toFixed(1)}`;
-    }).join(' ');
+    return segs.join(' ');
   }
 
-  const waveViewBox = `0 0 ${128 * 2} 40`;
-  const wavePath = $derived(isAud ? buildWavePath(clip.sourceId, clip.in, clip.out) : '');
-  const videoWavePath = $derived(isVid ? buildWavePath(clip.sourceId, clip.in, clip.out, 999) : '');
+  const peaks = $derived(getWaveform(clip.sourceId));
+  const dur = $derived(asset?.duration ?? 0);
+  const wavePath = $derived(isAud ? buildWavePath(peaks, dur, clip.in, clip.out, nBars) : '');
+  const videoWavePath = $derived(isVid ? buildWavePath(peaks, dur, clip.in, clip.out, nBars) : '');
+
+  // ── Real video filmstrip ──────────────────────────────────────────────────────
+  // Lay the decoded thumbnails out in clip-pixel space: each thumb covers a 1/N slice of the
+  // asset, positioned by its source time, scaled so [clip.in, clip.out] fills the clip width.
+  // Off-range thumbs fall outside the clip and are clipped by overflow:hidden.
+  const thumbs = $derived(isVid ? getThumbnails(clip.sourceId) : undefined);
+  // Show a "decoding frames…" indicator while the strip is being built (and isn't visible
+  // yet). Not shown for offline/missing clips — those already prompt a relink.
+  const decoding = $derived(
+    isVid && !isMissing && !thumbs?.length && (asset?.loading === true || isGenerating(clip.sourceId)),
+  );
+  const film = $derived.by(() => {
+    const list = thumbs;
+    if (!list || !list.length || dur <= 0) return [] as { left: number; width: number; url: string }[];
+    const span = Math.max(1e-6, clip.out - clip.in);
+    const pxPerSrc = w / span;             // clip width spans (out-in) source-seconds
+    const sliceSrc = dur / list.length;    // each thumb represents this many source-seconds
+    return list.map((th) => ({
+      left: (th.t - sliceSrc / 2 - clip.in) * pxPerSrc,
+      width: sliceSrc * pxPerSrc,
+      url: th.url,
+    }));
+  });
 
   // ── Snap helper ─────────────────────────────────────────────────────────────
   // Returns the snapped time and reports the guide line. Hold Alt to bypass snapping.
@@ -249,7 +286,14 @@
   {/if}
   {#if isVid}
     <div class="clip-vid-top">
-      <div class="clip-filmstrip"></div>
+      <div class="clip-filmstrip">
+        {#each film as cell}
+          <div class="film-cell" style="left:{cell.left}px; width:{cell.width}px; background-image:url({cell.url})"></div>
+        {/each}
+        {#if decoding}
+          <div class="clip-gen mono" aria-hidden="true"><span class="clip-gen-dot"></span>FRAMES…</div>
+        {/if}
+      </div>
     </div>
     <div class="clip-vid-bot">
       <svg class="clip-wave-svg" viewBox={waveViewBox} preserveAspectRatio="none" aria-hidden="true">

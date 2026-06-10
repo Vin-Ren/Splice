@@ -208,6 +208,14 @@ body {
 }
 .topbar-brand:hover { color: var(--accent, var(--ink)); opacity: .8; }
 .brand-dot { color: var(--muted); margin: 0 2px; }
+/* Tiny, low-contrast version chip — an unobtrusive entry point to the changelog. */
+.topbar-version {
+  flex: 0 0 auto; margin-left: 8px; padding: 1px 5px;
+  font-size: 10px; letter-spacing: .04em; line-height: 1.4;
+  background: none; border: 1px solid var(--divider); border-radius: 3px;
+  color: var(--muted); cursor: pointer;
+}
+.topbar-version:hover { color: var(--ink); border-color: var(--ink); }
 /* Project chip + switcher dropdown; pushes the action cluster to the right. */
 .topbar-project-wrap { position: relative; margin-right: auto; margin-left: 14px; }
 .topbar-project {
@@ -704,11 +712,31 @@ body {
   position: absolute; top: 0; left: 0; right: 0; height: 50%; overflow: hidden;
 }
 .clip-filmstrip {
-  position: absolute; inset: 0;
+  position: absolute; inset: 0; overflow: hidden;
+  /* Subtle placeholder texture shown until the real thumbnails decode. */
   background: repeating-linear-gradient(
     90deg, transparent, transparent 29px, rgba(0,0,0,0.09) 29px, rgba(0,0,0,0.09) 30px
   );
 }
+/* One decoded video frame, positioned + sized in clip-pixel space by Clip.svelte. */
+.film-cell {
+  position: absolute; top: 0; bottom: 0;
+  background-size: cover; background-position: center;
+  pointer-events: none;
+}
+/* "Decoding frames…" indicator shown while the filmstrip is being built. */
+.clip-gen {
+  position: absolute; top: 3px; left: 3px; z-index: 3;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 5px; font-size: 8px; letter-spacing: .08em;
+  background: rgba(0,0,0,0.55); color: #fff; border-radius: 2px;
+  pointer-events: none;
+}
+.clip-gen-dot {
+  width: 5px; height: 5px; border-radius: 50%;
+  background: currentColor; animation: clip-gen-pulse 0.9s ease-in-out infinite;
+}
+@keyframes clip-gen-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 .clip-vid-bot {
   position: absolute; top: 50%; left: 0; right: 0; bottom: 0; overflow: hidden;
   background: rgba(0,0,0,0.18); border-top: 1px solid rgba(0,0,0,0.28);

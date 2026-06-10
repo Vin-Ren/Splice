@@ -28,6 +28,7 @@
   import { exportTimeline, ExportCanceled, lastExportFailures, type ExportClip } from './engine/Exporter.js';
   import { fastConcatExport, FastConcatIneligible, type FastClip } from './engine/FastConcat.js';
   import { fileStore, setMeterReader, setBufferReleaser } from './engine/mediaStore.js';
+  import { computeWaveform, generateThumbnails, thumbnailCount } from './engine/visuals.svelte.js';
 
   // AudioMixer lives on the main thread (AudioContext not universally available in workers)
   let mixer: AudioMixer | null = null;
@@ -60,6 +61,8 @@
 
     w.onmessage = async (e: MessageEvent) => {
       const msg = e.data;
+      if (msg.type === 'source_ready' || msg.type === 'source_error')
+        console.log(`[visuals] worker ${msg.type} · asset ${msg.assetId}${msg.kind ? ' · ' + msg.kind : ''}`);
       switch (msg.type) {
         case 'source_ready': {
           pendingAudioDecodes.delete(msg.assetId);
@@ -76,6 +79,12 @@
               missing: false,
             });
           }
+          // Decode a bounded filmstrip for video sources (from the retained raw File).
+          if (msg.kind === 'video') {
+            const file = fileStore.get(msg.assetId);
+            if (file) void generateThumbnails(msg.assetId, file, msg.duration, thumbnailCount(msg.duration));
+            else console.warn(`[visuals] no retained file for asset ${msg.assetId} — relink to generate thumbnails`);
+          }
           break;
         }
         case 'source_error': {
@@ -89,6 +98,7 @@
           // undecodable/corrupt files. Only fall back to 'audio' when the file was actually
           // detected as audio — never silently relabel a video as audio (the old mkv bug).
           if (detectedKind === 'audio' && audioBuf && audioBuf.duration > 0) {
+            computeWaveform(msg.assetId, audioBuf);
             assets.splice(idx, 1, {
               ...assets[idx],
               duration: audioBuf.duration,
@@ -303,6 +313,7 @@
     if (isNativeAudioOnly) {
       // Bypass the worker — decodeAudioData handles these formats natively.
       const audioBuf = await (mixer?.loadBuffer(assetId, buffer) ?? Promise.resolve(null));
+      if (audioBuf) computeWaveform(assetId, audioBuf);
       const idx = assets.findIndex((a: Asset) => a.id === assetId);
       if (idx < 0) return;
       if (audioBuf && audioBuf.duration > 0) {
@@ -318,6 +329,8 @@
 
     const audioCopy = buffer.slice(0);  // keep a copy for main-thread audio decode
     const audioP = mixer?.loadBuffer(assetId, audioCopy) ?? Promise.resolve(null);
+    // Build the waveform once the audio track (if any) decodes.
+    void audioP.then((buf) => { if (buf) computeWaveform(assetId, buf); });
     pendingAudioDecodes.set(assetId, audioP);
     engineSend({ type: 'load_source', assetId, buffer }, [buffer]);
   }

@@ -4,6 +4,7 @@ import {
   type Doc, type Clip, type Track, type Asset, type ExportSettings,
 } from '../utils/helpers.js';
 import { fileStore, bufferReleaser } from '../engine/mediaStore.js';
+import { releaseVisuals } from '../engine/visuals.svelte.js';
 
 export type { Doc, Clip, Track, Asset };
 
@@ -332,9 +333,11 @@ function releaseFiles(ids?: Iterable<string>) {
     const arr = [...ids];
     for (const id of arr) fileStore.delete(id);
     bufferReleaser(arr);
+    releaseVisuals(arr);
   } else {
     fileStore.clear();
     bufferReleaser();
+    releaseVisuals();
   }
 }
 

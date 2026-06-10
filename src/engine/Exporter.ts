@@ -10,7 +10,7 @@ import {
   Input, BlobSource, BufferSource, ALL_FORMATS, VideoSampleSink, EncodedPacketSink,
   Output, Mp4OutputFormat, WebMOutputFormat, BufferTarget,
   CanvasSource, AudioBufferSource, EncodedVideoPacketSource,
-  getFirstEncodableVideoCodec, canEncodeVideo, canEncodeAudio,
+  getFirstEncodableVideoCodec, canEncodeVideo,
   type VideoCodec, type VideoSample,
 } from 'mediabunny';
 import { createRawH264Encoder } from './h264wasm.js';
@@ -82,14 +82,38 @@ function registerSoftwareAac(): Promise<void> {
     catch (e) { console.warn('[Exporter] AAC encoder registration failed', e); }
   })());
 }
+// A REAL encode probe. canEncodeAudio — even WITH a bitrate — reports configs as supported
+// that then throw on the FIRST sample (e.g. Chrome accepting native mp4a.40.2 @ 256 kbps in
+// the abstract but rejecting it at encode time). Pushing one tiny buffer through the actual
+// encoder is the only reliable test. It costs ~1 ms, so we run it UP FRONT (before the
+// multi-second frame render) and never discover a dead audio path only AFTER encoding every
+// frame, as a bare canEncodeAudio probe did.
+async function aacEncodes(bitrate: number): Promise<boolean> {
+  try {
+    const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
+    const audio = new AudioBufferSource({ codec: 'aac', bitrate });
+    output.addAudioTrack(audio);
+    await output.start();
+    await audio.add(new AudioBuffer({ numberOfChannels: 2, length: 4800, sampleRate: 48000 }));
+    audio.close();
+    await output.finalize();
+    return true;
+  } catch { return false; }
+}
+
+/**
+ * Ensure an AAC encoder that ACTUALLY works is registered, throwing if none can be. Callers
+ * MUST invoke this BEFORE their frame loop so a dead audio path fails fast — the encoder
+ * chain then falls back to WebM/Opus immediately instead of after a wasted full render.
+ * `force` installs the WASM encoder unconditionally (the all-software fallback, which must
+ * not inherit a flaky native AAC); otherwise probe native first and only register the WASM
+ * encoder (which takes precedence) when native genuinely can't encode the config.
+ */
 async function ensureAac(force: boolean, bitrate = 256_000): Promise<void> {
-  if (force) return registerSoftwareAac();
-  // Probe WITH the real bitrate: some Chrome builds report AAC encodable in the abstract
-  // (no bitrate) but then reject the SPECIFIC config (e.g. mp4a.40.2 @ 256 kbps) at encode
-  // time, which killed the whole native MP4 path. A bitrate-aware probe catches that so we
-  // register the reliable software AAC encoder (which takes precedence) instead.
-  if (await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000, bitrate }).catch(() => false)) return;
-  return registerSoftwareAac();
+  if (!force && await aacEncodes(bitrate)) return;   // native really works
+  await registerSoftwareAac();                        // install WASM AAC (takes precedence)
+  if (!(await aacEncodes(bitrate)))
+    throw new Error('no working AAC audio encoder (native rejected the config and the software AAC encoder could not be loaded)');
 }
 
 // ── Shared compositing / audio / progress ───────────────────────────────────────
@@ -407,6 +431,11 @@ class SoftwareMp4Encoder implements Encoder {
     const { width, height, frameRate, quality, onProgress, shouldCancel } = opts;
     const { frameDur, totalFrames } = frameCounts(opts);
 
+    // Validate the audio path BEFORE the (expensive) render so a dead AAC encoder falls back
+    // to WebM immediately rather than after encoding every frame. Force the software AAC
+    // encoder — this all-software fallback must not inherit a flaky native AAC.
+    if (audioBuf) await ensureAac(true, audioBitrate(quality));
+
     const enc = await createRawH264Encoder(width, height, frameRate, videoBitrate(width, height, frameRate, quality) / 1000, softwareH264Speed(quality));
     console.log(`[Exporter] ${this.label} starting · ${enc.width}×${enc.height} · openh264 speed=${softwareH264Speed(quality)} · ${totalFrames} frames`);
     const canvas = new OffscreenCanvas(enc.width, enc.height);
@@ -429,9 +458,7 @@ class SoftwareMp4Encoder implements Encoder {
     finally { await comp.close(); }
 
     onProgress(90, null);
-    // Force the software AAC encoder — this is the all-software fallback, so it must not
-    // inherit a flaky native AAC that may have just failed the native path.
-    if (audioBuf) await ensureAac(true);
+    // AAC was already validated + registered (software, forced) before the render above.
     const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
     const video = new EncodedVideoPacketSource('avc');
     output.addVideoTrack(video);
