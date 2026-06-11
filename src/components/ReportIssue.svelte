@@ -2,9 +2,7 @@
   import { ui } from '../state/ui.svelte.js';
   import { project, doc, assets } from '../state/document.svelte.js';
   import { APP_VERSION } from '../version.js';
-
-  // Dummy endpoint for now — swap for the real intake URL when the backend exists.
-  const REPORT_ENDPOINT = 'https://example.com/api/report';
+  import { feedback } from '../feedback/index.js';
 
   type Status = 'idle' | 'sending' | 'done' | 'error';
 
@@ -38,23 +36,22 @@
     if (!message.trim() || status === 'sending') return;
     status = 'sending';
     errorText = '';
-    const payload = {
-      category,
-      message: message.trim(),
-      email: email.trim() || null,
-      context: $state.snapshot(context),
-      at: new Date().toISOString(),
-    };
+    const ctx = $state.snapshot(context);
+    const body = message.trim();
+    const title = body.split('\n')[0].slice(0, 100) || 'Untitled';
+    const description =
+      body +
+      `\n\n— context —\n` +
+      `v${ctx.version} · ${ctx.tracks} tracks · ${ctx.clips} clips · ${ctx.assets} assets\n` +
+      `${ctx.userAgent}\n${ctx.url}`;
     try {
-      // Dummy round-trip: POST and accept any 2xx. The placeholder endpoint will
-      // usually reject/refuse — we log the payload so it's inspectable meanwhile.
-      console.info('[report-issue] payload', payload);
-      const res = await fetch(REPORT_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+      await feedback.submit({
+        type: category === 'feature' ? 'feature' : 'bug',
+        target: 'general',
+        title,
+        description,
+        contact: email.trim() || undefined,
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       status = 'done';
     } catch (e) {
       status = 'error';
