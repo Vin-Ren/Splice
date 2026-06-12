@@ -47,7 +47,7 @@
     try {
       await feedback.submit({
         type: category === 'feature' ? 'feature' : 'bug',
-        target: 'general',
+        target: 'splice',
         title,
         description,
         contact: email.trim() || undefined,
