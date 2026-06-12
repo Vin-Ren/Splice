@@ -7,9 +7,11 @@
     clip: Clip;
     asset: Asset | null;
     selected: boolean;
+    selectedCount: number;
     trackKind: 'video' | 'audio';
     otherClips: Clip[];
-    onSelect: (id: string) => void;
+    onSelect: (id: string, additive?: boolean) => void;
+    onGroupDragStart: (clientX: number, clientY: number, clipId: string) => void;
     onMove: (id: string, newStart: number) => void;
     onMoveToTrack: (clipId: string, newTrackId: string, newStart: number) => void;
     onTrim: (id: string, inS: number, outS: number, ts: number) => void;
@@ -28,8 +30,8 @@
   }
 
   let {
-    clip, asset, selected, trackKind, otherClips,
-    onSelect, onMove, onMoveToTrack, onTrim, onTrimStart, onTrimEnd, onBeginDrag, onSplit,
+    clip, asset, selected, selectedCount, trackKind, otherClips,
+    onSelect, onGroupDragStart, onMove, onMoveToTrack, onTrim, onTrimStart, onTrimEnd, onBeginDrag, onSplit,
     onDuplicate, onDelete, onCrossTrackHint, onSnapHint, xToTime, yToTrackId, canDropTrack, targets,
   }: Props = $props();
 
@@ -125,6 +127,11 @@
     if (e.button !== 0) return;
     e.stopPropagation();
     if (ui.bladeMode) { onSplit(clip.id, xToTime(e.clientX)); return; }
+    // Shift/Ctrl/Cmd-click toggles this clip in the multi-selection (no drag).
+    if (e.shiftKey || e.metaKey || e.ctrlKey) { onSelect(clip.id, true); return; }
+    // Already part of a multi-selection: drag the whole group (Timeline owns it).
+    // A click without a drag collapses the selection back to this clip.
+    if (selected && selectedCount > 1) { onGroupDragStart(e.clientX, e.clientY, clip.id); return; }
     onSelect(clip.id);
     const startX = e.clientX;
     const startY = e.clientY;

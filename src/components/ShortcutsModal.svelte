@@ -22,6 +22,9 @@
       { desc: 'Duplicate clip', keys: ['D'] },
       { desc: 'Delete (ripple)', keys: ['Del'] },
       { desc: 'Delete (leave gap)', keys: ['⌥Del'] },
+      { desc: 'Add / remove from selection', keys: ['⇧click'] },
+      { desc: 'Marquee-select clips', keys: ['drag'] },
+      { desc: 'Move selected clips together', keys: ['drag'] },
       { desc: 'Select none / exit blade', keys: ['Esc'] },
     ]},
     { label: 'VIEW', rows: [

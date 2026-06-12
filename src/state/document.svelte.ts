@@ -32,13 +32,22 @@ export const INITIAL_DOC: Doc = {
   clips: [],
   tracks: [],
   selectedClipId: null,
+  selectedClipIds: [],
 };
 
-const NON_HISTORY = new Set(['SELECT', 'MOVE', 'SPEED', 'GAIN', 'TRIM']);
+const NON_HISTORY = new Set(['SELECT', 'MOVE', 'MOVE_MANY', 'SPEED', 'GAIN', 'TRIM']);
+
+// Convenience: build the selection fields from a single primary id (or none).
+function selOne(id: string | null): { selectedClipId: string | null; selectedClipIds: string[] } {
+  return { selectedClipId: id, selectedClipIds: id ? [id] : [] };
+}
 
 export interface Action {
   type: string;
   id?: string | null;
+  ids?: string[];          // SELECT (marquee): replace the whole selection set
+  additive?: boolean;      // SELECT: toggle `id` in/out of the set (shift/ctrl-click)
+  moves?: { id: string; trackStart: number; trackId: string }[]; // MOVE_MANY: group drag
   clipId?: string;
   trackId?: string;
   newStart?: number;
@@ -59,10 +68,47 @@ export interface Action {
 function docReducer(doc: Doc, a: Action): Doc {
   const { clips, tracks } = doc;
   switch (a.type) {
-    case 'SELECT':
-      return { ...doc, selectedClipId: a.id ?? null };
+    case 'SELECT': {
+      // Marquee: replace the entire set.
+      if (a.ids) {
+        const ids = a.ids.filter((id) => clips.some((c) => c.id === id));
+        return { ...doc, selectedClipIds: ids, selectedClipId: ids.length ? ids[ids.length - 1] : null };
+      }
+      // Shift/Ctrl-click: toggle one clip in/out of the set.
+      if (a.additive && a.id) {
+        const set = doc.selectedClipIds.includes(a.id)
+          ? doc.selectedClipIds.filter((x) => x !== a.id)
+          : [...doc.selectedClipIds, a.id];
+        return { ...doc, selectedClipIds: set, selectedClipId: set.length ? set[set.length - 1] : null };
+      }
+      // Plain click / clear: single selection.
+      return { ...doc, ...selOne(a.id ?? null) };
+    }
     case 'MOVE':
       return { ...doc, clips: clips.map((c) => c.id === a.clipId ? { ...c, trackStart: a.newStart! } : c) };
+    case 'MOVE_MANY': {
+      const moves = a.moves;
+      if (!moves || !moves.length) return doc;
+      const movingIds = new Set(moves.map((m) => m.id));
+      const byId = new Map(clips.map((c) => [c.id, c]));
+      // Reject the whole frame if any moved clip would overlap a non-selected clip
+      // on its destination track — keeps the group rigid and the no-overlap invariant.
+      for (const m of moves) {
+        const c = byId.get(m.id);
+        if (!c) return doc;
+        const s = m.trackStart, e = s + clipDur(c);
+        for (const other of clips) {
+          if (movingIds.has(other.id) || other.trackId !== m.trackId) continue;
+          const iv = clipInterval(other);
+          if (s < iv.end - 1e-4 && e > iv.start + 1e-4) return doc;
+        }
+      }
+      const moveMap = new Map(moves.map((m) => [m.id, m]));
+      return { ...doc, clips: clips.map((c) => {
+        const m = moveMap.get(c.id);
+        return m ? { ...c, trackStart: m.trackStart, trackId: m.trackId } : c;
+      }) };
+    }
     case 'SPLIT': {
       const i = clips.findIndex((c) => c.id === a.clipId);
       if (i < 0) return doc;
@@ -75,19 +121,24 @@ function docReducer(doc: Doc, a: Action): Doc {
       const right: Clip = { ...c, id: uid('c'), in: srcCut, trackStart: c.trackStart + offset };
       const next = clips.slice();
       next.splice(i, 1, left, right);
-      return { ...doc, clips: next, selectedClipId: right.id };
+      return { ...doc, clips: next, ...selOne(right.id) };
     }
     case 'DELETE': {
-      const c = clips.find((x) => x.id === doc.selectedClipId);
-      if (!c) return doc;
-      const dur = clipDur(c);
-      let next = clips.filter((x) => x.id !== c.id);
+      // Delete the whole multi-selection (falling back to the primary), rippling
+      // each track left by the total duration removed before each surviving clip.
+      const ids = new Set(doc.selectedClipIds.length ? doc.selectedClipIds : (doc.selectedClipId ? [doc.selectedClipId] : []));
+      if (!ids.size) return doc;
+      const removed = clips.filter((c) => ids.has(c.id));
+      let next = clips.filter((c) => !ids.has(c.id));
       if (!a.leaveGap) {
-        next = next.map((x) =>
-          x.trackId === c.trackId && x.trackStart > c.trackStart
-            ? { ...x, trackStart: x.trackStart - dur } : x);
+        next = next.map((c) => {
+          const shift = removed
+            .filter((r) => r.trackId === c.trackId && r.trackStart < c.trackStart)
+            .reduce((s, r) => s + clipDur(r), 0);
+          return shift ? { ...c, trackStart: c.trackStart - shift } : c;
+        });
       }
-      return { ...doc, clips: next, selectedClipId: null };
+      return { ...doc, clips: next, ...selOne(null) };
     }
     case 'MOVE_TO_TRACK': {
       const c = clips.find((x) => x.id === a.clipId);
@@ -107,14 +158,14 @@ function docReducer(doc: Doc, a: Action): Doc {
       const dur = a.asset!.duration > 0 ? a.asset!.duration : DEFAULT_CLIP_DUR;
       const start = clampToGap(Math.max(0, a.t!), dur, []);
       const nc: Clip = { id: a.id || uid('c'), sourceId: a.asset!.id, in: 0, out: dur, speed: 1, gain: 1, trackStart: start, trackId };
-      return { ...doc, tracks: [...tracks, newTrack], clips: [...clips, nc], selectedClipId: nc.id };
+      return { ...doc, tracks: [...tracks, newTrack], clips: [...clips, nc], ...selOne(nc.id) };
     }
     case 'DROP': {
       const dur = a.asset!.duration > 0 ? a.asset!.duration : DEFAULT_CLIP_DUR;
       const others = clips.filter((c) => c.trackId === a.trackId).map(clipInterval);
       const start = clampToGap(Math.max(0, a.t!), dur, others);
       const nc: Clip = { id: a.id || uid('c'), sourceId: a.asset!.id, in: 0, out: dur, speed: 1, gain: 1, trackStart: start, trackId: a.trackId! };
-      return { ...doc, clips: [...clips, nc], selectedClipId: nc.id };
+      return { ...doc, clips: [...clips, nc], ...selOne(nc.id) };
     }
     case 'DUPLICATE': {
       const c = clips.find((x) => x.id === (a.clipId || doc.selectedClipId));
@@ -122,7 +173,7 @@ function docReducer(doc: Doc, a: Action): Doc {
       const others = clips.filter((x) => x.trackId === c.trackId).map(clipInterval);
       const start = clampToGap(c.trackStart + clipDur(c), clipDur(c), others);
       const clone: Clip = { ...c, id: a.id || uid('c'), trackStart: start };
-      return { ...doc, clips: [...clips, clone], selectedClipId: clone.id };
+      return { ...doc, clips: [...clips, clone], ...selOne(clone.id) };
     }
     case 'TRIM':
       return { ...doc, clips: clips.map((c) => c.id === a.clipId
@@ -199,6 +250,10 @@ function parseProjectBlob(id: string, raw: string | null): LoadedProject | null 
     const seenIds = new Set<string>();
     tracks = tracks.filter((t: Track) => { if (seenIds.has(t.id)) return false; seenIds.add(t.id); return true; });
     clips = clips.filter((c: Clip) => seenIds.has(c.trackId));
+    const clipIds = new Set(clips.map((c: Clip) => c.id));
+    const selectedClipIds: string[] = Array.isArray(parsed.selectedClipIds)
+      ? parsed.selectedClipIds.filter((id: string) => clipIds.has(id))
+      : (selectedClipId && clipIds.has(selectedClipId) ? [selectedClipId] : []);
     // Restore the asset bin as OFFLINE stubs — media must be re-imported (relink by name).
     const restoredAssets: Asset[] = Array.isArray(parsed.assets)
       ? parsed.assets.map((a: AssetManifestEntry) => ({
@@ -211,7 +266,7 @@ function parseProjectBlob(id: string, raw: string | null): LoadedProject | null 
       id,
       name: typeof parsed.name === 'string' && parsed.name ? parsed.name : DEFAULT_PROJECT_NAME,
       settings: { ...DEFAULT_EXPORT_SETTINGS, ...(parsed.settings ?? {}) },
-      doc: { clips, tracks, selectedClipId: selectedClipId ?? null },
+      doc: { clips, tracks, selectedClipId: selectedClipId ?? null, selectedClipIds },
       assets: restoredAssets,
     };
   } catch {
@@ -305,6 +360,7 @@ function persistNow() {
       clips: p.clips,
       tracks: p.tracks,
       selectedClipId: p.selectedClipId,
+      selectedClipIds: p.selectedClipIds,
       assets: manifest,
     }));
     localStorage.setItem(ACTIVE_KEY, project.id);
@@ -497,6 +553,7 @@ export const doc = {
   get clips() { return hist.present.clips; },
   get tracks() { return hist.present.tracks; },
   get selectedClipId() { return hist.present.selectedClipId; },
+  get selectedClipIds() { return hist.present.selectedClipIds; },
 };
 
 export const canUndo = { get value() { return hist.past.length > 0; } };
@@ -535,10 +592,13 @@ export function removeAsset(assetId: string) {
   const next = hist.present.clips.filter((c) => c.sourceId !== assetId);
   if (next.length !== hist.present.clips.length) {
     hist.past = [...hist.past, hist.present];
+    const keptIds = new Set(next.map((c) => c.id));
+    const selIds = hist.present.selectedClipIds.filter((id) => keptIds.has(id));
     hist.present = {
       ...hist.present,
       clips: next,
-      selectedClipId: next.some((c) => c.id === hist.present.selectedClipId) ? hist.present.selectedClipId : null,
+      selectedClipId: hist.present.selectedClipId && keptIds.has(hist.present.selectedClipId) ? hist.present.selectedClipId : null,
+      selectedClipIds: selIds,
     };
     hist.future = [];
   }
@@ -558,7 +618,7 @@ export function clearAssets(): number {
   const next = hist.present.clips.filter((c) => !removedIds.has(c.sourceId));
   if (next.length !== hist.present.clips.length) {
     hist.past = [...hist.past, hist.present];
-    hist.present = { ...hist.present, clips: next, selectedClipId: null };
+    hist.present = { ...hist.present, clips: next, selectedClipId: null, selectedClipIds: [] };
     hist.future = [];
   }
   return count;

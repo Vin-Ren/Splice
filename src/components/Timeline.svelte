@@ -45,6 +45,10 @@
   // Snap guide: the timeline TIME (seconds) a drag is currently snapped to, or null.
   let snapTime = $state<number | null>(null);
   let newTrackHint = $state<string | null>(null);
+  // Rubber-band selection rectangle, in tl-content local coordinates (null = idle).
+  let marquee = $state<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  // Live group-drag snapshot (positions captured at mousedown). Plain — not reactive.
+  let groupDrag: { snap: { id: string; trackStart: number; trackId: string; trackIndex: number }[]; primaryIndex: number } | null = null;
 
   const isCompatible = (trackKind: string, assetKind: string | undefined) => {
     if (!assetKind) return true;
@@ -228,9 +232,142 @@
     dispatch({ type: 'TRIM', clipId, in: inS, out: outS, trackStart: ts });
   }
 
-  function handleSelectClip(id: string) {
-    dispatch({ type: 'SELECT', id });
+  function handleSelectClip(id: string, additive = false) {
+    dispatch(additive ? { type: 'SELECT', id, additive: true } : { type: 'SELECT', id });
     ui.lastFocused = 'clip';
+  }
+
+  // ── Group drag ──────────────────────────────────────────────────────────────
+  // Owned by the Timeline (not the Clip) so the interaction survives clips being
+  // re-parented across lanes as they move tracks. A clip that's part of a
+  // multi-selection delegates its mousedown here.
+  function startGroupDrag(clientX: number, clientY: number, clipId: string) {
+    const ids = new Set(doc.selectedClipIds);
+    const snap = doc.clips
+      .filter((c: Clip) => ids.has(c.id))
+      .map((c: Clip) => ({
+        id: c.id, trackStart: c.trackStart, trackId: c.trackId,
+        trackIndex: doc.tracks.findIndex((t) => t.id === c.trackId),
+      }));
+    const primary = doc.clips.find((c: Clip) => c.id === doc.selectedClipId);
+    groupDrag = { snap, primaryIndex: primary ? doc.tracks.findIndex((t) => t.id === primary.trackId) : 0 };
+    let begun = false;
+
+    const move = (ev: MouseEvent) => {
+      if (!begun && (Math.abs(ev.clientX - clientX) > 2 || Math.abs(ev.clientY - clientY) > 4)) {
+        begun = true;
+        dispatch({ type: 'BEGIN' });
+        ui.tour.moved = true;
+      }
+      if (!begun || !groupDrag) return;
+      groupMove(ev.clientX - clientX, ev.clientY);
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      // A click without a drag collapses the multi-selection to just this clip.
+      if (!begun) dispatch({ type: 'SELECT', id: clipId });
+      groupDrag = null;
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  }
+
+  function groupMove(dx: number, clientY: number) {
+    if (!groupDrag) return;
+    const snap = groupDrag.snap;
+    let dt = dx / ui.zoom;
+    const minStart = Math.min(...snap.map((s) => s.trackStart));
+    if (minStart + dt < 0) dt = -minStart; // keep the earliest clip at >= 0
+
+    // Vertical track shift, taken from the primary clip and clamped so every clip
+    // stays within the track range.
+    const overId = yToTrackId(clientY);
+    let dTrack = 0;
+    if (overId) {
+      const overIdx = doc.tracks.findIndex((t) => t.id === overId);
+      if (overIdx >= 0) dTrack = overIdx - groupDrag.primaryIndex;
+    }
+    const minIdx = Math.min(...snap.map((s) => s.trackIndex));
+    const maxIdx = Math.max(...snap.map((s) => s.trackIndex));
+    if (minIdx + dTrack < 0) dTrack = -minIdx;
+    if (maxIdx + dTrack > doc.tracks.length - 1) dTrack = doc.tracks.length - 1 - maxIdx;
+    // Only shift tracks if every destination is kind-compatible; else stay put.
+    if (dTrack !== 0) {
+      const ok = snap.every((s) => {
+        const dest = doc.tracks[s.trackIndex + dTrack];
+        const kind = assetMap[doc.clips.find((c: Clip) => c.id === s.id)?.sourceId ?? '']?.kind;
+        return dest && isCompatible(dest.kind, kind);
+      });
+      if (!ok) dTrack = 0;
+    }
+
+    const moves = snap.map((s) => ({
+      id: s.id,
+      trackStart: Math.max(0, s.trackStart + dt),
+      trackId: doc.tracks[s.trackIndex + dTrack].id,
+    }));
+    dispatch({ type: 'MOVE_MANY', moves });
+  }
+
+  // ── Marquee (rubber-band) selection ──────────────────────────────────────────
+  function contentXY(clientX: number, clientY: number): { x: number; y: number } {
+    const r = contentRef.getBoundingClientRect();
+    return { x: clientX - r.left, y: clientY - r.top };
+  }
+
+  // Clip ids intersecting a content-space rectangle (tracks by row, time by x).
+  function clipsInRect(minX: number, minY: number, maxX: number, maxY: number): string[] {
+    const t0 = Math.max(0, (minX - GUTTER_W) / ui.zoom);
+    const t1 = Math.max(0, (maxX - GUTTER_W) / ui.zoom);
+    const hit = new Set<string>();
+    let y = RULER_H + LANES_PAD;
+    for (const track of doc.tracks) {
+      const h = track.kind === 'video' ? VIDEO_LANE_H : LANE_H;
+      if (maxY >= y && minY <= y + h) hit.add(track.id);
+      y += h + LANE_GAP;
+    }
+    return doc.clips
+      .filter((c: Clip) => {
+        if (!hit.has(c.trackId)) return false;
+        const iv = clipInterval(c);
+        return iv.start < t1 && iv.end > t0;
+      })
+      .map((c: Clip) => c.id);
+  }
+
+  // Empty-lane mousedown: drag = marquee select, click = seek + clear selection.
+  function startLaneSelect(e: MouseEvent) {
+    if (e.button !== 0) return;
+    const startX = e.clientX, startY = e.clientY;
+    const origin = contentXY(startX, startY);
+    const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+    const base = additive ? doc.selectedClipIds.slice() : [];
+    let dragged = false;
+
+    const move = (ev: MouseEvent) => {
+      if (!dragged && (Math.abs(ev.clientX - startX) > 3 || Math.abs(ev.clientY - startY) > 3)) dragged = true;
+      if (!dragged) return;
+      const cur = contentXY(ev.clientX, ev.clientY);
+      marquee = { x0: origin.x, y0: origin.y, x1: cur.x, y1: cur.y };
+      const ids = clipsInRect(
+        Math.min(origin.x, cur.x), Math.min(origin.y, cur.y),
+        Math.max(origin.x, cur.x), Math.max(origin.y, cur.y),
+      );
+      dispatch({ type: 'SELECT', ids: additive ? Array.from(new Set([...base, ...ids])) : ids });
+      if (ids.length) ui.lastFocused = 'clip';
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      if (!dragged) {
+        seek(xToTime(startX));
+        if (!additive) dispatch({ type: 'SELECT', id: null });
+      }
+      marquee = null;
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
   }
 
   function handleSplit(clipId: string, t: number) {
@@ -492,7 +629,7 @@
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div
                 class="tl-lane{track.muted ? ' is-muted' : ''}{crossTrackHint?.trackId === track.id ? ' is-cross-target' : ''}"
-                onmousedown={startSeek}
+                onmousedown={startLaneSelect}
                 ondragover={(e) => onLaneDragOver(e, track.id, track.kind)}
                 ondragleave={onLaneDragLeave}
                 ondrop={(e) => onLaneDrop(e, track.id, track.kind)}
@@ -501,10 +638,12 @@
                   <ClipComponent
                     {clip}
                     asset={assetMap[clip.sourceId] ?? null}
-                    selected={clip.id === doc.selectedClipId}
+                    selected={doc.selectedClipIds.includes(clip.id)}
+                    selectedCount={doc.selectedClipIds.length}
                     trackKind={track.kind}
                     otherClips={doc.clips.filter((c: Clip) => c.trackId === track.id)}
                     onSelect={handleSelectClip}
+                    onGroupDragStart={startGroupDrag}
                     onMove={handleMoveClip}
                     onMoveToTrack={handleMoveToTrack}
                     onTrim={handleTrimClip}
@@ -560,6 +699,13 @@
           <div class="playhead-grip" onmousedown={(e) => { e.stopPropagation(); startSeek(e); }}></div>
           <div class="playhead-line"></div>
         </div>
+
+        {#if marquee}
+          <div
+            class="tl-marquee"
+            style="position:absolute; z-index:6; pointer-events:none; left:{Math.min(marquee.x0, marquee.x1)}px; top:{Math.min(marquee.y0, marquee.y1)}px; width:{Math.abs(marquee.x1 - marquee.x0)}px; height:{Math.abs(marquee.y1 - marquee.y0)}px; border:1px solid var(--accent, #4a9eff); background:color-mix(in srgb, var(--accent, #4a9eff) 16%, transparent)"
+          ></div>
+        {/if}
 
         {#if snapTime != null && !inGutter(snapTime)}
           <div class="snap-guide" style="left:{GUTTER_W + snapTime * ui.zoom}px"></div>

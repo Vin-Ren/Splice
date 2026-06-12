@@ -40,7 +40,12 @@ export interface Clip {
 export interface Doc {
   clips: Clip[];
   tracks: Track[];
+  // Primary selection — drives the Properties panel and single-clip ops
+  // (speed/gain/split/set-in/out). Always the last clip added to the selection.
   selectedClipId: string | null;
+  // Full multi-selection set (includes the primary). Lets the timeline select and
+  // drag several clips at once, across tracks.
+  selectedClipIds: string[];
 }
 
 export interface Interval {
