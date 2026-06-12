@@ -712,6 +712,7 @@
 <div
   class="app"
   bind:this={appRef}
+  data-mpanel={ui.mobilePanel}
   style="--grid-cols:{gridCols};--tl-h:{tlHPx}px"
 >
   <Tooltip />
@@ -733,6 +734,26 @@
   ></div>
 
   <Preview />
+
+  <!-- Mobile-only workspace switcher (hidden on desktop via CSS). -->
+  <nav class="mobile-tabs" aria-label="Workspace">
+    <button
+      class="mtab"
+      class:is-active={ui.mobilePanel === 'media'}
+      onclick={() => {
+        ui.mobilePanel = 'media';
+        ui.railOpen = true;
+      }}>Media</button>
+    <button
+      class="mtab"
+      class:is-active={ui.mobilePanel === 'props'}
+      onclick={() => (ui.mobilePanel = 'props')}>Properties</button>
+    <button
+      class="mtab"
+      class:is-active={ui.mobilePanel === 'timeline'}
+      onclick={() => (ui.mobilePanel = 'timeline')}>Timeline</button>
+  </nav>
+
   <!-- Horizontal divider between top and timeline -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div

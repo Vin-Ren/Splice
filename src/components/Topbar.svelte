@@ -83,7 +83,7 @@
     data-tip="What’s new — v{APP_VERSION}"
   >SPLICE</button>
   <button
-    class="topbar-version mono"
+    class="topbar-version mono mobile-hide"
     onclick={() => openChangelog()}
     data-tip="What’s new in v{APP_VERSION}"
     aria-label="What’s new in version {APP_VERSION}"
@@ -149,12 +149,12 @@
       onclick={cycleTheme}
     >☽ {themeLabel}</button>
     <button
-      class="btn btn--icon"
+      class="btn btn--icon mobile-hide"
       data-tip="Keyboard shortcuts ( ? )"
       onclick={() => { ui.shortcutsOpen = true; }}
     >?</button>
     <button
-      class="btn btn--icon"
+      class="btn btn--icon mobile-hide"
       data-tip="Reopen getting started guide"
       onclick={() => {
         ui.onboardingVisible = true;
@@ -162,7 +162,7 @@
       }}
     >GUIDE</button>
     <button
-      class="btn btn--icon"
+      class="btn btn--icon mobile-hide"
       data-tip="Report a bug or request a feature"
       onclick={() => { ui.reportOpen = true; }}
     >⚑ REPORT</button>

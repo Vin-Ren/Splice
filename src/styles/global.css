@@ -793,26 +793,107 @@ body {
 }
 .clip--missing .clip-trim { display: none; }
 
-/* ── RESPONSIVE — vertical stack below 900px ── */
-@media (max-width: 900px) {
+/* ── Mobile workspace tabs — hidden on desktop, shown in the mobile layout ── */
+.mobile-tabs { display: none; }
+
+/* ============================================================
+   RESPONSIVE — mobile editor (≤768px): fixed preview on top, a tab
+   bar switches the lower region between media / properties / timeline.
+   ============================================================ */
+@media (max-width: 768px) {
   .app {
-    grid-template-columns: 1fr !important;
-    grid-template-rows: 55px auto auto auto 40vh !important;
-    grid-template-areas: "topbar" "rail" "preview" "props" "timeline" !important;
-    height: auto; min-height: 100%;
-  }
-  .resize-handle--v, .resize-handle--h { display: none; }
-  .rail {
-    border-right: 0; border-bottom: 2px solid var(--ink);
+    display: flex;
     flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+    /* neutralise the desktop grid template */
+    grid-template: none;
   }
-  .rail-list { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
-  .asset-row { flex: 0 0 200px; }
-  .rail--closed { writing-mode: initial; height: 38px; padding: 0; flex-direction: row; }
+  /* drag dividers are pointer-only — the flex layout sizes things instead */
+  .resize-handle--v,
+  .resize-handle--h { display: none; }
+
+  /* flow order: topbar → preview → tabs → active panel */
+  .topbar { order: 1; flex: 0 0 auto; }
+  .preview { order: 2; flex: 0 0 auto; border-right: 0; }
+  .mobile-tabs { order: 3; }
+  .rail,
+  .props,
+  .timeline { order: 4; flex: 1 1 auto; min-height: 0; border-right: 0; }
+
+  /* show only the active lower panel */
+  .app[data-mpanel='media'] .props,
+  .app[data-mpanel='media'] .timeline,
+  .app[data-mpanel='props'] .rail,
+  .app[data-mpanel='props'] .timeline,
+  .app[data-mpanel='timeline'] .rail,
+  .app[data-mpanel='timeline'] .props { display: none; }
+
+  /* topbar wraps rather than overflowing; non-essential actions hide */
+  .topbar {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 48px;
+    padding: 6px 10px;
+    gap: 6px 8px;
+    row-gap: 6px;
+  }
+  .topbar-actions { flex-wrap: wrap; gap: 6px; }
+  .topbar-project-wrap { margin-left: 8px; }
+  .topbar-project { max-width: 42vw; }
+  .mobile-hide { display: none !important; }
+
+  /* the tab bar */
+  .mobile-tabs {
+    display: flex;
+    flex: 0 0 auto;
+    border-bottom: 2px solid var(--ink);
+    background: var(--surface);
+  }
+  .mtab {
+    flex: 1 1 0;
+    appearance: none;
+    background: var(--surface);
+    border: 0;
+    border-right: 2px solid var(--ink);
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 11px 6px;
+    cursor: pointer;
+  }
+  .mtab:last-child { border-right: 0; }
+  .mtab.is-active { background: var(--ink); color: var(--bg); }
+
+  /* preview takes a fixed top slice; the lower panel fills the rest */
+  .preview-stage { height: 34vh; min-height: 150px; padding: 10px; }
+  .transport { padding: 8px 12px 12px; }
+  .transport-controls { flex-wrap: wrap; gap: 6px; }
+
+  /* media bin: vertical list (it now owns the whole lower region) */
+  .rail { border-bottom: 0; }
+  .rail--closed {
+    writing-mode: initial;
+    flex-direction: row;
+    height: 40px;
+    padding: 0 12px;
+    align-items: center;
+  }
   .rail--closed .rail-reopen { writing-mode: initial; }
-  .props { border-right: 0; }
-  .preview-stage { min-height: 240px; }
-  .timeline { min-height: 300px; }
+
+  .props { border-bottom: 0; }
+  .timeline { min-height: 0; }
+
+  /* onboarding guide → bottom sheet (its desktop --tl-h anchor is unset here) */
+  .onboarding {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+    max-height: 46vh;
+  }
 }
 
 /* ruler ticks */
