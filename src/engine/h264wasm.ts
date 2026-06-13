@@ -45,7 +45,10 @@ function loadHME(): Promise<HMEGlobal> {
       if (w.HME) resolve(w.HME);
       else reject(new Error('h264-mp4-encoder loaded but did not expose HME'));
     };
-    script.onerror = () => { _loadPromise = null; reject(new Error('Failed to load the H.264 software encoder')); };
+    script.onerror = () => {
+      _loadPromise = null;
+      reject(new Error('Failed to load the H.264 software encoder'));
+    };
     document.head.appendChild(script);
   });
   return _loadPromise;
@@ -78,7 +81,7 @@ export async function createRawH264Encoder(
   height: number,
   frameRate: number,
   kbps: number,
-  speed = 4,
+  speed = 4
 ): Promise<RawH264Encoder> {
   const hme = await loadHME();
   const enc = await hme.createH264MP4Encoder();
@@ -114,7 +117,11 @@ export async function createRawH264Encoder(
     cancel() {
       if (done) return;
       done = true;
-      try { enc.delete(); } catch { /* already gone */ }
-    },
+      try {
+        enc.delete();
+      } catch {
+        /* already gone */
+      }
+    }
   };
 }

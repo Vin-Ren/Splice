@@ -7,10 +7,17 @@
  * (no re-encode). Defect-gated, so it's a no-op on correct files from other browsers.
  */
 import {
-  Input, BlobSource, ALL_FORMATS, EncodedPacketSink,
-  Output, Mp4OutputFormat, BufferTarget,
-  EncodedVideoPacketSource, EncodedAudioPacketSource,
-  type VideoCodec, type AudioCodec,
+  Input,
+  BlobSource,
+  ALL_FORMATS,
+  EncodedPacketSink,
+  Output,
+  Mp4OutputFormat,
+  BufferTarget,
+  EncodedVideoPacketSource,
+  EncodedAudioPacketSource,
+  type VideoCodec,
+  type AudioCodec
 } from 'mediabunny';
 
 function toU8(d: AllowSharedBufferSource): Uint8Array {
@@ -21,7 +28,9 @@ function toU8(d: AllowSharedBufferSource): Uint8Array {
 
 /** A parameter-set NAL whose first two bytes are an identical, known header → duplicated. */
 function isDuplicatedHeader(nal: Uint8Array): boolean {
-  return nal.length >= 2 && nal[0] === nal[1] && (nal[0] === 0x67 || nal[0] === 0x68 || nal[0] === 0x65);
+  return (
+    nal.length >= 2 && nal[0] === nal[1] && (nal[0] === 0x67 || nal[0] === 0x68 || nal[0] === 0x65)
+  );
 }
 function dedupe(nal: Uint8Array): Uint8Array {
   return isDuplicatedHeader(nal) ? nal.subarray(1) : nal;
@@ -31,16 +40,20 @@ function dedupe(nal: Uint8Array): Uint8Array {
 export function avcCNeedsFix(b: Uint8Array): boolean {
   if (b.length < 7 || b[0] !== 1) return false;
   let p = 5;
-  const numSPS = b[p] & 0x1f; p++;
+  const numSPS = b[p] & 0x1f;
+  p++;
   for (let i = 0; i < numSPS; i++) {
-    const len = (b[p] << 8) | b[p + 1]; p += 2;
+    const len = (b[p] << 8) | b[p + 1];
+    p += 2;
     if (isDuplicatedHeader(b.subarray(p, p + len))) return true;
     p += len;
   }
   if (p >= b.length) return false;
-  const numPPS = b[p]; p++;
+  const numPPS = b[p];
+  p++;
   for (let i = 0; i < numPPS; i++) {
-    const len = (b[p] << 8) | b[p + 1]; p += 2;
+    const len = (b[p] << 8) | b[p + 1];
+    p += 2;
     if (isDuplicatedHeader(b.subarray(p, p + len))) return true;
     p += len;
   }
@@ -50,21 +63,37 @@ export function avcCNeedsFix(b: Uint8Array): boolean {
 /** Rebuild an avcC with the duplicated leading byte stripped from each SPS/PPS. */
 export function rebuildAvcC(b: Uint8Array): Uint8Array {
   let p = 5;
-  const numSPS = b[p] & 0x1f; p++;
+  const numSPS = b[p] & 0x1f;
+  p++;
   const sps: Uint8Array[] = [];
-  for (let i = 0; i < numSPS; i++) { const len = (b[p] << 8) | b[p + 1]; p += 2; sps.push(dedupe(b.subarray(p, p + len))); p += len; }
-  const numPPS = b[p]; p++;
+  for (let i = 0; i < numSPS; i++) {
+    const len = (b[p] << 8) | b[p + 1];
+    p += 2;
+    sps.push(dedupe(b.subarray(p, p + len)));
+    p += len;
+  }
+  const numPPS = b[p];
+  p++;
   const pps: Uint8Array[] = [];
-  for (let i = 0; i < numPPS; i++) { const len = (b[p] << 8) | b[p + 1]; p += 2; pps.push(dedupe(b.subarray(p, p + len))); p += len; }
+  for (let i = 0; i < numPPS; i++) {
+    const len = (b[p] << 8) | b[p + 1];
+    p += 2;
+    pps.push(dedupe(b.subarray(p, p + len)));
+    p += len;
+  }
 
   const out: number[] = [];
-  out.push(1);                              // configurationVersion
+  out.push(1); // configurationVersion
   out.push(sps[0][1], sps[0][2], sps[0][3]); // profile, compat, level from the fixed SPS
-  out.push(0xff);                           // lengthSizeMinusOne = 3 (4-byte NAL lengths)
+  out.push(0xff); // lengthSizeMinusOne = 3 (4-byte NAL lengths)
   out.push(0xe0 | (sps.length & 0x1f));
-  for (const s of sps) { out.push((s.length >> 8) & 0xff, s.length & 0xff, ...s); }
+  for (const s of sps) {
+    out.push((s.length >> 8) & 0xff, s.length & 0xff, ...s);
+  }
   out.push(pps.length & 0xff);
-  for (const pp of pps) { out.push((pp.length >> 8) & 0xff, pp.length & 0xff, ...pp); }
+  for (const pp of pps) {
+    out.push((pp.length >> 8) & 0xff, pp.length & 0xff, ...pp);
+  }
   return new Uint8Array(out);
 }
 
@@ -90,7 +119,10 @@ export async function fixAvcMp4IfNeeded(blob: Blob): Promise<Blob> {
     const aCodec = at ? ((await at.getCodec()) as AudioCodec | null) : null;
     const aCfg = at ? await at.getDecoderConfig() : null;
 
-    const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
+    const output = new Output({
+      format: new Mp4OutputFormat({ fastStart: 'in-memory' }),
+      target: new BufferTarget()
+    });
     const vsrc = new EncodedVideoPacketSource(vCodec);
     output.addVideoTrack(vsrc);
     const asrc = at && aCodec ? new EncodedAudioPacketSource(aCodec) : null;
@@ -100,7 +132,10 @@ export async function fixAvcMp4IfNeeded(blob: Blob): Promise<Blob> {
     const vsink = new EncodedPacketSink(vt);
     let vFirst = true;
     for await (const pkt of vsink.packets()) {
-      await vsrc.add(pkt, vFirst ? { decoderConfig: { ...vcfg, description: fixedDesc } } : undefined);
+      await vsrc.add(
+        pkt,
+        vFirst ? { decoderConfig: { ...vcfg, description: fixedDesc } } : undefined
+      );
       vFirst = false;
     }
     vsrc.close();

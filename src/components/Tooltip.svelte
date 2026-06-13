@@ -52,5 +52,11 @@
 </script>
 
 {#if visible && text}
-  <div class="tooltip mono" bind:this={tipEl} style="left:{left}px;top:{top}px;opacity:{ready ? 1 : 0}">{text}</div>
+  <div
+    class="tooltip mono"
+    bind:this={tipEl}
+    style="left:{left}px;top:{top}px;opacity:{ready ? 1 : 0}"
+  >
+    {text}
+  </div>
 {/if}

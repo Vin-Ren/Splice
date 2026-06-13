@@ -22,7 +22,7 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 // keeps fine detail when zoomed in, with a floor for very short clips and a cap to bound
 // memory (a peak is 4 bytes, so even the cap is ~1.6 MB/asset — computed in one pass either
 // way, so density is effectively free on CPU).
-const BUCKETS_PER_SEC = 500;     // ≈ one peak every 2 ms — supports deep zoom-in on audio
+const BUCKETS_PER_SEC = 500; // ≈ one peak every 2 ms — supports deep zoom-in on audio
 const MIN_BUCKETS = 2048;
 const MAX_BUCKETS = 600_000;
 const wavePeaks = new SvelteMap<string, Float32Array>();
@@ -59,11 +59,16 @@ export function computeWaveform(assetId: string, buf: AudioBuffer): void {
   }
   if (max > 0) for (let i = 0; i < buckets; i++) peaks[i] /= max;
   wavePeaks.set(assetId, peaks);
-  console.log(`[visuals] waveform ready · asset ${assetId} · ${buckets} buckets · ${buf.duration.toFixed(1)}s · peak ${max.toFixed(3)}`);
+  console.log(
+    `[visuals] waveform ready · asset ${assetId} · ${buckets} buckets · ${buf.duration.toFixed(1)}s · peak ${max.toFixed(3)}`
+  );
 }
 
 // ── Video thumbnails ─────────────────────────────────────────────────────────────
-export interface Thumb { url: string; t: number }     // object URL + source-time (seconds)
+export interface Thumb {
+  url: string;
+  t: number;
+} // object URL + source-time (seconds)
 const thumbs = new SvelteMap<string, Thumb[]>();
 // Reactive so clips can show a "decoding frames…" indicator while a strip is being built.
 const generating = new SvelteSet<string>();
@@ -96,7 +101,13 @@ export function thumbnailCount(durationSec: number): number {
 
 function revoke(list: Thumb[] | undefined): void {
   if (!list) return;
-  for (const t of list) { try { URL.revokeObjectURL(t.url); } catch { /* already gone */ } }
+  for (const t of list) {
+    try {
+      URL.revokeObjectURL(t.url);
+    } catch {
+      /* already gone */
+    }
+  }
 }
 
 /**
@@ -105,17 +116,25 @@ function revoke(list: Thumb[] | undefined): void {
  * yields between frames so it never blocks the UI. Idempotent per asset.
  */
 export async function generateThumbnails(
-  assetId: string, file: File, durationSec: number, count: number,
+  assetId: string,
+  file: File,
+  durationSec: number,
+  count: number
 ): Promise<void> {
   if (generating.has(assetId) || count < 1) return;
   generating.add(assetId);
-  revoke(thumbs.get(assetId));      // drop a stale strip (e.g. on relink of the same slot)
+  revoke(thumbs.get(assetId)); // drop a stale strip (e.g. on relink of the same slot)
   thumbs.delete(assetId);
   const poster = isLowPower();
   const t0 = performance.now();
-  console.log(`[visuals] thumbnails start · asset ${assetId} · ${count} frame(s)${poster ? ' (low-power: poster only)' : ''} · ${durationSec.toFixed(1)}s`);
+  console.log(
+    `[visuals] thumbnails start · asset ${assetId} · ${count} frame(s)${poster ? ' (low-power: poster only)' : ''} · ${durationSec.toFixed(1)}s`
+  );
   try {
-    const vt = await new Input({ source: new BlobSource(file), formats: ALL_FORMATS }).getPrimaryVideoTrack();
+    const vt = await new Input({
+      source: new BlobSource(file),
+      formats: ALL_FORMATS
+    }).getPrimaryVideoTrack();
     if (!vt || !(await vt.canDecode())) {
       console.warn(`[visuals] thumbnails skipped · asset ${assetId} · no decodable video track`);
       return;
@@ -125,10 +144,12 @@ export async function generateThumbnails(
     // Sample frame centers (skip the very first/last frame, which are often black/fade).
     const dur = Math.max(0.001, durationSec);
     const times = Array.from({ length: count }, (_, i) =>
-      Math.max(0, Math.min(dur - 0.001, ((i + 0.5) / count) * dur)));
+      Math.max(0, Math.min(dur - 0.001, ((i + 0.5) / count) * dur))
+    );
 
     const out: Thumb[] = [];
-    let i = 0, decoded = 0;
+    let i = 0,
+      decoded = 0;
     for await (const sample of sink.samplesAtTimestamps(times)) {
       if (sample) {
         const tw = Math.max(2, Math.round(THUMB_H * (sample.displayWidth / sample.displayHeight)));
@@ -138,18 +159,23 @@ export async function generateThumbnails(
         sample.close();
         // Some browsers reject webp from OffscreenCanvas — fall back to PNG so a single
         // unsupported format can't silently abort the whole strip.
-        const blob = await canvas.convertToBlob({ type: 'image/webp', quality: 0.6 })
+        const blob = await canvas
+          .convertToBlob({ type: 'image/webp', quality: 0.6 })
           .catch(() => canvas.convertToBlob());
         out.push({ url: URL.createObjectURL(blob), t: times[i] });
         // Publish incrementally so the strip fills in as frames decode. No revoke here —
         // every URL in `out` is still live; the stale set was already released above.
         thumbs.set(assetId, [...out]);
-        console.log(`[visuals] thumbnail ${++decoded}/${count} · asset ${assetId} · t=${times[i].toFixed(2)}s`);
+        console.log(
+          `[visuals] thumbnail ${++decoded}/${count} · asset ${assetId} · t=${times[i].toFixed(2)}s`
+        );
       }
       i++;
       await new Promise<void>((r) => setTimeout(r, 0)); // yield to the UI between frames
     }
-    console.log(`[visuals] thumbnails done · asset ${assetId} · ${out.length}/${count} frame(s) · ${(performance.now() - t0) | 0} ms`);
+    console.log(
+      `[visuals] thumbnails done · asset ${assetId} · ${out.length}/${count} frame(s) · ${(performance.now() - t0) | 0} ms`
+    );
   } catch (err) {
     console.warn('[visuals] thumbnail generation failed for', assetId, err);
   } finally {

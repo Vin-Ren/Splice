@@ -1,7 +1,15 @@
 import {
-  uid, clipDur, clipInterval, clampToGap,
-  DEFAULT_EXPORT_SETTINGS, DEFAULT_PROJECT_NAME,
-  type Doc, type Clip, type Track, type Asset, type ExportSettings,
+  uid,
+  clipDur,
+  clipInterval,
+  clampToGap,
+  DEFAULT_EXPORT_SETTINGS,
+  DEFAULT_PROJECT_NAME,
+  type Doc,
+  type Clip,
+  type Track,
+  type Asset,
+  type ExportSettings
 } from '../utils/helpers.js';
 import { fileStore, bufferReleaser } from '../engine/mediaStore.js';
 import { releaseVisuals } from '../engine/visuals.svelte.js';
@@ -14,10 +22,14 @@ export type { Doc, Clip, Track, Asset };
 const SCHEMA_VERSION = 4;
 const ACTIVE_KEY = 'splice.activeProject';
 const REGISTRY_KEY = 'splice.projects';
-const LEGACY_KEY = 'splice.doc.v2';       // pre-multi-project single-doc key (migrated on first load)
+const LEGACY_KEY = 'splice.doc.v2'; // pre-multi-project single-doc key (migrated on first load)
 const projKey = (id: string) => `splice.proj.${id}`;
 
-export interface ProjectRegistryEntry { id: string; name: string; updatedAt: number; }
+export interface ProjectRegistryEntry {
+  id: string;
+  name: string;
+  updatedAt: number;
+}
 
 // Fallback timeline length for a clip dropped from an asset that hasn't reported a
 // real duration yet (still demuxing) — matches the default still-image duration.
@@ -32,7 +44,7 @@ export const INITIAL_DOC: Doc = {
   clips: [],
   tracks: [],
   selectedClipId: null,
-  selectedClipIds: [],
+  selectedClipIds: []
 };
 
 const NON_HISTORY = new Set(['SELECT', 'MOVE', 'MOVE_MANY', 'SPEED', 'GAIN', 'TRIM']);
@@ -45,8 +57,8 @@ function selOne(id: string | null): { selectedClipId: string | null; selectedCli
 export interface Action {
   type: string;
   id?: string | null;
-  ids?: string[];          // SELECT (marquee): replace the whole selection set
-  additive?: boolean;      // SELECT: toggle `id` in/out of the set (shift/ctrl-click)
+  ids?: string[]; // SELECT (marquee): replace the whole selection set
+  additive?: boolean; // SELECT: toggle `id` in/out of the set (shift/ctrl-click)
   moves?: { id: string; trackStart: number; trackId: string }[]; // MOVE_MANY: group drag
   clipId?: string;
   trackId?: string;
@@ -72,20 +84,31 @@ function docReducer(doc: Doc, a: Action): Doc {
       // Marquee: replace the entire set.
       if (a.ids) {
         const ids = a.ids.filter((id) => clips.some((c) => c.id === id));
-        return { ...doc, selectedClipIds: ids, selectedClipId: ids.length ? ids[ids.length - 1] : null };
+        return {
+          ...doc,
+          selectedClipIds: ids,
+          selectedClipId: ids.length ? ids[ids.length - 1] : null
+        };
       }
       // Shift/Ctrl-click: toggle one clip in/out of the set.
       if (a.additive && a.id) {
         const set = doc.selectedClipIds.includes(a.id)
           ? doc.selectedClipIds.filter((x) => x !== a.id)
           : [...doc.selectedClipIds, a.id];
-        return { ...doc, selectedClipIds: set, selectedClipId: set.length ? set[set.length - 1] : null };
+        return {
+          ...doc,
+          selectedClipIds: set,
+          selectedClipId: set.length ? set[set.length - 1] : null
+        };
       }
       // Plain click / clear: single selection.
       return { ...doc, ...selOne(a.id ?? null) };
     }
     case 'MOVE':
-      return { ...doc, clips: clips.map((c) => c.id === a.clipId ? { ...c, trackStart: a.newStart! } : c) };
+      return {
+        ...doc,
+        clips: clips.map((c) => (c.id === a.clipId ? { ...c, trackStart: a.newStart! } : c))
+      };
     case 'MOVE_MANY': {
       const moves = a.moves;
       if (!moves || !moves.length) return doc;
@@ -96,7 +119,8 @@ function docReducer(doc: Doc, a: Action): Doc {
       for (const m of moves) {
         const c = byId.get(m.id);
         if (!c) return doc;
-        const s = m.trackStart, e = s + clipDur(c);
+        const s = m.trackStart,
+          e = s + clipDur(c);
         for (const other of clips) {
           if (movingIds.has(other.id) || other.trackId !== m.trackId) continue;
           const iv = clipInterval(other);
@@ -104,10 +128,13 @@ function docReducer(doc: Doc, a: Action): Doc {
         }
       }
       const moveMap = new Map(moves.map((m) => [m.id, m]));
-      return { ...doc, clips: clips.map((c) => {
-        const m = moveMap.get(c.id);
-        return m ? { ...c, trackStart: m.trackStart, trackId: m.trackId } : c;
-      }) };
+      return {
+        ...doc,
+        clips: clips.map((c) => {
+          const m = moveMap.get(c.id);
+          return m ? { ...c, trackStart: m.trackStart, trackId: m.trackId } : c;
+        })
+      };
     }
     case 'SPLIT': {
       const i = clips.findIndex((c) => c.id === a.clipId);
@@ -126,7 +153,13 @@ function docReducer(doc: Doc, a: Action): Doc {
     case 'DELETE': {
       // Delete the whole multi-selection (falling back to the primary), rippling
       // each track left by the total duration removed before each surviving clip.
-      const ids = new Set(doc.selectedClipIds.length ? doc.selectedClipIds : (doc.selectedClipId ? [doc.selectedClipId] : []));
+      const ids = new Set(
+        doc.selectedClipIds.length
+          ? doc.selectedClipIds
+          : doc.selectedClipId
+            ? [doc.selectedClipId]
+            : []
+      );
       if (!ids.size) return doc;
       const removed = clips.filter((c) => ids.has(c.id));
       let next = clips.filter((c) => !ids.has(c.id));
@@ -144,27 +177,57 @@ function docReducer(doc: Doc, a: Action): Doc {
       const c = clips.find((x) => x.id === a.clipId);
       if (!c) return doc;
       const dur = clipDur(c);
-      const others = clips.filter((x) => x.trackId === a.trackId && x.id !== c.id).map(clipInterval);
+      const others = clips
+        .filter((x) => x.trackId === a.trackId && x.id !== c.id)
+        .map(clipInterval);
       const start = clampToGap(Math.max(0, a.t ?? c.trackStart), dur, others);
-      return { ...doc, clips: clips.map((x) => x.id === a.clipId ? { ...x, trackId: a.trackId!, trackStart: start } : x) };
+      return {
+        ...doc,
+        clips: clips.map((x) =>
+          x.id === a.clipId ? { ...x, trackId: a.trackId!, trackStart: start } : x
+        )
+      };
     }
     case 'CREATE_TRACK_AND_DROP': {
       const trackId = a.trackId || uid('t');
       const kindLabel = a.kind === 'audio' ? 'Audio' : 'Video';
       const sameKind = tracks.filter((t) => t.kind === a.kind).length;
-      const newTrack: Track = { id: trackId, name: kindLabel + ' ' + (sameKind + 1), muted: false, kind: a.kind! };
+      const newTrack: Track = {
+        id: trackId,
+        name: kindLabel + ' ' + (sameKind + 1),
+        muted: false,
+        kind: a.kind!
+      };
       // Never create a zero-length clip — an asset still loading reports duration 0,
       // which would otherwise drop a 1-frame sliver that can't be grabbed/trimmed.
       const dur = a.asset!.duration > 0 ? a.asset!.duration : DEFAULT_CLIP_DUR;
       const start = clampToGap(Math.max(0, a.t!), dur, []);
-      const nc: Clip = { id: a.id || uid('c'), sourceId: a.asset!.id, in: 0, out: dur, speed: 1, gain: 1, trackStart: start, trackId };
+      const nc: Clip = {
+        id: a.id || uid('c'),
+        sourceId: a.asset!.id,
+        in: 0,
+        out: dur,
+        speed: 1,
+        gain: 1,
+        trackStart: start,
+        trackId
+      };
       return { ...doc, tracks: [...tracks, newTrack], clips: [...clips, nc], ...selOne(nc.id) };
     }
     case 'DROP': {
       const dur = a.asset!.duration > 0 ? a.asset!.duration : DEFAULT_CLIP_DUR;
       const others = clips.filter((c) => c.trackId === a.trackId).map(clipInterval);
       const start = clampToGap(Math.max(0, a.t!), dur, others);
-      const nc: Clip = { id: a.id || uid('c'), sourceId: a.asset!.id, in: 0, out: dur, speed: 1, gain: 1, trackStart: start, trackId: a.trackId! };
+      const nc: Clip = {
+        id: a.id || uid('c'),
+        sourceId: a.asset!.id,
+        in: 0,
+        out: dur,
+        speed: 1,
+        gain: 1,
+        trackStart: start,
+        trackId: a.trackId!
+      };
       return { ...doc, clips: [...clips, nc], ...selOne(nc.id) };
     }
     case 'DUPLICATE': {
@@ -176,26 +239,46 @@ function docReducer(doc: Doc, a: Action): Doc {
       return { ...doc, clips: [...clips, clone], ...selOne(clone.id) };
     }
     case 'TRIM':
-      return { ...doc, clips: clips.map((c) => c.id === a.clipId
-        ? { ...c, in: a.in!, out: a.out!, trackStart: a.trackStart! } : c) };
+      return {
+        ...doc,
+        clips: clips.map((c) =>
+          c.id === a.clipId ? { ...c, in: a.in!, out: a.out!, trackStart: a.trackStart! } : c
+        )
+      };
     case 'SPEED':
-      return { ...doc, clips: clips.map((c) => c.id === doc.selectedClipId ? { ...c, speed: Math.max(0.1, a.v!) } : c) };
+      return {
+        ...doc,
+        clips: clips.map((c) =>
+          c.id === doc.selectedClipId ? { ...c, speed: Math.max(0.1, a.v!) } : c
+        )
+      };
     case 'GAIN':
-      return { ...doc, clips: clips.map((c) => c.id === doc.selectedClipId ? { ...c, gain: Math.max(0, a.v!) } : c) };
+      return {
+        ...doc,
+        clips: clips.map((c) =>
+          c.id === doc.selectedClipId ? { ...c, gain: Math.max(0, a.v!) } : c
+        )
+      };
     case 'SET_IN':
-      return { ...doc, clips: clips.map((c) => {
-        if (c.id !== doc.selectedClipId) return c;
-        const srcAt = c.in + (a.playhead! - c.trackStart) * c.speed;
-        const ni = Math.max(0, Math.min(c.out - c.speed * 0.1, srcAt));
-        return { ...c, in: ni, trackStart: Math.max(0, a.playhead!) };
-      }) };
+      return {
+        ...doc,
+        clips: clips.map((c) => {
+          if (c.id !== doc.selectedClipId) return c;
+          const srcAt = c.in + (a.playhead! - c.trackStart) * c.speed;
+          const ni = Math.max(0, Math.min(c.out - c.speed * 0.1, srcAt));
+          return { ...c, in: ni, trackStart: Math.max(0, a.playhead!) };
+        })
+      };
     case 'SET_OUT':
-      return { ...doc, clips: clips.map((c) => {
-        if (c.id !== doc.selectedClipId) return c;
-        const srcAt = c.in + (a.playhead! - c.trackStart) * c.speed;
-        const no = Math.max(c.in + c.speed * 0.1, srcAt);
-        return { ...c, out: no };
-      }) };
+      return {
+        ...doc,
+        clips: clips.map((c) => {
+          if (c.id !== doc.selectedClipId) return c;
+          const srcAt = c.in + (a.playhead! - c.trackStart) * c.speed;
+          const no = Math.max(c.in + c.speed * 0.1, srcAt);
+          return { ...c, out: no };
+        })
+      };
     case 'ADD_TRACK': {
       const kind = a.kind || 'video';
       const kindLabel = kind === 'audio' ? 'Audio' : 'Video';
@@ -205,7 +288,11 @@ function docReducer(doc: Doc, a: Action): Doc {
     }
     case 'REMOVE_TRACK': {
       if (tracks.length <= 1) return doc;
-      return { ...doc, tracks: tracks.filter((t) => t.id !== a.id), clips: clips.filter((c) => c.trackId !== a.id) };
+      return {
+        ...doc,
+        tracks: tracks.filter((t) => t.id !== a.id),
+        clips: clips.filter((c) => c.trackId !== a.id)
+      };
     }
     case 'MOVE_TRACK': {
       const i = tracks.findIndex((t) => t.id === a.id);
@@ -216,9 +303,9 @@ function docReducer(doc: Doc, a: Action): Doc {
       return { ...doc, tracks: next };
     }
     case 'TOGGLE_MUTE':
-      return { ...doc, tracks: tracks.map((t) => t.id === a.id ? { ...t, muted: !t.muted } : t) };
+      return { ...doc, tracks: tracks.map((t) => (t.id === a.id ? { ...t, muted: !t.muted } : t)) };
     case 'RENAME_TRACK':
-      return { ...doc, tracks: tracks.map((t) => t.id === a.id ? { ...t, name: a.name! } : t) };
+      return { ...doc, tracks: tracks.map((t) => (t.id === a.id ? { ...t, name: a.name! } : t)) };
     case 'RESET':
       return a.doc ?? INITIAL_DOC;
     default:
@@ -235,7 +322,13 @@ interface LoadedProject {
 }
 
 function emptyProject(id: string): LoadedProject {
-  return { id, name: DEFAULT_PROJECT_NAME, settings: { ...DEFAULT_EXPORT_SETTINGS }, doc: INITIAL_DOC, assets: [] };
+  return {
+    id,
+    name: DEFAULT_PROJECT_NAME,
+    settings: { ...DEFAULT_EXPORT_SETTINGS },
+    doc: INITIAL_DOC,
+    assets: []
+  };
 }
 
 // Parse a stored per-project blob into a LoadedProject (or null if invalid/wrong schema).
@@ -244,22 +337,34 @@ function parseProjectBlob(id: string, raw: string | null): LoadedProject | null 
   try {
     const parsed = JSON.parse(raw);
     if (parsed.schemaVersion !== SCHEMA_VERSION) return null;
-    let { clips, tracks, selectedClipId } = parsed;
+    let { clips, tracks } = parsed;
+    const { selectedClipId } = parsed;
     if (!Array.isArray(clips) || !Array.isArray(tracks)) return null;
     // Deduplicate tracks (can accumulate when uid counter resets across reloads)
     const seenIds = new Set<string>();
-    tracks = tracks.filter((t: Track) => { if (seenIds.has(t.id)) return false; seenIds.add(t.id); return true; });
+    tracks = tracks.filter((t: Track) => {
+      if (seenIds.has(t.id)) return false;
+      seenIds.add(t.id);
+      return true;
+    });
     clips = clips.filter((c: Clip) => seenIds.has(c.trackId));
     const clipIds = new Set(clips.map((c: Clip) => c.id));
     const selectedClipIds: string[] = Array.isArray(parsed.selectedClipIds)
       ? parsed.selectedClipIds.filter((id: string) => clipIds.has(id))
-      : (selectedClipId && clipIds.has(selectedClipId) ? [selectedClipId] : []);
+      : selectedClipId && clipIds.has(selectedClipId)
+        ? [selectedClipId]
+        : [];
     // Restore the asset bin as OFFLINE stubs — media must be re-imported (relink by name).
     const restoredAssets: Asset[] = Array.isArray(parsed.assets)
       ? parsed.assets.map((a: AssetManifestEntry) => ({
-          id: a.id, name: a.name, kind: a.kind,
-          duration: a.duration, width: a.width, height: a.height,
-          missing: true, loading: false,
+          id: a.id,
+          name: a.name,
+          kind: a.kind,
+          duration: a.duration,
+          width: a.width,
+          height: a.height,
+          missing: true,
+          loading: false
         }))
       : [];
     return {
@@ -267,7 +372,7 @@ function parseProjectBlob(id: string, raw: string | null): LoadedProject | null 
       name: typeof parsed.name === 'string' && parsed.name ? parsed.name : DEFAULT_PROJECT_NAME,
       settings: { ...DEFAULT_EXPORT_SETTINGS, ...(parsed.settings ?? {}) },
       doc: { clips, tracks, selectedClipId: selectedClipId ?? null, selectedClipIds },
-      assets: restoredAssets,
+      assets: restoredAssets
     };
   } catch {
     return null;
@@ -289,13 +394,19 @@ function loadActiveProject(): LoadedProject {
         // Re-stamp the legacy blob (schema 3) under the new key + current schema.
         try {
           const old = JSON.parse(legacy);
-          localStorage.setItem(projKey(activeId), JSON.stringify({ ...old, schemaVersion: SCHEMA_VERSION }));
-        } catch { /* ignore corrupt legacy blob */ }
+          localStorage.setItem(
+            projKey(activeId),
+            JSON.stringify({ ...old, schemaVersion: SCHEMA_VERSION })
+          );
+        } catch {
+          /* ignore corrupt legacy blob */
+        }
         localStorage.removeItem(LEGACY_KEY);
       }
     }
 
-    const loaded = parseProjectBlob(activeId, localStorage.getItem(projKey(activeId))) ?? emptyProject(activeId);
+    const loaded =
+      parseProjectBlob(activeId, localStorage.getItem(projKey(activeId))) ?? emptyProject(activeId);
     return loaded;
   } catch {
     return emptyProject(uid('p'));
@@ -307,11 +418,17 @@ function readRegistry(): ProjectRegistryEntry[] {
     const raw = localStorage.getItem(REGISTRY_KEY);
     const arr = raw ? JSON.parse(raw) : [];
     return Array.isArray(arr) ? arr : [];
-  } catch { return []; }
+  } catch {
+    return [];
+  }
 }
 
 function writeRegistry(entries: ProjectRegistryEntry[]) {
-  try { localStorage.setItem(REGISTRY_KEY, JSON.stringify(entries)); } catch { /* quota */ }
+  try {
+    localStorage.setItem(REGISTRY_KEY, JSON.stringify(entries));
+  } catch {
+    /* quota */
+  }
 }
 
 interface HistoryState {
@@ -326,7 +443,7 @@ const _loaded = loadActiveProject();
 const hist = $state<HistoryState>({
   past: [],
   present: _loaded.doc,
-  future: [],
+  future: []
 });
 
 // Active project identity + per-project settings (reactive). Render settings used
@@ -334,7 +451,7 @@ const hist = $state<HistoryState>({
 export const project = $state<{ id: string; name: string; settings: ExportSettings }>({
   id: _loaded.id,
   name: _loaded.name,
-  settings: _loaded.settings,
+  settings: _loaded.settings
 });
 
 // Bumped whenever a STORED project becomes active (project switch or .splice import;
@@ -350,25 +467,34 @@ function persistNow() {
   const p = hist.present;
   try {
     const manifest: AssetManifestEntry[] = assets.map((a) => ({
-      id: a.id, name: a.name, kind: a.kind,
-      duration: a.duration, width: a.width, height: a.height,
+      id: a.id,
+      name: a.name,
+      kind: a.kind,
+      duration: a.duration,
+      width: a.width,
+      height: a.height
     }));
-    localStorage.setItem(projKey(project.id), JSON.stringify({
-      schemaVersion: SCHEMA_VERSION,
-      name: project.name,
-      settings: project.settings,
-      clips: p.clips,
-      tracks: p.tracks,
-      selectedClipId: p.selectedClipId,
-      selectedClipIds: p.selectedClipIds,
-      assets: manifest,
-    }));
+    localStorage.setItem(
+      projKey(project.id),
+      JSON.stringify({
+        schemaVersion: SCHEMA_VERSION,
+        name: project.name,
+        settings: project.settings,
+        clips: p.clips,
+        tracks: p.tracks,
+        selectedClipId: p.selectedClipId,
+        selectedClipIds: p.selectedClipIds,
+        assets: manifest
+      })
+    );
     localStorage.setItem(ACTIVE_KEY, project.id);
     // Keep the registry (drives the project switcher) in sync.
     const reg = readRegistry().filter((e) => e.id !== project.id);
     reg.push({ id: project.id, name: project.name, updatedAt: Date.now() });
     writeRegistry(reg);
-  } catch { /* quota or private mode */ }
+  } catch {
+    /* quota or private mode */
+  }
 }
 
 function scheduleSave() {
@@ -378,7 +504,13 @@ function scheduleSave() {
 
 function releaseAssetUrls() {
   for (const a of assets) {
-    if (a.objectUrl) { try { URL.revokeObjectURL(a.objectUrl); } catch { /* already revoked */ } }
+    if (a.objectUrl) {
+      try {
+        URL.revokeObjectURL(a.objectUrl);
+      } catch {
+        /* already revoked */
+      }
+    }
   }
 }
 
@@ -445,7 +577,11 @@ export function openProject(id: string, savePrevious = true) {
 // Delete a saved project. Deleting the active project switches to the most-recent
 // remaining one (or a fresh project) WITHOUT re-saving the deleted one.
 export function deleteProject(id: string) {
-  try { localStorage.removeItem(projKey(id)); } catch { /* ignore */ }
+  try {
+    localStorage.removeItem(projKey(id));
+  } catch {
+    /* ignore */
+  }
   writeRegistry(readRegistry().filter((e) => e.id !== id));
   if (id === project.id) {
     const next = listProjects()[0];
@@ -470,25 +606,37 @@ const PROJECT_FILE_EXT = 'splice';
 export function exportProjectJSON(): string {
   const p = hist.present;
   const manifest: AssetManifestEntry[] = assets.map((a) => ({
-    id: a.id, name: a.name, kind: a.kind,
-    duration: a.duration, width: a.width, height: a.height,
+    id: a.id,
+    name: a.name,
+    kind: a.kind,
+    duration: a.duration,
+    width: a.width,
+    height: a.height
   }));
-  return JSON.stringify({
-    magic: PROJECT_FILE_MAGIC,
-    fileVersion: 1,
-    schemaVersion: SCHEMA_VERSION,
-    name: project.name,
-    settings: project.settings,
-    clips: p.clips,
-    tracks: p.tracks,
-    selectedClipId: p.selectedClipId,
-    assets: manifest,
-  }, null, 2);
+  return JSON.stringify(
+    {
+      magic: PROJECT_FILE_MAGIC,
+      fileVersion: 1,
+      schemaVersion: SCHEMA_VERSION,
+      name: project.name,
+      settings: project.settings,
+      clips: p.clips,
+      tracks: p.tracks,
+      selectedClipId: p.selectedClipId,
+      assets: manifest
+    },
+    null,
+    2
+  );
 }
 
 /** Suggested download filename for the active project, e.g. "My Edit.splice". */
 export function projectFileName(): string {
-  const base = (project.name || 'project').trim().replace(/[^\w.-]+/g, '_').replace(/^[_.]+|_+$/g, '') || 'project';
+  const base =
+    (project.name || 'project')
+      .trim()
+      .replace(/[^\w.-]+/g, '_')
+      .replace(/^[_.]+|_+$/g, '') || 'project';
   return `${base}.${PROJECT_FILE_EXT}`;
 }
 
@@ -496,7 +644,11 @@ export function projectFileName(): string {
 // string on failure, or null on success.
 export function importProjectJSON(text: string): string | null {
   let parsed: { magic?: string };
-  try { parsed = JSON.parse(text); } catch { return 'Not a valid .splice file (could not parse JSON).'; }
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return 'Not a valid .splice file (could not parse JSON).';
+  }
   if (!parsed || parsed.magic !== PROJECT_FILE_MAGIC) return 'Not a Splice project file.';
   const id = uid('p');
   // Stamp the current schema so parseProjectBlob accepts it, then reuse its validation.
@@ -508,7 +660,9 @@ export function importProjectJSON(text: string): string | null {
 }
 
 export function listProjects(): ProjectRegistryEntry[] {
-  return readRegistry().slice().sort((a, b) => b.updatedAt - a.updatedAt);
+  return readRegistry()
+    .slice()
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export function dispatch(action: Action) {
@@ -550,14 +704,50 @@ export function dispatch(action: Action) {
 
 // readable proxies for components
 export const doc = {
-  get clips() { return hist.present.clips; },
-  get tracks() { return hist.present.tracks; },
-  get selectedClipId() { return hist.present.selectedClipId; },
-  get selectedClipIds() { return hist.present.selectedClipIds; },
+  get clips() {
+    return hist.present.clips;
+  },
+  get tracks() {
+    return hist.present.tracks;
+  },
+  get selectedClipId() {
+    return hist.present.selectedClipId;
+  },
+  get selectedClipIds() {
+    return hist.present.selectedClipIds;
+  }
 };
 
-export const canUndo = { get value() { return hist.past.length > 0; } };
-export const canRedo = { get value() { return hist.future.length > 0; } };
+export const canUndo = {
+  get value() {
+    return hist.past.length > 0;
+  }
+};
+export const canRedo = {
+  get value() {
+    return hist.future.length > 0;
+  }
+};
+
+// Append an asset to the timeline without drag-and-drop — the tap-to-add path used
+// on touch/mobile, where dragging from the bin onto a lane isn't available. Drops the
+// clip just after the last clip on the first track of a matching kind, or creates one.
+// Returns the new clip id (to flash it) or null if the asset can't be placed.
+export function addAssetToTimeline(asset: Asset): string | null {
+  if (!asset || asset.missing) return null;
+  const kind: 'video' | 'audio' = asset.kind === 'audio' ? 'audio' : 'video';
+  const newId = `c${Date.now()}`;
+  const track = hist.present.tracks.find((t) => t.kind === kind);
+  if (track) {
+    const end = hist.present.clips
+      .filter((c) => c.trackId === track.id)
+      .reduce((m, c) => Math.max(m, c.trackStart + clipDur(c)), 0);
+    dispatch({ type: 'DROP', id: newId, asset, t: end, trackId: track.id });
+  } else {
+    dispatch({ type: 'CREATE_TRACK_AND_DROP', id: newId, asset, t: 0, kind });
+  }
+  return newId;
+}
 
 // Assets live outside the undoable doc (they are the session media bin).
 // Restored as OFFLINE stubs after a reload so clips can relink by name.
@@ -585,7 +775,13 @@ export function removeAsset(assetId: string) {
   if (idx < 0) return;
   // Release the image preview blob URL so it isn't leaked.
   const url = assets[idx].objectUrl;
-  if (url) { try { URL.revokeObjectURL(url); } catch { /* already revoked */ } }
+  if (url) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      /* already revoked */
+    }
+  }
   fileStore.delete(assetId);
   assets.splice(idx, 1);
   // Drop clips sourced from this asset (history step so it's undoable).
@@ -597,8 +793,11 @@ export function removeAsset(assetId: string) {
     hist.present = {
       ...hist.present,
       clips: next,
-      selectedClipId: hist.present.selectedClipId && keptIds.has(hist.present.selectedClipId) ? hist.present.selectedClipId : null,
-      selectedClipIds: selIds,
+      selectedClipId:
+        hist.present.selectedClipId && keptIds.has(hist.present.selectedClipId)
+          ? hist.present.selectedClipId
+          : null,
+      selectedClipIds: selIds
     };
     hist.future = [];
   }
@@ -610,7 +809,13 @@ export function clearAssets(): number {
   if (assets.length === 0) return 0;
   const count = assets.length;
   for (const a of assets) {
-    if (a.objectUrl) { try { URL.revokeObjectURL(a.objectUrl); } catch { /* already revoked */ } }
+    if (a.objectUrl) {
+      try {
+        URL.revokeObjectURL(a.objectUrl);
+      } catch {
+        /* already revoked */
+      }
+    }
   }
   const removedIds = new Set(assets.map((a) => a.id));
   releaseFiles(removedIds);
@@ -635,7 +840,9 @@ $effect.root(() => {
     const _a = assets.map((a) => `${a.id}:${a.name}:${a.duration}:${a.missing}`).join('|');
     // touch project meta so name / render-setting edits also persist
     const _m = `${project.id}:${project.name}:${JSON.stringify(project.settings)}`;
-    void _p; void _a; void _m;
+    void _p;
+    void _a;
+    void _m;
     scheduleSave();
   });
 });
@@ -652,13 +859,13 @@ export function relinkByName(importedAssets: Asset[]) {
         missing: false,
         duration: imported.duration,
         width: imported.width,
-        height: imported.height,
+        height: imported.height
       });
       hist.present = {
         ...hist.present,
         clips: hist.present.clips.map((c: Clip) =>
           c.sourceId === existingId ? { ...c, missing: false } : c
-        ),
+        )
       };
     } else {
       assets.push(imported);

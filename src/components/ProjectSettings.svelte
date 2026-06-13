@@ -1,8 +1,13 @@
 <script lang="ts">
   import { ui } from '../state/ui.svelte.js';
   import {
-    project, renameProject, assets, setAssetDuration,
-    exportProjectJSON, projectFileName, importProjectJSON,
+    project,
+    renameProject,
+    assets,
+    setAssetDuration,
+    exportProjectJSON,
+    projectFileName,
+    importProjectJSON
   } from '../state/document.svelte.js';
   import type { ExportResolution } from '../state/ui.svelte.js';
 
@@ -31,11 +36,13 @@
     { value: '720p', label: '720p' },
     { value: '1080p', label: '1080p' },
     { value: '1440p', label: '1440p' },
-    { value: '2160p', label: '2160p (4K)' },
+    { value: '2160p', label: '2160p (4K)' }
   ];
   const fpsOptions = [24, 25, 30, 60];
 
-  function close() { ui.projectSettingsOpen = false; }
+  function close() {
+    ui.projectSettingsOpen = false;
+  }
 
   function onNameInput(e: Event) {
     renameProject((e.target as HTMLInputElement).value);
@@ -70,7 +77,10 @@
     try {
       const text = await file.text();
       const err = importProjectJSON(text);
-      if (err) { importError = err; return; }
+      if (err) {
+        importError = err;
+        return;
+      }
       importError = '';
       ui.projectSettingsOpen = false; // switched into the imported project
     } catch {
@@ -82,7 +92,13 @@
 {#if ui.projectSettingsOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div class="shortcuts-overlay" onclick={close} role="presentation">
-    <div class="shortcuts-dialog export-dialog" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
+    <div
+      class="shortcuts-dialog export-dialog"
+      onclick={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+    >
       <div class="shortcuts-head">
         <span class="mono-caps">Project Settings</span>
         <button class="btn btn--icon" onclick={close}>✕</button>
@@ -91,15 +107,39 @@
       <div class="export-body">
         {#if focusedAsset}
           <div class="ps-section mono">ASSET · {focusedAsset.kind.toUpperCase()}</div>
-          <div class="ps-prop"><span class="export-label mono">NAME</span><span class="ps-val mono">{focusedAsset.name}</span></div>
+          <div class="ps-prop">
+            <span class="export-label mono">NAME</span><span class="ps-val mono"
+              >{focusedAsset.name}</span
+            >
+          </div>
           {#if focusedAsset.width > 0}
-            <div class="ps-prop"><span class="export-label mono">DIMENSIONS</span><span class="ps-val mono">{focusedAsset.width}×{focusedAsset.height}</span></div>
+            <div class="ps-prop">
+              <span class="export-label mono">DIMENSIONS</span><span class="ps-val mono"
+                >{focusedAsset.width}×{focusedAsset.height}</span
+              >
+            </div>
           {/if}
-          <div class="ps-prop"><span class="export-label mono">STATUS</span><span class="ps-val mono">{focusedAsset.missing ? 'OFFLINE' : focusedAsset.loading ? 'LOADING…' : 'ONLINE'}</span></div>
+          <div class="ps-prop">
+            <span class="export-label mono">STATUS</span><span class="ps-val mono"
+              >{focusedAsset.missing
+                ? 'OFFLINE'
+                : focusedAsset.loading
+                  ? 'LOADING…'
+                  : 'ONLINE'}</span
+            >
+          </div>
           <label class="export-field">
             <span class="export-label mono">DURATION</span>
             {#if focusedAsset.kind === 'image'}
-              <input class="export-select mono" type="number" min="0.05" step="0.1" value={focusedAsset.duration.toFixed(2)} onchange={onAssetDuration} data-tip="Default length for new clips made from this image (existing clips keep their length)" />
+              <input
+                class="export-select mono"
+                type="number"
+                min="0.05"
+                step="0.1"
+                value={focusedAsset.duration.toFixed(2)}
+                onchange={onAssetDuration}
+                data-tip="Default length for new clips made from this image (existing clips keep their length)"
+              />
             {:else}
               <span class="ps-val mono">{focusedAsset.duration.toFixed(2)}s · source</span>
             {/if}
@@ -131,8 +171,8 @@
               class="btn btn--mono"
               onclick={useSourceResolution}
               disabled={project.settings.resolution === 'source'}
-              data-tip="Match the first source clip's resolution"
-            >USE SOURCE</button>
+              data-tip="Match the first source clip's resolution">USE SOURCE</button
+            >
           </span>
         </label>
 
@@ -166,7 +206,9 @@
           <span class="ps-res">
             <input
               class="export-select mono"
-              type="number" min="0" step="0.1"
+              type="number"
+              min="0"
+              step="0.1"
               value={project.settings.duration > 0 ? project.settings.duration : ''}
               placeholder="Auto (clips)"
               onchange={onSeqDuration}
@@ -176,21 +218,28 @@
               class="btn btn--mono"
               onclick={() => (project.settings.duration = 0)}
               disabled={project.settings.duration === 0}
-              data-tip="Use the clips' length"
-            >AUTO</button>
+              data-tip="Use the clips' length">AUTO</button
+            >
           </span>
         </label>
 
         <div class="ps-section mono">PROJECT FILE</div>
         <div class="ps-file-row">
-          <button class="btn btn--mono" onclick={exportProjectFile} data-tip="Save this project to a .splice file">⬇ EXPORT .splice</button>
-          <button class="btn btn--mono" onclick={pickProjectFile} data-tip="Open a .splice file as a new project">⬆ IMPORT .splice</button>
+          <button
+            class="btn btn--mono"
+            onclick={exportProjectFile}
+            data-tip="Save this project to a .splice file">⬇ EXPORT .splice</button
+          >
+          <button
+            class="btn btn--mono"
+            onclick={pickProjectFile}
+            data-tip="Open a .splice file as a new project">⬆ IMPORT .splice</button
+          >
         </div>
         <div class="ps-note mono">
           A .splice file stores the timeline, tracks and settings (not the media). To share a
-          project, zip a folder with the .splice file next to its asset files: the recipient
-          imports the .splice, then re-imports the whole folder (select all) to relink clips by
-          filename.
+          project, zip a folder with the .splice file next to its asset files: the recipient imports
+          the .splice, then re-imports the whole folder (select all) to relink clips by filename.
         </div>
         {#if importError}<div class="ps-error mono">⚠ {importError}</div>{/if}
 
@@ -211,26 +260,89 @@
 {/if}
 
 <style>
-  .export-dialog { width: min(440px, 92vw); }
-  .export-body { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
-  .export-field { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .export-label { font-size: 10px; letter-spacing: .1em; color: var(--muted); }
+  .export-dialog {
+    width: min(440px, 92vw);
+  }
+  .export-body {
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .export-field {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .export-label {
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+  }
   .export-select {
-    font-family: var(--mono); font-size: 12px; padding: 5px 8px;
-    border: 2px solid var(--ink); background: var(--surface); color: var(--ink);
-    min-width: 200px; border-radius: 0;
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 5px 8px;
+    border: 2px solid var(--ink);
+    background: var(--surface);
+    color: var(--ink);
+    min-width: 200px;
+    border-radius: 0;
   }
   .ps-section {
-    font-size: 10px; letter-spacing: .1em; color: var(--muted);
-    border-top: 2px solid var(--ink); padding-top: 12px; margin-top: 2px;
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+    border-top: 2px solid var(--ink);
+    padding-top: 12px;
+    margin-top: 2px;
   }
-  .ps-prop { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .ps-val { font-size: 12px; color: var(--ink); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
-  .ps-res { display: flex; gap: 6px; align-items: center; }
-  .ps-res .export-select { min-width: 120px; }
-  .ps-file-row { display: flex; gap: 6px; }
-  .ps-file-row .btn { flex: 1 1 auto; justify-content: center; }
-  .ps-note { font-size: 10px; line-height: 1.5; color: var(--muted); }
-  .ps-error { font-size: 10px; line-height: 1.5; color: var(--danger); }
-  .export-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  .ps-prop {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .ps-val {
+    font-size: 12px;
+    color: var(--ink);
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 240px;
+  }
+  .ps-res {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .ps-res .export-select {
+    min-width: 120px;
+  }
+  .ps-file-row {
+    display: flex;
+    gap: 6px;
+  }
+  .ps-file-row .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+  .ps-note {
+    font-size: 10px;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  .ps-error {
+    font-size: 10px;
+    line-height: 1.5;
+    color: var(--danger);
+  }
+  .export-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 4px;
+  }
 </style>

@@ -36,7 +36,13 @@
 {#if ui.relinkPromptOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div class="shortcuts-overlay" onclick={close} role="presentation">
-    <div class="shortcuts-dialog export-dialog" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
+    <div
+      class="shortcuts-dialog export-dialog"
+      onclick={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+    >
       <div class="shortcuts-head">
         <span class="mono-caps">Relink Media</span>
         <button class="btn btn--icon" onclick={close}>✕</button>
@@ -45,9 +51,11 @@
       <div class="export-body">
         {#if missing.length}
           <div class="np-note mono">
-            This project was reopened, but its media isn't stored in the browser — only
-            the edit. Re-import the {missing.length} file{missing.length === 1 ? '' : 's'} below
-            to bring {missing.length === 1 ? 'its' : 'their'} clips back online.
+            This project was reopened, but its media isn't stored in the browser — only the edit.
+            Re-import the {missing.length} file{missing.length === 1 ? '' : 's'} below to bring {missing.length ===
+            1
+              ? 'its'
+              : 'their'} clips back online.
           </div>
 
           <ul class="rl-list">
@@ -61,8 +69,8 @@
           </ul>
 
           <div class="rl-tip mono">
-            ⊕ Tip — pick several files at once. Splice relinks each one to the matching
-            clip by filename, so you can restore the whole project in one go.
+            ⊕ Tip — pick several files at once. Splice relinks each one to the matching clip by
+            filename, so you can restore the whole project in one go.
           </div>
 
           <div class="rl-actions">
@@ -90,38 +98,84 @@
 {/if}
 
 <style>
-  .export-dialog { width: min(460px, 92vw); }
-  .export-body { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
-  .np-note { font-size: 10px; line-height: 1.6; color: var(--muted); }
+  .export-dialog {
+    width: min(460px, 92vw);
+  }
+  .export-body {
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .np-note {
+    font-size: 10px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
 
   .rl-list {
-    list-style: none; margin: 0; padding: 0;
-    display: flex; flex-direction: column;
-    max-height: 220px; overflow-y: auto;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    max-height: 220px;
+    overflow-y: auto;
     border: 2px solid var(--ink);
   }
   .rl-item {
-    display: flex; align-items: center; gap: 8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     padding: 7px 10px;
     border-bottom: 1px solid var(--border, var(--ink));
     background: var(--surface);
   }
-  .rl-item:last-child { border-bottom: 0; }
+  .rl-item:last-child {
+    border-bottom: 0;
+  }
   .rl-kind {
-    flex: 0 0 auto; font-size: 9px; letter-spacing: .06em;
-    padding: 1px 4px; border: 1px solid var(--ink); color: var(--muted);
+    flex: 0 0 auto;
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    padding: 1px 4px;
+    border: 1px solid var(--ink);
+    color: var(--muted);
   }
   .rl-name {
-    flex: 1 1 auto; min-width: 0;
-    font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  .rl-dur { flex: 0 0 auto; font-size: 10px; color: var(--muted); }
+  .rl-dur {
+    flex: 0 0 auto;
+    font-size: 10px;
+    color: var(--muted);
+  }
 
-  .rl-tip { font-size: 10px; line-height: 1.6; color: var(--muted); }
+  .rl-tip {
+    font-size: 10px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
 
-  .rl-actions { display: flex; gap: 10px; }
-  .rl-actions--end { justify-content: flex-end; }
-  .rl-primary { flex: 1 1 auto; }
+  .rl-actions {
+    display: flex;
+    gap: 10px;
+  }
+  .rl-actions--end {
+    justify-content: flex-end;
+  }
+  .rl-primary {
+    flex: 1 1 auto;
+  }
 
-  .rl-done { font-size: 11px; line-height: 1.6; color: var(--ink); }
+  .rl-done {
+    font-size: 11px;
+    line-height: 1.6;
+    color: var(--ink);
+  }
 </style>

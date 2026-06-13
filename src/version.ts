@@ -11,8 +11,8 @@ export const LAST_VERSION_KEY = 'splice_last_version';
 
 export interface ChangelogEntry {
   version: string;
-  date: string;            // ISO date (YYYY-MM-DD); display-formatted in the dialog
-  title?: string;          // optional one-line headline for the release
+  date: string; // ISO date (YYYY-MM-DD); display-formatted in the dialog
+  title?: string; // optional one-line headline for the release
   changes: string[];
 }
 
@@ -29,8 +29,8 @@ export const CHANGELOG: ChangelogEntry[] = [
       'Low-power devices automatically get a single poster frame per video clip instead of a full thumbnail strip, to keep things smooth.',
       'Video clips show a “decoding frames…” indicator while their thumbnails are being generated (e.g. after relinking a reopened project).',
       'Export no longer wastes a full render pass before falling back: it validates the audio encoder up front, so a browser that rejects native AAC switches to the working path immediately instead of after encoding every frame.',
-      'Added a small version chip next to the logo that opens this changelog.',
-    ],
+      'Added a small version chip next to the logo that opens this changelog.'
+    ]
   },
   {
     version: '0.1.1',
@@ -42,8 +42,8 @@ export const CHANGELOG: ChangelogEntry[] = [
       'Move the playhead during playback — click or drag the timeline cursor while playing and it keeps going from the new spot.',
       'Smoother, steadier export time-remaining estimate.',
       'Fixed a black preview and muted audio after leaving the tab and coming back.',
-      'Fixed preview flicker on some videos (e.g. MKV).',
-    ],
+      'Fixed preview flicker on some videos (e.g. MKV).'
+    ]
   },
   {
     version: '0.1.0',
@@ -55,9 +55,9 @@ export const CHANGELOG: ChangelogEntry[] = [
       'In-browser H.264/AAC MP4 and WebM export, plus ⚡ Fast Remux for compatible clips (no re-encode).',
       'Per-project autosave, a project switcher, and portable .splice project files.',
       'Reopening a project prompts you to relink its media — re-import several files at once and they rebind to the matching clips by filename.',
-      'New Project dialog (start blank or open a .splice file), in-app issue reporting, and timecode fields for precise clip start / duration / end.',
-    ],
-  },
+      'New Project dialog (start blank or open a .splice file), in-app issue reporting, and timecode fields for precise clip start / duration / end.'
+    ]
+  }
 ];
 
 // Compare dot-separated numeric versions. Returns true when `a` is strictly newer

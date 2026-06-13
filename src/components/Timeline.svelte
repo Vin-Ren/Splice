@@ -1,8 +1,20 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { doc, dispatch, assets, project } from '../state/document.svelte.js';
-  import { ui, seek, zoomTo, fit, openMenu, flash, getFitZoom, zoomMax, zoomMin, getTimelineEnd, getDuration } from '../state/ui.svelte.js';
-  import { clipDur, clipInterval, snapValue, clampToGap, formatRuler, type Clip, type Asset } from '../utils/helpers.js';
+  import {
+    ui,
+    seek,
+    zoomTo,
+    fit,
+    openMenu,
+    flash,
+    getFitZoom,
+    zoomMax,
+    zoomMin,
+    getTimelineEnd,
+    getDuration
+  } from '../state/ui.svelte.js';
+  import { clipInterval, formatRuler, type Clip, type Asset } from '../utils/helpers.js';
   import ClipComponent from './Clip.svelte';
 
   const GUTTER_W = 98;
@@ -41,30 +53,34 @@
   // cross-track drag hint
   let crossTrackHint = $state<{ trackId: string; px: number } | null>(null);
 
-  let dropHint = $state<{ trackId: string; px: number; compatible: boolean; suggestKind: string | null } | null>(null);
+  let dropHint = $state<{
+    trackId: string;
+    px: number;
+    compatible: boolean;
+    suggestKind: string | null;
+  } | null>(null);
   // Snap guide: the timeline TIME (seconds) a drag is currently snapped to, or null.
   let snapTime = $state<number | null>(null);
   let newTrackHint = $state<string | null>(null);
   // Rubber-band selection rectangle, in tl-content local coordinates (null = idle).
   let marquee = $state<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   // Live group-drag snapshot (positions captured at mousedown). Plain — not reactive.
-  let groupDrag: { snap: { id: string; trackStart: number; trackId: string; trackIndex: number }[]; primaryIndex: number } | null = null;
+  let groupDrag: {
+    snap: { id: string; trackStart: number; trackId: string; trackIndex: number }[];
+    primaryIndex: number;
+  } | null = null;
 
   const isCompatible = (trackKind: string, assetKind: string | undefined) => {
     if (!assetKind) return true;
-    return trackKind === 'audio' ? assetKind === 'audio' : (assetKind === 'video' || assetKind === 'image');
+    return trackKind === 'audio'
+      ? assetKind === 'audio'
+      : assetKind === 'video' || assetKind === 'image';
   };
 
-  const assetMap = $derived(
-    Object.fromEntries(assets.map((a: Asset) => [a.id, a]))
-  );
+  const assetMap = $derived(Object.fromEntries(assets.map((a: Asset) => [a.id, a])));
 
   const contentW = $derived(Math.max(getTimelineEnd() * ui.zoom + 28, 400));
   const totalW = $derived(GUTTER_W + contentW);
-  const lanesH = $derived(
-    doc.tracks.reduce((s: number, t: { kind: string }) => s + (t.kind === 'video' ? VIDEO_LANE_H : LANE_H), 0) +
-    (doc.tracks.length - 1) * LANE_GAP + LANES_PAD * 2
-  );
 
   const ticks = $derived(() => {
     const interval = tickInterval(ui.zoom);
@@ -105,7 +121,9 @@
   onMount(() => {
     const el = scrollRef;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver((ents) => { ui.viewportW = ents[0].contentRect.width - GUTTER_W; });
+    const ro = new ResizeObserver((ents) => {
+      ui.viewportW = ents[0].contentRect.width - GUTTER_W;
+    });
     ro.observe(el);
     ui.viewportW = el.clientWidth - GUTTER_W;
     return () => ro.disconnect();
@@ -129,7 +147,10 @@
       const canScrollY = el.scrollHeight - el.clientHeight > 1;
       if (e.shiftKey || !canScrollY) {
         const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-        if (d !== 0) { el.scrollLeft += d; e.preventDefault(); }
+        if (d !== 0) {
+          el.scrollLeft += d;
+          e.preventDefault();
+        }
         return;
       }
       // Otherwise let the browser scroll natively (vertical + trackpad horizontal).
@@ -149,7 +170,7 @@
       const el = scrollRef;
       const viewW = el.clientWidth - GUTTER_W; // visible lane width (px)
       if (viewW <= 0) return;
-      const x = ph * ui.zoom;                  // playhead x in lane content space
+      const x = ph * ui.zoom; // playhead x in lane content space
       const pad = 24;
       const left = el.scrollLeft;
       if (x < left + pad || x > left + viewW - pad) {
@@ -175,7 +196,7 @@
       const rect = scrollRef.getBoundingClientRect();
       anchorRef = {
         time: ui.playhead,
-        clientX: rect.left + GUTTER_W + ui.playhead * ui.zoom - scrollRef.scrollLeft,
+        clientX: rect.left + GUTTER_W + ui.playhead * ui.zoom - scrollRef.scrollLeft
       };
     }
     zoomTo(newZoom);
@@ -246,11 +267,16 @@
     const snap = doc.clips
       .filter((c: Clip) => ids.has(c.id))
       .map((c: Clip) => ({
-        id: c.id, trackStart: c.trackStart, trackId: c.trackId,
-        trackIndex: doc.tracks.findIndex((t) => t.id === c.trackId),
+        id: c.id,
+        trackStart: c.trackStart,
+        trackId: c.trackId,
+        trackIndex: doc.tracks.findIndex((t) => t.id === c.trackId)
       }));
     const primary = doc.clips.find((c: Clip) => c.id === doc.selectedClipId);
-    groupDrag = { snap, primaryIndex: primary ? doc.tracks.findIndex((t) => t.id === primary.trackId) : 0 };
+    groupDrag = {
+      snap,
+      primaryIndex: primary ? doc.tracks.findIndex((t) => t.id === primary.trackId) : 0
+    };
     let begun = false;
 
     const move = (ev: MouseEvent) => {
@@ -305,7 +331,7 @@
     const moves = snap.map((s) => ({
       id: s.id,
       trackStart: Math.max(0, s.trackStart + dt),
-      trackId: doc.tracks[s.trackIndex + dTrack].id,
+      trackId: doc.tracks[s.trackIndex + dTrack].id
     }));
     dispatch({ type: 'MOVE_MANY', moves });
   }
@@ -339,20 +365,24 @@
   // Empty-lane mousedown: drag = marquee select, click = seek + clear selection.
   function startLaneSelect(e: MouseEvent) {
     if (e.button !== 0) return;
-    const startX = e.clientX, startY = e.clientY;
+    const startX = e.clientX,
+      startY = e.clientY;
     const origin = contentXY(startX, startY);
     const additive = e.shiftKey || e.metaKey || e.ctrlKey;
     const base = additive ? doc.selectedClipIds.slice() : [];
     let dragged = false;
 
     const move = (ev: MouseEvent) => {
-      if (!dragged && (Math.abs(ev.clientX - startX) > 3 || Math.abs(ev.clientY - startY) > 3)) dragged = true;
+      if (!dragged && (Math.abs(ev.clientX - startX) > 3 || Math.abs(ev.clientY - startY) > 3))
+        dragged = true;
       if (!dragged) return;
       const cur = contentXY(ev.clientX, ev.clientY);
       marquee = { x0: origin.x, y0: origin.y, x1: cur.x, y1: cur.y };
       const ids = clipsInRect(
-        Math.min(origin.x, cur.x), Math.min(origin.y, cur.y),
-        Math.max(origin.x, cur.x), Math.max(origin.y, cur.y),
+        Math.min(origin.x, cur.x),
+        Math.min(origin.y, cur.y),
+        Math.max(origin.x, cur.x),
+        Math.max(origin.y, cur.y)
       );
       dispatch({ type: 'SELECT', ids: additive ? Array.from(new Set([...base, ...ids])) : ids });
       if (ids.length) ui.lastFocused = 'clip';
@@ -418,7 +448,11 @@
 
   function commitRename() {
     if (editingTrackId && editingTrackName.trim()) {
-      dispatch({ type: 'RENAME_TRACK', id: editingTrackId, name: editingTrackName.trim().slice(0, 16) });
+      dispatch({
+        type: 'RENAME_TRACK',
+        id: editingTrackId,
+        name: editingTrackName.trim().slice(0, 16)
+      });
     }
     editingTrackId = null;
   }
@@ -428,24 +462,47 @@
   }
 
   function onRenameKey(e: KeyboardEvent) {
-    if (e.key === 'Enter') { e.preventDefault(); commitRename(); }
-    else if (e.key === 'Escape') { e.preventDefault(); cancelRename(); }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitRename();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelRename();
+    }
   }
 
   function trackMenu(e: MouseEvent, t: { id: string; name: string; muted: boolean }) {
-    e.preventDefault(); e.stopPropagation();
+    e.preventDefault();
+    e.stopPropagation();
     const idx = doc.tracks.findIndex((x) => x.id === t.id);
     openMenu(e.clientX, e.clientY, [
       { label: 'Rename track', onClick: () => startRenameTrack(t) },
-      { label: t.muted ? 'Unmute track' : 'Mute track', hint: 'M', onClick: () => toggleMute(t.id) },
+      {
+        label: t.muted ? 'Unmute track' : 'Mute track',
+        hint: 'M',
+        onClick: () => toggleMute(t.id)
+      },
       { divider: true },
-      { label: 'Move track up', disabled: idx <= 0, onClick: () => dispatch({ type: 'MOVE_TRACK', id: t.id, dir: 'up' }) },
-      { label: 'Move track down', disabled: idx >= doc.tracks.length - 1, onClick: () => dispatch({ type: 'MOVE_TRACK', id: t.id, dir: 'down' }) },
+      {
+        label: 'Move track up',
+        disabled: idx <= 0,
+        onClick: () => dispatch({ type: 'MOVE_TRACK', id: t.id, dir: 'up' })
+      },
+      {
+        label: 'Move track down',
+        disabled: idx >= doc.tracks.length - 1,
+        onClick: () => dispatch({ type: 'MOVE_TRACK', id: t.id, dir: 'down' })
+      },
       { divider: true },
       { label: 'Add video track', onClick: () => addTrack('video') },
       { label: 'Add audio track', onClick: () => addTrack('audio') },
       { divider: true },
-      { label: 'Remove track', danger: true, disabled: doc.tracks.length <= 1, onClick: () => dispatch({ type: 'REMOVE_TRACK', id: t.id }) },
+      {
+        label: 'Remove track',
+        danger: true,
+        disabled: doc.tracks.length <= 1,
+        onClick: () => dispatch({ type: 'REMOVE_TRACK', id: t.id })
+      }
     ]);
   }
 
@@ -456,7 +513,7 @@
       { label: 'Add audio track', onClick: () => addTrack('audio') },
       { divider: true },
       { label: 'Fit to window', hint: 'F', onClick: fit },
-      { label: 'Reset edit', danger: true, onClick: () => dispatch({ type: 'RESET' }) },
+      { label: 'Reset edit', danger: true, onClick: () => dispatch({ type: 'RESET' }) }
     ]);
   }
 
@@ -490,7 +547,13 @@
     } else {
       const newId = `c${Date.now()}`;
       const kind = da.kind === 'audio' ? 'audio' : 'video';
-      dispatch({ type: 'CREATE_TRACK_AND_DROP', id: newId, asset: assetObj, t: xToTime(e.clientX), kind });
+      dispatch({
+        type: 'CREATE_TRACK_AND_DROP',
+        id: newId,
+        asset: assetObj,
+        t: xToTime(e.clientX),
+        kind
+      });
       flash(newId);
     }
   }
@@ -516,7 +579,13 @@
     if (!assetObj || assetObj.missing) return;
     const kind = da ? (da.kind === 'audio' ? 'audio' : 'video') : 'video';
     const newId = `c${Date.now()}`;
-    dispatch({ type: 'CREATE_TRACK_AND_DROP', id: newId, asset: assetObj, t: xToTime(e.clientX), kind });
+    dispatch({
+      type: 'CREATE_TRACK_AND_DROP',
+      id: newId,
+      asset: assetObj,
+      t: xToTime(e.clientX),
+      kind
+    });
     flash(newId);
   }
 
@@ -530,34 +599,67 @@
     <div class="tl-tools">
       <button
         class="btn btn--mono{ui.bladeMode ? ' is-active' : ''}"
-        onclick={() => { ui.bladeMode = !ui.bladeMode; }}
-        data-tip="Blade mode — click a clip to split it ( B )"
-      >CUT</button>
+        onclick={() => {
+          ui.bladeMode = !ui.bladeMode;
+        }}
+        data-tip="Blade mode — click a clip to split it ( B )">CUT</button
+      >
       <button
         class="btn btn--mono"
-        onclick={() => { if (doc.selectedClipId) dispatch({ type: 'SPLIT', clipId: doc.selectedClipId, t: ui.playhead }); }}
-        data-tip="Split selected clip at playhead ( S )"
-      >SPLIT</button>
+        onclick={() => {
+          if (doc.selectedClipId)
+            dispatch({ type: 'SPLIT', clipId: doc.selectedClipId, t: ui.playhead });
+        }}
+        data-tip="Split selected clip at playhead ( S )">SPLIT</button
+      >
       <button
         class="btn btn--mono btn--danger-ghost"
         onclick={() => dispatch({ type: 'DELETE', leaveGap: false })}
-        data-tip="Delete clip — ripple ( Del ) · Alt: leave gap"
-      >DELETE</button>
+        data-tip="Delete clip — ripple ( Del ) · Alt: leave gap">DELETE</button
+      >
       <span class="tl-div"></span>
-      <button class="btn btn--mono" onclick={() => addTrack('video')} data-tip="Add a new video track">+ VIDEO TRACK</button>
-      <button class="btn btn--mono" onclick={() => addTrack('audio')} data-tip="Add a new audio track">+ AUDIO TRACK</button>
+      <button
+        class="btn btn--mono"
+        onclick={() => addTrack('video')}
+        data-tip="Add a new video track">+ VIDEO TRACK</button
+      >
+      <button
+        class="btn btn--mono"
+        onclick={() => addTrack('audio')}
+        data-tip="Add a new audio track">+ AUDIO TRACK</button
+      >
     </div>
     <div class="tl-zoom">
-      <button class="btn btn--icon" onclick={() => zoomAtPlayhead(ui.zoom / 1.3)} disabled={ui.zoom <= zoomMin} data-tip="Zoom out ( − )">−</button>
+      <button
+        class="btn btn--icon"
+        onclick={() => zoomAtPlayhead(ui.zoom / 1.3)}
+        disabled={ui.zoom <= zoomMin}
+        data-tip="Zoom out ( − )">−</button
+      >
       <span class="zoom-meter mono">▭▭▭</span>
-      <button class="btn btn--icon" onclick={() => zoomAtPlayhead(ui.zoom * 1.3)} disabled={ui.zoom >= zoomMax} data-tip="Zoom in ( + )">+</button>
-      <button class="btn btn--icon{atFit ? ' is-active' : ''}" onclick={fit} data-tip="Fit whole timeline ( F )">FIT</button>
+      <button
+        class="btn btn--icon"
+        onclick={() => zoomAtPlayhead(ui.zoom * 1.3)}
+        disabled={ui.zoom >= zoomMax}
+        data-tip="Zoom in ( + )">+</button
+      >
+      <button
+        class="btn btn--icon{atFit ? ' is-active' : ''}"
+        onclick={fit}
+        data-tip="Fit whole timeline ( F )">FIT</button
+      >
     </div>
   </div>
 
   <div class="tl-body">
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="tl-scroll" bind:this={scrollRef} onscroll={() => { scrollX = scrollRef.scrollLeft; }}>
+    <div
+      class="tl-scroll"
+      bind:this={scrollRef}
+      onscroll={() => {
+        scrollX = scrollRef.scrollLeft;
+      }}
+    >
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="tl-content{ui.bladeMode ? ' is-blade' : ''}"
@@ -581,7 +683,10 @@
         <!-- track rows -->
         <div class="tl-tracks" style="padding:{LANES_PAD}px 0;gap:{LANE_GAP}px">
           {#each doc.tracks as track (track.id)}
-            <div class="tl-track-row" style="height:{track.kind === 'video' ? VIDEO_LANE_H : LANE_H}px">
+            <div
+              class="tl-track-row"
+              style="height:{track.kind === 'video' ? VIDEO_LANE_H : LANE_H}px"
+            >
               <!-- track header (sticky left) -->
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div
@@ -604,7 +709,9 @@
                       class="track-name mono-caps"
                       data-tip="Double-click to rename · right-click for options"
                       ondblclick={() => startRenameTrack(track)}
-                    >{track.name}</div>
+                    >
+                      {track.name}
+                    </div>
                   {/if}
                   <span class="track-kind mono{track.kind === 'audio' ? ' is-aud' : ''}">
                     {track.kind === 'audio' ? 'AUD' : 'VID'}
@@ -614,21 +721,23 @@
                   <button
                     class="th-btn{track.muted ? ' is-on' : ''}"
                     data-tip={track.muted ? 'Unmute track' : 'Mute track'}
-                    onclick={() => toggleMute(track.id)}
-                  >M</button>
+                    onclick={() => toggleMute(track.id)}>M</button
+                  >
                   <button
                     class="th-btn th-del"
                     data-tip="Remove track"
                     disabled={doc.tracks.length <= 1}
-                    onclick={() => dispatch({ type: 'REMOVE_TRACK', id: track.id })}
-                  >×</button>
+                    onclick={() => dispatch({ type: 'REMOVE_TRACK', id: track.id })}>×</button
+                  >
                 </div>
               </div>
 
               <!-- lane -->
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div
-                class="tl-lane{track.muted ? ' is-muted' : ''}{crossTrackHint?.trackId === track.id ? ' is-cross-target' : ''}"
+                class="tl-lane{track.muted ? ' is-muted' : ''}{crossTrackHint?.trackId === track.id
+                  ? ' is-cross-target'
+                  : ''}"
                 onmousedown={startLaneSelect}
                 ondragover={(e) => onLaneDragOver(e, track.id, track.kind)}
                 ondragleave={onLaneDragLeave}
@@ -657,7 +766,11 @@
                     onSnapHint={handleSnapHint}
                     {xToTime}
                     {yToTrackId}
-                    canDropTrack={(tid) => isCompatible(doc.tracks.find((t) => t.id === tid)?.kind ?? '', assetMap[clip.sourceId]?.kind)}
+                    canDropTrack={(tid) =>
+                      isCompatible(
+                        doc.tracks.find((t) => t.id === tid)?.kind ?? '',
+                        assetMap[clip.sourceId]?.kind
+                      )}
                     targets={laneTargets(track.id, clip.id)}
                   />
                 {/each}
@@ -667,7 +780,9 @@
                 {/if}
                 {#if dropHint && dropHint.trackId === track.id && !dropHint.compatible}
                   <div class="lane-incompat-hint">
-                    <span class="mono">↓ CREATES NEW {(dropHint.suggestKind || '').toUpperCase()} TRACK</span>
+                    <span class="mono"
+                      >↓ CREATES NEW {(dropHint.suggestKind || '').toUpperCase()} TRACK</span
+                    >
                   </div>
                 {/if}
                 {#if crossTrackHint?.trackId === track.id}
@@ -688,22 +803,42 @@
             ondrop={onNewTrackDrop}
           >
             <div class="tl-new-track-label mono">
-              {newTrackHint ? `+ CREATE NEW ${newTrackHint.toUpperCase()} TRACK` : '+ DROP HERE TO CREATE A NEW TRACK'}
+              {newTrackHint
+                ? `+ CREATE NEW ${newTrackHint.toUpperCase()} TRACK`
+                : '+ DROP HERE TO CREATE A NEW TRACK'}
             </div>
           </div>
         </div>
 
         <!-- playhead -->
-        <div class="playhead" style="left:{GUTTER_W + ui.playhead * ui.zoom}px{inGutter(ui.playhead) ? ';visibility:hidden' : ''}">
+        <div
+          class="playhead"
+          style="left:{GUTTER_W + ui.playhead * ui.zoom}px{inGutter(ui.playhead)
+            ? ';visibility:hidden'
+            : ''}"
+        >
           <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="playhead-grip" onmousedown={(e) => { e.stopPropagation(); startSeek(e); }}></div>
+          <div
+            class="playhead-grip"
+            onmousedown={(e) => {
+              e.stopPropagation();
+              startSeek(e);
+            }}
+          ></div>
           <div class="playhead-line"></div>
         </div>
 
         {#if marquee}
           <div
             class="tl-marquee"
-            style="position:absolute; z-index:6; pointer-events:none; left:{Math.min(marquee.x0, marquee.x1)}px; top:{Math.min(marquee.y0, marquee.y1)}px; width:{Math.abs(marquee.x1 - marquee.x0)}px; height:{Math.abs(marquee.y1 - marquee.y0)}px; border:1px solid var(--accent, #4a9eff); background:color-mix(in srgb, var(--accent, #4a9eff) 16%, transparent)"
+            style="position:absolute; z-index:6; pointer-events:none; left:{Math.min(
+              marquee.x0,
+              marquee.x1
+            )}px; top:{Math.min(marquee.y0, marquee.y1)}px; width:{Math.abs(
+              marquee.x1 - marquee.x0
+            )}px; height:{Math.abs(
+              marquee.y1 - marquee.y0
+            )}px; border:1px solid var(--accent, #4a9eff); background:color-mix(in srgb, var(--accent, #4a9eff) 16%, transparent)"
           ></div>
         {/if}
 
@@ -712,7 +847,11 @@
         {/if}
 
         {#if project.settings.duration > 0 && !inGutter(getDuration())}
-          <div class="seq-end-marker" style="left:{GUTTER_W + getDuration() * ui.zoom}px" data-tip="Sequence end — export stops here"></div>
+          <div
+            class="seq-end-marker"
+            style="left:{GUTTER_W + getDuration() * ui.zoom}px"
+            data-tip="Sequence end — export stops here"
+          ></div>
         {/if}
       </div>
     </div>

@@ -20,12 +20,24 @@ const FF_PPS = [0x68, ...CLEAN_PPS];
 
 function parseParamSets(avcc: Uint8Array) {
   let p = 5;
-  const numSPS = avcc[p] & 0x1f; p++;
+  const numSPS = avcc[p] & 0x1f;
+  p++;
   const sps: number[][] = [];
-  for (let i = 0; i < numSPS; i++) { const len = (avcc[p] << 8) | avcc[p + 1]; p += 2; sps.push([...avcc.subarray(p, p + len)]); p += len; }
-  const numPPS = avcc[p]; p++;
+  for (let i = 0; i < numSPS; i++) {
+    const len = (avcc[p] << 8) | avcc[p + 1];
+    p += 2;
+    sps.push([...avcc.subarray(p, p + len)]);
+    p += len;
+  }
+  const numPPS = avcc[p];
+  p++;
   const pps: number[][] = [];
-  for (let i = 0; i < numPPS; i++) { const len = (avcc[p] << 8) | avcc[p + 1]; p += 2; pps.push([...avcc.subarray(p, p + len)]); p += len; }
+  for (let i = 0; i < numPPS; i++) {
+    const len = (avcc[p] << 8) | avcc[p + 1];
+    p += 2;
+    pps.push([...avcc.subarray(p, p + len)]);
+    p += len;
+  }
   return { sps, pps };
 }
 
@@ -59,7 +71,7 @@ describe('rebuildAvcC', () => {
 
   it('recomputes the avcC profile/level from the fixed SPS', () => {
     const fixed = rebuildAvcC(makeAvcC([FF_SPS], [FF_PPS]));
-    expect(fixed[0]).toBe(1);            // configurationVersion
+    expect(fixed[0]).toBe(1); // configurationVersion
     expect(fixed[1]).toBe(CLEAN_SPS[1]); // AVCProfileIndication (0x64 = High)
     expect(fixed[3]).toBe(CLEAN_SPS[3]); // AVCLevelIndication
   });

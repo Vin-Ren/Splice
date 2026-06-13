@@ -13,7 +13,7 @@ export interface Asset {
   height: number;
   kind: AssetKind;
   missing?: boolean;
-  loading?: boolean;  // true while demux is in progress
+  loading?: boolean; // true while demux is in progress
   unsupported?: boolean; // container couldn't be demuxed (e.g. mkv/webm/avi via mp4box)
   objectUrl?: string; // blob: URL for image preview (revoked when asset is replaced)
 }
@@ -95,22 +95,37 @@ export function clampToGap(desiredStart: number, dur: number, others: Interval[]
     cursor = Math.max(cursor, o.end);
   }
   gaps.push([cursor, Infinity]);
-  let best = Math.max(0, desiredStart), bestDist = Infinity;
+  let best = Math.max(0, desiredStart),
+    bestDist = Infinity;
   for (const [lo, hi] of gaps) {
     const cl = Math.max(lo, Math.min(hi, desiredStart));
     const d = Math.abs(cl - desiredStart);
-    if (d < bestDist) { bestDist = d; best = cl; }
+    if (d < bestDist) {
+      bestDist = d;
+      best = cl;
+    }
   }
   return Math.max(0, best);
 }
 
 // snap a time to the nearest target within a pixel threshold
-export function snapValue(time: number, targets: number[], zoom: number, px = 7): { value: number; snapped: boolean } {
+export function snapValue(
+  time: number,
+  targets: number[],
+  zoom: number,
+  px = 7
+): { value: number; snapped: boolean } {
   const thr = px / zoom;
-  let best = time, bestDist = thr, hit = false;
+  let best = time,
+    bestDist = thr,
+    hit = false;
   for (const t of targets) {
     const d = Math.abs(time - t);
-    if (d < bestDist) { bestDist = d; best = t; hit = true; }
+    if (d < bestDist) {
+      bestDist = d;
+      best = t;
+      hit = true;
+    }
   }
   return { value: best, snapped: hit };
 }
@@ -123,8 +138,14 @@ export function uid(prefix: string): string {
 
 // deterministic muted poster colour per asset id
 const POSTER = [
-  '#b9c2d0', '#cdbfa6', '#bcc9b4', '#d0bcbf',
-  '#bdb6cd', '#c8c6a4', '#a9c4c2', '#d2c3ac',
+  '#b9c2d0',
+  '#cdbfa6',
+  '#bcc9b4',
+  '#d0bcbf',
+  '#bdb6cd',
+  '#c8c6a4',
+  '#a9c4c2',
+  '#d2c3ac'
 ];
 export function posterColor(id: string): string {
   let h = 0;
@@ -133,9 +154,71 @@ export function posterColor(id: string): string {
   return POSTER[h % POSTER.length];
 }
 
-export const VIDEO_EXTS = new Set(['mp4','mov','avi','mkv','webm','wmv','m4v','flv','mxf','r3d','braw','mts','m2ts','ts','vob','3gp','rm','f4v','asf','mpg','mpeg','divx']);
-export const AUDIO_EXTS = new Set(['mp3','wav','aac','flac','ogg','m4a','aiff','aif','wma','opus','ac3','dts','caf','ra','amr','mid','midi']);
-export const IMAGE_EXTS = new Set(['png','jpg','jpeg','gif','webp','tiff','tif','bmp','svg','psd','heic','heif','dng','raw','cr2','nef','arw','raf','avif','exr']);
+export const VIDEO_EXTS = new Set([
+  'mp4',
+  'mov',
+  'avi',
+  'mkv',
+  'webm',
+  'wmv',
+  'm4v',
+  'flv',
+  'mxf',
+  'r3d',
+  'braw',
+  'mts',
+  'm2ts',
+  'ts',
+  'vob',
+  '3gp',
+  'rm',
+  'f4v',
+  'asf',
+  'mpg',
+  'mpeg',
+  'divx'
+]);
+export const AUDIO_EXTS = new Set([
+  'mp3',
+  'wav',
+  'aac',
+  'flac',
+  'ogg',
+  'm4a',
+  'aiff',
+  'aif',
+  'wma',
+  'opus',
+  'ac3',
+  'dts',
+  'caf',
+  'ra',
+  'amr',
+  'mid',
+  'midi'
+]);
+export const IMAGE_EXTS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'tiff',
+  'tif',
+  'bmp',
+  'svg',
+  'psd',
+  'heic',
+  'heif',
+  'dng',
+  'raw',
+  'cr2',
+  'nef',
+  'arw',
+  'raf',
+  'avif',
+  'exr'
+]);
 
 export function detectKind(filename: string): AssetKind {
   if (!filename) return 'video';
@@ -163,11 +246,20 @@ export interface ExportSettings {
 
 /** Target height (px) for each resolution preset; width is derived from source aspect. */
 export const RESOLUTION_HEIGHTS: Record<Exclude<ExportResolution, 'source'>, number> = {
-  '480p': 480, '720p': 720, '1080p': 1080, '1440p': 1440, '2160p': 2160,
+  '480p': 480,
+  '720p': 720,
+  '1080p': 1080,
+  '1440p': 1440,
+  '2160p': 2160
 };
 
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
-  resolution: 'source', fps: 30, quality: 'high', format: 'auto', fastConcat: true, duration: 0,
+  resolution: 'source',
+  fps: 30,
+  quality: 'high',
+  format: 'auto',
+  fastConcat: true,
+  duration: 0
 };
 
 export const DEFAULT_PROJECT_NAME = 'Untitled Project';
@@ -177,4 +269,3 @@ export interface ProjectMeta {
   name: string;
   settings: ExportSettings;
 }
-

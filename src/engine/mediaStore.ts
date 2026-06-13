@@ -13,7 +13,9 @@ export const fileStore = new Map<string, File>();
  * for real [L, R] output levels (0..1) instead of a simulated animation.
  */
 export let meterReader: () => [number, number] = () => [0, 0];
-export function setMeterReader(fn: () => [number, number]) { meterReader = fn; }
+export function setMeterReader(fn: () => [number, number]) {
+  meterReader = fn;
+}
 
 /**
  * Releases decoded audio buffers held by the AudioMixer, keyed by assetId (or all
@@ -21,4 +23,6 @@ export function setMeterReader(fn: () => [number, number]) { meterReader = fn; }
  * removed or a project is switched, so mixer buffers don't leak across sessions.
  */
 export let bufferReleaser: (ids?: Iterable<string>) => void = () => {};
-export function setBufferReleaser(fn: (ids?: Iterable<string>) => void) { bufferReleaser = fn; }
+export function setBufferReleaser(fn: (ids?: Iterable<string>) => void) {
+  bufferReleaser = fn;
+}

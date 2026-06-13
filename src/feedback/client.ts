@@ -1,12 +1,6 @@
 // Fetch wrapper around the Bento Feedback /v1 API.
 // COPY this file (and types.ts) into each consumer app; each sets its own `app`.
-import type {
-  FeedbackItem,
-  ListFilter,
-  ListResponse,
-  SubmitInput,
-  VoteResponse,
-} from './types.js';
+import type { FeedbackItem, ListFilter, ListResponse, SubmitInput, VoteResponse } from './types.js';
 
 export interface FeedbackClientOptions {
   /** Service origin + version base, e.g. "https://feedback.example/v1". */
@@ -31,7 +25,10 @@ export interface FeedbackClient {
 }
 
 class FeedbackError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string
+  ) {
     super(message);
     this.name = 'FeedbackError';
   }
@@ -68,7 +65,7 @@ export function createFeedbackClient(opts: FeedbackClientOptions): FeedbackClien
   async function send<T>(path: string, init?: RequestInit): Promise<T> {
     const res = await f(`${base}${path}`, {
       ...init,
-      headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+      headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) }
     });
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
@@ -95,20 +92,18 @@ export function createFeedbackClient(opts: FeedbackClientOptions): FeedbackClien
     },
 
     async submit(input: SubmitInput) {
-      const turnstileToken = opts.getTurnstileToken
-        ? await opts.getTurnstileToken()
-        : undefined;
+      const turnstileToken = opts.getTurnstileToken ? await opts.getTurnstileToken() : undefined;
       return send<FeedbackItem>('/feedback', {
         method: 'POST',
-        body: JSON.stringify({ app: opts.app, ...input, turnstileToken }),
+        body: JSON.stringify({ app: opts.app, ...input, turnstileToken })
       });
     },
 
     vote(id: number, value: -1 | 0 | 1) {
       return send<VoteResponse>(`/feedback/${id}/vote`, {
         method: 'POST',
-        body: JSON.stringify({ voterId, value }),
+        body: JSON.stringify({ voterId, value })
       });
-    },
+    }
   };
 }

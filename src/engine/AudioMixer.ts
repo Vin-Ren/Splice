@@ -2,8 +2,8 @@ export interface AudioClipDesc {
   clipId: string;
   assetId: string;
   trackStart: number; // timeline seconds
-  in: number;         // source-space in (seconds)
-  out: number;        // source-space out (seconds)
+  in: number; // source-space in (seconds)
+  out: number; // source-space out (seconds)
   speed: number;
   gain: number;
   muted: boolean;
@@ -83,8 +83,9 @@ export class AudioMixer {
   /** Drop decoded audio for the given assets (or all) so buffers don't accumulate
       across project switches / asset removals. */
   releaseBuffers(ids?: Iterable<string>) {
-    if (ids) { for (const id of ids) this.buffers.delete(id); }
-    else this.buffers.clear();
+    if (ids) {
+      for (const id of ids) this.buffers.delete(id);
+    } else this.buffers.clear();
   }
 
   get currentTime(): number {
@@ -93,14 +94,22 @@ export class AudioMixer {
     return this.startPlayhead + (this.ctx.currentTime - this.startCtxTime) * this._rate;
   }
 
-  get isRunning(): boolean { return this.ctx.state === 'running'; }
+  get isRunning(): boolean {
+    return this.ctx.state === 'running';
+  }
 
   async ensureRunning(): Promise<void> {
     if (this.ctx.state === 'running') return;
-    try { await this.ctx.resume(); } catch { /* blocked until user gesture */ }
+    try {
+      await this.ctx.resume();
+    } catch {
+      /* blocked until user gesture */
+    }
   }
 
-  get playing(): boolean { return this._playing; }
+  get playing(): boolean {
+    return this._playing;
+  }
 
   play(clips: AudioClipDesc[], playhead: number, rate = 1) {
     this.stopAll();
@@ -150,7 +159,11 @@ export class AudioMixer {
 
   private stopAll() {
     for (const { src, gain } of this.nodes.values()) {
-      try { src.stop(); } catch { /* already stopped */ }
+      try {
+        src.stop();
+      } catch {
+        /* already stopped */
+      }
       src.disconnect();
       gain.disconnect();
     }

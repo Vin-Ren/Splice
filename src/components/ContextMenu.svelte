@@ -11,10 +11,7 @@
 
 {#if ui.menu}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    style="position:fixed;inset:0;z-index:1199"
-    onmousedown={closeMenu}
-  ></div>
+  <div style="position:fixed;inset:0;z-index:1199" onmousedown={closeMenu}></div>
   <div class="ctxmenu" style="left:{ui.menu.x}px;top:{ui.menu.y}px">
     {#each ui.menu.items as item}
       {#if item.divider}

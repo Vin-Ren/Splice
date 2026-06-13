@@ -1,5 +1,14 @@
 <script lang="ts">
-  import { posterColor, clipDur, clipInterval, snapValue, clampToGap, type Clip, type Asset, type Interval } from '../utils/helpers.js';
+  import {
+    posterColor,
+    clipDur,
+    clipInterval,
+    snapValue,
+    clampToGap,
+    type Clip,
+    type Asset,
+    type Interval
+  } from '../utils/helpers.js';
   import { ui, openMenu } from '../state/ui.svelte.js';
   import { getWaveform, getThumbnails, isGenerating } from '../engine/visuals.svelte.js';
 
@@ -30,9 +39,29 @@
   }
 
   let {
-    clip, asset, selected, selectedCount, trackKind, otherClips,
-    onSelect, onGroupDragStart, onMove, onMoveToTrack, onTrim, onTrimStart, onTrimEnd, onBeginDrag, onSplit,
-    onDuplicate, onDelete, onCrossTrackHint, onSnapHint, xToTime, yToTrackId, canDropTrack, targets,
+    clip,
+    asset,
+    selected,
+    selectedCount,
+    trackKind,
+    otherClips,
+    onSelect,
+    onGroupDragStart,
+    onMove,
+    onMoveToTrack,
+    onTrim,
+    onTrimStart,
+    onTrimEnd,
+    onBeginDrag,
+    onSplit,
+    onDuplicate,
+    onDelete,
+    onCrossTrackHint,
+    onSnapHint,
+    xToTime,
+    yToTrackId,
+    canDropTrack,
+    targets
   }: Props = $props();
 
   // Minimum timeline length a clip may ever occupy (seconds). Guards against
@@ -60,13 +89,22 @@
   // denser ~1 bar/px with a high cap; the small waveform strip under a video clip stays at
   // the lighter ~1 bar/2px. The viewBox tracks the bar count (bars spaced ~2 units apart),
   // so with preserveAspectRatio="none" the on-screen scale stays ~1:1 and strokes are crisp.
-  const WAVE_H = 40, WAVE_MID = WAVE_H / 2;
-  const nBars = $derived(isAud
-    ? Math.max(64, Math.min(6000, Math.round(w)))
-    : Math.max(48, Math.min(1600, Math.round(w / 2))));
+  const WAVE_H = 40,
+    WAVE_MID = WAVE_H / 2;
+  const nBars = $derived(
+    isAud
+      ? Math.max(64, Math.min(6000, Math.round(w)))
+      : Math.max(48, Math.min(1600, Math.round(w / 2)))
+  );
   const waveViewBox = $derived(`0 0 ${nBars * 2} ${WAVE_H}`);
 
-  function buildWavePath(peaks: Float32Array | undefined, dur: number, clipIn: number, clipOut: number, bars: number): string {
+  function buildWavePath(
+    peaks: Float32Array | undefined,
+    dur: number,
+    clipIn: number,
+    clipOut: number,
+    bars: number
+  ): string {
     if (!peaks || peaks.length === 0 || dur <= 0) return '';
     const total = peaks.length;
     const span = Math.max(1e-6, clipOut - clipIn);
@@ -98,25 +136,32 @@
   // Show a "decoding frames…" indicator while the strip is being built (and isn't visible
   // yet). Not shown for offline/missing clips — those already prompt a relink.
   const decoding = $derived(
-    isVid && !isMissing && !thumbs?.length && (asset?.loading === true || isGenerating(clip.sourceId)),
+    isVid &&
+      !isMissing &&
+      !thumbs?.length &&
+      (asset?.loading === true || isGenerating(clip.sourceId))
   );
   const film = $derived.by(() => {
     const list = thumbs;
-    if (!list || !list.length || dur <= 0) return [] as { left: number; width: number; url: string }[];
+    if (!list || !list.length || dur <= 0)
+      return [] as { left: number; width: number; url: string }[];
     const span = Math.max(1e-6, clip.out - clip.in);
-    const pxPerSrc = w / span;             // clip width spans (out-in) source-seconds
-    const sliceSrc = dur / list.length;    // each thumb represents this many source-seconds
+    const pxPerSrc = w / span; // clip width spans (out-in) source-seconds
+    const sliceSrc = dur / list.length; // each thumb represents this many source-seconds
     return list.map((th) => ({
       left: (th.t - sliceSrc / 2 - clip.in) * pxPerSrc,
       width: sliceSrc * pxPerSrc,
-      url: th.url,
+      url: th.url
     }));
   });
 
   // ── Snap helper ─────────────────────────────────────────────────────────────
   // Returns the snapped time and reports the guide line. Hold Alt to bypass snapping.
   function applySnap(time: number, bypass: boolean): number {
-    if (bypass) { onSnapHint(null); return time; }
+    if (bypass) {
+      onSnapHint(null);
+      return time;
+    }
     const s = snapValue(time, targets, ui.zoom);
     onSnapHint(s.snapped ? s.value : null);
     return s.value;
@@ -126,12 +171,21 @@
   function onClipDown(e: MouseEvent) {
     if (e.button !== 0) return;
     e.stopPropagation();
-    if (ui.bladeMode) { onSplit(clip.id, xToTime(e.clientX)); return; }
+    if (ui.bladeMode) {
+      onSplit(clip.id, xToTime(e.clientX));
+      return;
+    }
     // Shift/Ctrl/Cmd-click toggles this clip in the multi-selection (no drag).
-    if (e.shiftKey || e.metaKey || e.ctrlKey) { onSelect(clip.id, true); return; }
+    if (e.shiftKey || e.metaKey || e.ctrlKey) {
+      onSelect(clip.id, true);
+      return;
+    }
     // Already part of a multi-selection: drag the whole group (Timeline owns it).
     // A click without a drag collapses the selection back to this clip.
-    if (selected && selectedCount > 1) { onGroupDragStart(e.clientX, e.clientY, clip.id); return; }
+    if (selected && selectedCount > 1) {
+      onGroupDragStart(e.clientX, e.clientY, clip.id);
+      return;
+    }
     onSelect(clip.id);
     const startX = e.clientX;
     const startY = e.clientY;
@@ -169,7 +223,10 @@
       if (!ev.altKey) {
         const sL = snapValue(desired, targets, ui.zoom);
         const sR = snapValue(desired + dur, targets, ui.zoom);
-        if (sL.snapped && (!sR.snapped || Math.abs(sL.value - desired) <= Math.abs(sR.value - (desired + dur)))) {
+        if (
+          sL.snapped &&
+          (!sR.snapped || Math.abs(sL.value - desired) <= Math.abs(sR.value - (desired + dur)))
+        ) {
           desired = sL.value;
           onSnapHint(sL.value);
         } else if (sR.snapped) {
@@ -213,12 +270,15 @@
     onSelect(clip.id);
 
     const speed = clip.speed;
-    const origIn = clip.in, origOut = clip.out, origStart = clip.trackStart;
+    const origIn = clip.in,
+      origOut = clip.out,
+      origStart = clip.trackStart;
     const origDur = clipDur(clip);
     const rightEdge = origStart + origDur;
 
     // Neighbor bounds on this lane: can't trim past an adjacent clip.
-    let leftBound = 0, rightBound = Infinity;
+    let leftBound = 0,
+      rightBound = Infinity;
     for (const c of otherClips) {
       if (c.id === clip.id) continue;
       const iv = clipInterval(c);
@@ -249,7 +309,9 @@
         if (!isImg && asset) hi = Math.min(hi, origStart + (asset.duration - origIn) / speed);
         const newEnd = Math.max(Math.min(t, hi), origStart + MIN_DUR);
         const rawOut = origIn + (newEnd - origStart) * speed;
-        const newOut = isImg ? rawOut : Math.min(asset ? asset.duration : rawOut, Math.max(origIn + MIN_DUR * speed, rawOut));
+        const newOut = isImg
+          ? rawOut
+          : Math.min(asset ? asset.duration : rawOut, Math.max(origIn + MIN_DUR * speed, rawOut));
         onTrim(clip.id, origIn, newOut, origStart);
       }
     };
@@ -265,7 +327,8 @@
   }
 
   function onClipCtx(e: MouseEvent) {
-    e.preventDefault(); e.stopPropagation();
+    e.preventDefault();
+    e.stopPropagation();
     onSelect(clip.id);
     openMenu(e.clientX, e.clientY, [
       { label: 'Split here', hint: '⌖', onClick: () => onSplit(clip.id, xToTime(e.clientX)) },
@@ -273,14 +336,16 @@
       { label: 'Duplicate', hint: 'D', onClick: () => onDuplicate(clip.id) },
       { divider: true },
       { label: 'Delete · ripple', hint: 'Del', danger: true, onClick: () => onDelete(false) },
-      { label: 'Delete · leave gap', hint: '⌥Del', danger: true, onClick: () => onDelete(true) },
+      { label: 'Delete · leave gap', hint: '⌥Del', danger: true, onClick: () => onDelete(true) }
     ]);
   }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  class="clip{isAud ? ' clip--audio' : ''}{isVid ? ' clip--vid-double' : ''}{selected ? ' is-selected' : ''}{clip.id === ui.flashId ? ' clip--enter' : ''}{isMissing ? ' clip--missing' : ''}"
+  class="clip{isAud ? ' clip--audio' : ''}{isVid ? ' clip--vid-double' : ''}{selected
+    ? ' is-selected'
+    : ''}{clip.id === ui.flashId ? ' clip--enter' : ''}{isMissing ? ' clip--missing' : ''}"
   style="left:{left}px; width:{w}px; {isAud ? '' : `background:${posterColor(clip.sourceId)}`}"
   onmousedown={onClipDown}
   oncontextmenu={onClipCtx}
@@ -295,15 +360,25 @@
     <div class="clip-vid-top">
       <div class="clip-filmstrip">
         {#each film as cell}
-          <div class="film-cell" style="left:{cell.left}px; width:{cell.width}px; background-image:url({cell.url})"></div>
+          <div
+            class="film-cell"
+            style="left:{cell.left}px; width:{cell.width}px; background-image:url({cell.url})"
+          ></div>
         {/each}
         {#if decoding}
-          <div class="clip-gen mono" aria-hidden="true"><span class="clip-gen-dot"></span>FRAMES…</div>
+          <div class="clip-gen mono" aria-hidden="true">
+            <span class="clip-gen-dot"></span>FRAMES…
+          </div>
         {/if}
       </div>
     </div>
     <div class="clip-vid-bot">
-      <svg class="clip-wave-svg" viewBox={waveViewBox} preserveAspectRatio="none" aria-hidden="true">
+      <svg
+        class="clip-wave-svg"
+        viewBox={waveViewBox}
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
         <path d={videoWavePath} />
       </svg>
     </div>
@@ -318,12 +393,16 @@
       class="clip-trim clip-trim--l"
       onmousedown={(e) => onTrimDown(e, 'l')}
       data-tip={isImg ? 'Drag to change duration' : 'Drag to trim the head'}
-    ><span class="clip-trim-bar"></span></div>
+    >
+      <span class="clip-trim-bar"></span>
+    </div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="clip-trim clip-trim--r"
       onmousedown={(e) => onTrimDown(e, 'r')}
       data-tip={isImg ? 'Drag to change duration' : 'Drag to trim the tail'}
-    ><span class="clip-trim-bar"></span></div>
+    >
+      <span class="clip-trim-bar"></span>
+    </div>
   {/if}
 </div>

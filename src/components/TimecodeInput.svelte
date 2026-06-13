@@ -7,7 +7,7 @@
     value,
     onCommit,
     min = 0,
-    tip,
+    tip
   }: {
     value: number;
     onCommit: (sec: number) => void;
@@ -17,7 +17,10 @@
 
   type Seg = 'h' | 'm' | 's' | 'ms';
   const SEGS: { key: Seg; pad: number }[] = [
-    { key: 'h', pad: 2 }, { key: 'm', pad: 2 }, { key: 's', pad: 2 }, { key: 'ms', pad: 3 },
+    { key: 'h', pad: 2 },
+    { key: 'm', pad: 2 },
+    { key: 's', pad: 2 },
+    { key: 'ms', pad: 3 }
   ];
 
   // Plain (non-reactive) refs — used only for focus(); reactivity isn't needed and
@@ -76,20 +79,31 @@
   function onKey(i: number, e: KeyboardEvent) {
     const el = e.target as HTMLInputElement;
     const atStart = (el.selectionStart ?? 0) === 0 && (el.selectionEnd ?? 0) === 0;
-    const atEnd = (el.selectionStart ?? 0) === el.value.length && (el.selectionEnd ?? 0) === el.value.length;
+    const atEnd =
+      (el.selectionStart ?? 0) === el.value.length && (el.selectionEnd ?? 0) === el.value.length;
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
       const cur = parseInt(el.value, 10) || 0;
       commitAndSync(i, el, String(cur + (e.key === 'ArrowUp' ? 1 : -1)));
     } else if (e.key === 'ArrowRight' && atEnd && i < SEGS.length - 1) {
-      e.preventDefault(); focusSeg(i + 1);
+      e.preventDefault();
+      focusSeg(i + 1);
     } else if (e.key === 'ArrowLeft' && atStart && i > 0) {
-      e.preventDefault(); focusSeg(i - 1, true);
-    } else if ((e.key === ':' || e.key === '.' || e.key === 'Tab') && !e.shiftKey && i < SEGS.length - 1) {
+      e.preventDefault();
+      focusSeg(i - 1, true);
+    } else if (
+      (e.key === ':' || e.key === '.' || e.key === 'Tab') &&
+      !e.shiftKey &&
+      i < SEGS.length - 1
+    ) {
       // ':' / '.' jump like a real timecode field.
-      if (e.key !== 'Tab') { e.preventDefault(); focusSeg(i + 1); }
+      if (e.key !== 'Tab') {
+        e.preventDefault();
+        focusSeg(i + 1);
+      }
     } else if (e.key === 'Backspace' && atStart && i > 0) {
-      e.preventDefault(); focusSeg(i - 1, true);
+      e.preventDefault();
+      focusSeg(i - 1, true);
     }
   }
 
@@ -117,21 +131,43 @@
 
 <style>
   .tc {
-    display: inline-flex; align-items: center;
-    border: 2px solid var(--ink); background: var(--surface);
+    display: inline-flex;
+    align-items: center;
+    border: 2px solid var(--ink);
+    background: var(--surface);
     padding: 0 2px;
   }
   .tc-seg {
-    width: 2ch; padding: 4px 0; border: 0; background: transparent;
-    color: var(--ink); font-size: 12px; text-align: center; border-radius: 0;
-    -moz-appearance: textfield; appearance: textfield;
+    width: 2ch;
+    padding: 4px 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font-size: 12px;
+    text-align: center;
+    border-radius: 0;
+    -moz-appearance: textfield;
+    appearance: textfield;
   }
   .tc-seg::-webkit-inner-spin-button,
-  .tc-seg::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-  .tc-seg--ms { width: 3ch; }
-  .tc-seg:focus { outline: 0; background: var(--ink); color: var(--bg); }
+  .tc-seg::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  .tc-seg--ms {
+    width: 3ch;
+  }
+  .tc-seg:focus {
+    outline: 0;
+    background: var(--ink);
+    color: var(--bg);
+  }
   .tc-sep {
-    font-size: 12px; color: var(--muted); user-select: none; pointer-events: none;
-    font-family: var(--mono); margin: 0 -1px;
+    font-size: 12px;
+    color: var(--muted);
+    user-select: none;
+    pointer-events: none;
+    font-family: var(--mono);
+    margin: 0 -1px;
   }
 </style>

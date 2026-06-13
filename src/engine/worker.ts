@@ -49,7 +49,8 @@ interface Source {
 // ── State ─────────────────────────────────────────────────────────────────────
 let canvas: OffscreenCanvas | null = null;
 let ctx: OffscreenCanvasRenderingContext2D | null = null;
-let canvasW = 1280, canvasH = 720;
+let canvasW = 1280,
+  canvasH = 720;
 
 const sources = new Map<string, Source>();
 let clips: WorkerClip[] = [];
@@ -68,7 +69,8 @@ function getTrackIndex(trackId: string): number {
 /** object-fit: contain rect (matches Exporter.containRect so preview == export). */
 function containRect(sw: number, sh: number, dw: number, dh: number) {
   const scale = Math.min(dw / sw, dh / sh);
-  const w = sw * scale, h = sh * scale;
+  const w = sw * scale,
+    h = sh * scale;
   return { x: (dw - w) / 2, y: (dh - h) / 2, w, h };
 }
 
@@ -82,7 +84,10 @@ function applyResolution(width: number, height: number) {
   const scale = Math.min(1, MAX_PREVIEW_DIM / Math.max(width, height));
   canvasW = Math.max(2, Math.round(width * scale));
   canvasH = Math.max(2, Math.round(height * scale));
-  if (canvas) { canvas.width = canvasW; canvas.height = canvasH; }
+  if (canvas) {
+    canvas.width = canvasW;
+    canvas.height = canvasH;
+  }
 }
 
 // ── Render loop ───────────────────────────────────────────────────────────────
@@ -97,7 +102,9 @@ let rendering = false;
 // same decoder (the `getSample failed: Decoding error` spam on big sources). Starts dirty so
 // the first frame paints once sources arrive.
 let dirty = true;
-function markDirty() { dirty = true; }
+function markDirty() {
+  dirty = true;
+}
 
 // ── Sequential read-ahead playback decode ───────────────────────────────────────
 // getSample() is random-access: during playback it re-seeks and re-decodes from a keyframe
@@ -110,7 +117,7 @@ interface FrameReader {
   sourceId: string;
   gen: AsyncGenerator<VideoSample, void, unknown>;
   buffered: VideoSample | null; // next decoded frame, read ahead
-  shown: VideoSample | null;    // frame on screen — the reader OWNS it (don't close in render)
+  shown: VideoSample | null; // frame on screen — the reader OWNS it (don't close in render)
   lastSrc: number;
 }
 let reader: FrameReader | null = null;
@@ -119,20 +126,47 @@ async function closeReader() {
   if (!reader) return;
   const r = reader;
   reader = null;
-  try { await r.gen.return(undefined); } catch { /* already done */ }
+  try {
+    await r.gen.return(undefined);
+  } catch {
+    /* already done */
+  }
   // Defensive closes: after a tab is backgrounded the browser may have already invalidated
   // these frames/decoder, so a stray close() must not throw.
-  try { if (r.shown && r.shown !== r.buffered) r.shown.close(); } catch { /* already gone */ }
-  try { r.buffered?.close(); } catch { /* already gone */ }
+  try {
+    if (r.shown && r.shown !== r.buffered) r.shown.close();
+  } catch {
+    /* already gone */
+  }
+  try {
+    r.buffered?.close();
+  } catch {
+    /* already gone */
+  }
 }
 
 /** Decoded frame for `srcTime`, advancing the in-order iterator (rebuilding it on a jump). */
-async function readFrameSequential(sink: VideoSampleSink, sourceId: string, srcTime: number): Promise<VideoSample | null> {
+async function readFrameSequential(
+  sink: VideoSampleSink,
+  sourceId: string,
+  srcTime: number
+): Promise<VideoSample | null> {
   const FWD_WINDOW = 0.5; // a backward jump or forward jump > this rebuilds the iterator
-  if (!reader || reader.sourceId !== sourceId || srcTime < reader.lastSrc - 1e-3 || srcTime > reader.lastSrc + FWD_WINDOW) {
+  if (
+    !reader ||
+    reader.sourceId !== sourceId ||
+    srcTime < reader.lastSrc - 1e-3 ||
+    srcTime > reader.lastSrc + FWD_WINDOW
+  ) {
     await closeReader();
     const gen = sink.samples(srcTime);
-    reader = { sourceId, gen, buffered: (await gen.next()).value ?? null, shown: null, lastSrc: srcTime };
+    reader = {
+      sourceId,
+      gen,
+      buffered: (await gen.next()).value ?? null,
+      shown: null,
+      lastSrc: srcTime
+    };
   }
   // Take the first frame if we have none yet, then advance while the NEXT buffered frame is
   // still at/under srcTime — so `shown` is the frame the playhead currently sits on.
@@ -214,7 +248,8 @@ async function render() {
   if (!frames.length) return;
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, canvasW, canvasH);
-  for (const sample of frames) { // already back-to-front (front-most clip drawn last)
+  for (const sample of frames) {
+    // already back-to-front (front-most clip drawn last)
     const r = containRect(sample.displayWidth, sample.displayHeight, canvasW, canvasH);
     sample.draw(ctx, r.x, r.y, r.w, r.h);
     sample.close();
@@ -230,12 +265,18 @@ async function tick() {
     dirty = false;
     rendering = true;
     const t0 = performance.now();
-    try { await render(); } finally { rendering = false; }
+    try {
+      await render();
+    } finally {
+      rendering = false;
+    }
     // Quiet perf probe: only when a frame is genuinely slow (<~30 fps) and at most ~1×/sec,
     // so playback that's already smooth stays silent. Reveals decode/composite cost if low.
     const ms = performance.now() - t0;
     if (ms > 33 && performance.now() - lastPreviewLog > 1000) {
-      console.log(`[preview] ${ms | 0} ms/frame (~${(1000 / ms).toFixed(0)} fps) · ${canvasW}×${canvasH}`);
+      console.log(
+        `[preview] ${ms | 0} ms/frame (~${(1000 / ms).toFixed(0)} fps) · ${canvasW}×${canvasH}`
+      );
       lastPreviewLog = performance.now();
     }
   }
@@ -270,7 +311,8 @@ self.onmessage = async (e: MessageEvent) => {
         if (!vt && !at) throw new Error('No decodable video or audio track');
 
         let sink: VideoSampleSink | null = null;
-        let width = 0, height = 0;
+        let width = 0,
+          height = 0;
         let kind: 'video' | 'audio' = 'audio';
         if (vt && (await vt.canDecode())) {
           sink = new VideoSampleSink(vt);

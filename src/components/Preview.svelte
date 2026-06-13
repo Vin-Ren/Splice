@@ -59,8 +59,16 @@
       // Smooth attack/decay so the bars don't jitter at frame rate.
       meterL = vL > meterL ? vL : meterL + (vL - meterL) * 0.3;
       meterR = vR > meterR ? vR : meterR + (vR - meterR) * 0.3;
-      if (meterL > peakHoldL) { peakHoldL = meterL; } else { peakHoldL = Math.max(0, peakHoldL - 0.006); }
-      if (meterR > peakHoldR) { peakHoldR = meterR; } else { peakHoldR = Math.max(0, peakHoldR - 0.006); }
+      if (meterL > peakHoldL) {
+        peakHoldL = meterL;
+      } else {
+        peakHoldL = Math.max(0, peakHoldL - 0.006);
+      }
+      if (meterR > peakHoldR) {
+        peakHoldR = meterR;
+      } else {
+        peakHoldR = Math.max(0, peakHoldR - 0.006);
+      }
       peakL = peakHoldL;
       peakR = peakHoldR;
       raf = requestAnimationFrame(tick);
@@ -132,8 +140,8 @@
   // Level zones drawn as darker bands behind the meter: a mid band for conversational
   // levels and a darker high band for loud/peaking levels.
   const METER_REGIONS = [
-    { fromDb: -24, toDb: -12, cls: 'region-mid' },  // talking
-    { fromDb: -12, toDb: 0, cls: 'region-high' },   // shouting / near clipping
+    { fromDb: -24, toDb: -12, cls: 'region-mid' }, // talking
+    { fromDb: -12, toDb: 0, cls: 'region-high' } // shouting / near clipping
   ];
   /** Vertical position (0..1) for an amplitude on the dB scale. */
   function ampToPos(amp: number): number {
@@ -161,7 +169,12 @@
       <div class="meter-scale mono">
         <div class="meter-scale-track">
           {#each METER_TICKS as t}
-            <span class="meter-tick" style="bottom:{dbPos(t) * 100}%; transform: translateY({t === METER_TICKS[0] ? '100%' : '50%'})">{t}</span>
+            <span
+              class="meter-tick"
+              style="bottom:{dbPos(t) * 100}%; transform: translateY({t === METER_TICKS[0]
+                ? '100%'
+                : '50%'})">{t}</span
+            >
           {/each}
         </div>
         <div class="meter-ch-label mono">dB</div>
@@ -169,26 +182,46 @@
       <div class="meter-ch">
         <div class="meter-track">
           {#each METER_REGIONS as r}
-            <div class="meter-region {r.cls}" style="bottom:{dbPos(r.fromDb) * 100}%;height:{(dbPos(r.toDb) - dbPos(r.fromDb)) * 100}%"></div>
+            <div
+              class="meter-region {r.cls}"
+              style="bottom:{dbPos(r.fromDb) * 100}%;height:{(dbPos(r.toDb) - dbPos(r.fromDb)) *
+                100}%"
+            ></div>
           {/each}
           {#each METER_TICKS as t}
             <div class="meter-gridline" style="bottom:{dbPos(t) * 100}%"></div>
           {/each}
-          <div class="meter-fill" style="height:{ampToPos(meterL) * 100}%;background:{meterColor(ampToPos(meterL))}"></div>
-          <div class="meter-peak-hold" style="bottom:{ampToPos(peakL) * 100}%;background:{meterColor(ampToPos(peakL))}"></div>
+          <div
+            class="meter-fill"
+            style="height:{ampToPos(meterL) * 100}%;background:{meterColor(ampToPos(meterL))}"
+          ></div>
+          <div
+            class="meter-peak-hold"
+            style="bottom:{ampToPos(peakL) * 100}%;background:{meterColor(ampToPos(peakL))}"
+          ></div>
         </div>
         <div class="meter-ch-label mono">L</div>
       </div>
       <div class="meter-ch">
         <div class="meter-track">
           {#each METER_REGIONS as r}
-            <div class="meter-region {r.cls}" style="bottom:{dbPos(r.fromDb) * 100}%;height:{(dbPos(r.toDb) - dbPos(r.fromDb)) * 100}%"></div>
+            <div
+              class="meter-region {r.cls}"
+              style="bottom:{dbPos(r.fromDb) * 100}%;height:{(dbPos(r.toDb) - dbPos(r.fromDb)) *
+                100}%"
+            ></div>
           {/each}
           {#each METER_TICKS as t}
             <div class="meter-gridline" style="bottom:{dbPos(t) * 100}%"></div>
           {/each}
-          <div class="meter-fill" style="height:{ampToPos(meterR) * 100}%;background:{meterColor(ampToPos(meterR))}"></div>
-          <div class="meter-peak-hold" style="bottom:{ampToPos(peakR) * 100}%;background:{meterColor(ampToPos(peakR))}"></div>
+          <div
+            class="meter-fill"
+            style="height:{ampToPos(meterR) * 100}%;background:{meterColor(ampToPos(meterR))}"
+          ></div>
+          <div
+            class="meter-peak-hold"
+            style="bottom:{ampToPos(peakR) * 100}%;background:{meterColor(ampToPos(peakR))}"
+          ></div>
         </div>
         <div class="meter-ch-label mono">R</div>
       </div>
@@ -197,24 +230,48 @@
 
   <div class="transport">
     <div class="transport-controls">
-      <button class="btn btn--glyph" onclick={() => jumpTo('start')} data-tip="Jump to start ( Home )">|◀</button>
-      <button class="btn btn--glyph" onclick={() => stepFrame(-1)} data-tip="Step back 1 frame ( , )">◀</button>
-      <button class="btn btn--glyph btn--play{ui.playing ? ' is-active' : ''}" onclick={togglePlay} data-tip="Play / Pause ( Space )">
+      <button
+        class="btn btn--glyph"
+        onclick={() => jumpTo('start')}
+        data-tip="Jump to start ( Home )">|◀</button
+      >
+      <button
+        class="btn btn--glyph"
+        onclick={() => stepFrame(-1)}
+        data-tip="Step back 1 frame ( , )">◀</button
+      >
+      <button
+        class="btn btn--glyph btn--play{ui.playing ? ' is-active' : ''}"
+        onclick={togglePlay}
+        data-tip="Play / Pause ( Space )"
+      >
         {ui.playing ? '⏸' : '▶'}
       </button>
-      <button class="btn btn--glyph" onclick={() => stepFrame(1)} data-tip="Step forward 1 frame ( . )">▶</button>
-      <button class="btn btn--glyph" onclick={() => jumpTo('end')} data-tip="Jump to end ( End )">▶|</button>
+      <button
+        class="btn btn--glyph"
+        onclick={() => stepFrame(1)}
+        data-tip="Step forward 1 frame ( . )">▶</button
+      >
+      <button class="btn btn--glyph" onclick={() => jumpTo('end')} data-tip="Jump to end ( End )"
+        >▶|</button
+      >
       <button
         class="btn btn--glyph{ui.loop ? ' is-active' : ''}"
-        onclick={() => { ui.loop = !ui.loop; }}
-        data-tip="Loop playback"
-      >↻</button>
+        onclick={() => {
+          ui.loop = !ui.loop;
+        }}
+        data-tip="Loop playback">↻</button
+      >
       <div class="transport-tc mono">
         <span>{formatTC(ui.playhead)}</span>
         <span class="tc-sep">/</span>
         <span>{formatTC(getTimelineEnd() || 0)}</span>
       </div>
-      <select class="speed-select mono" bind:value={ui.playbackRate} data-tip="Playback speed (preview only)">
+      <select
+        class="speed-select mono"
+        bind:value={ui.playbackRate}
+        data-tip="Playback speed (preview only)"
+      >
         {#each [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4] as r}
           <option value={r}>{r}×</option>
         {/each}

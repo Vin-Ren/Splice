@@ -8,10 +8,19 @@
  * separate audio, non-keyframe trims) is reported ineligible to fall back to Exporter.
  */
 import {
-  Input, BlobSource, ALL_FORMATS,
-  Output, Mp4OutputFormat, WebMOutputFormat, BufferTarget,
-  EncodedVideoPacketSource, EncodedAudioPacketSource, EncodedPacketSink,
-  type VideoCodec, type AudioCodec, type EncodedPacket,
+  Input,
+  BlobSource,
+  ALL_FORMATS,
+  Output,
+  Mp4OutputFormat,
+  WebMOutputFormat,
+  BufferTarget,
+  EncodedVideoPacketSource,
+  EncodedAudioPacketSource,
+  EncodedPacketSink,
+  type VideoCodec,
+  type AudioCodec,
+  type EncodedPacket
 } from 'mediabunny';
 import { ExportCanceled } from './Exporter.js';
 
@@ -31,7 +40,7 @@ export interface FastClip {
 export interface FastConcatOptions {
   clips: FastClip[];
   files: Map<string, File>;
-  resolution: string;            // project.settings.resolution; must be 'source'
+  resolution: string; // project.settings.resolution; must be 'source'
   format: 'auto' | 'mp4' | 'webm'; // requested container; gates source-codec compatibility
   onProgress: (pct: number, etaSec: number | null) => void;
   shouldCancel: () => boolean;
@@ -40,7 +49,10 @@ export interface FastConcatOptions {
 // Thrown by fastConcatExport when the timeline can't be stream-copied. Distinct from
 // a genuine failure so the caller can fall back to re-encoding silently.
 export class FastConcatIneligible extends Error {
-  constructor(public reason: string) { super(reason); this.name = 'FastConcatIneligible'; }
+  constructor(public reason: string) {
+    super(reason);
+    this.name = 'FastConcatIneligible';
+  }
 }
 
 const EPS = 1e-3;
@@ -72,16 +84,19 @@ const KEYFRAME_TOL = 0.05;
 export async function analyzeFastConcat(opts: FastConcatOptions): Promise<Analysis> {
   const { clips, files, resolution } = opts;
 
-  if (resolution !== 'source') return { eligible: false, reason: 'a resolution change requires re-encoding' };
+  if (resolution !== 'source')
+    return { eligible: false, reason: 'a resolution change requires re-encoding' };
 
   const videoClips = clips.filter((c) => c.trackKind === 'video');
   const audioTrackClips = clips.filter((c) => c.trackKind === 'audio');
-  if (audioTrackClips.length) return { eligible: false, reason: 'separate audio-track clips require re-encoding' };
+  if (audioTrackClips.length)
+    return { eligible: false, reason: 'separate audio-track clips require re-encoding' };
   if (!videoClips.length) return { eligible: false, reason: 'no video clips to concatenate' };
 
   // Single video track only (compositing/overlays can't be stream-copied).
   const trackIds = new Set(videoClips.map((c) => c.trackId));
-  if (trackIds.size > 1) return { eligible: false, reason: 'multiple video tracks (compositing) require re-encoding' };
+  if (trackIds.size > 1)
+    return { eligible: false, reason: 'multiple video tracks (compositing) require re-encoding' };
 
   if (videoClips.some((c) => Math.abs(c.speed - 1) > EPS)) {
     return { eligible: false, reason: 'speed changes require re-encoding' };
@@ -106,7 +121,8 @@ export async function analyzeFastConcat(opts: FastConcatOptions): Promise<Analys
 
   for (const c of ordered) {
     const file = files.get(c.assetId);
-    if (!file) return { eligible: false, reason: 'some media is offline — re-import to fast-export' };
+    if (!file)
+      return { eligible: false, reason: 'some media is offline — re-import to fast-export' };
 
     const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
     const vt = await input.getPrimaryVideoTrack();
@@ -115,24 +131,31 @@ export async function analyzeFastConcat(opts: FastConcatOptions): Promise<Analys
     const vCodec = await vt.getCodec();
     if (!vCodec) return { eligible: false, reason: 'unrecognised source video codec' };
     if (videoCodec === null) videoCodec = vCodec;
-    else if (videoCodec !== vCodec) return { eligible: false, reason: 'clips use different video codecs' };
+    else if (videoCodec !== vCodec)
+      return { eligible: false, reason: 'clips use different video codecs' };
 
-    const w = await vt.getDisplayWidth(), h = await vt.getDisplayHeight();
+    const w = await vt.getDisplayWidth(),
+      h = await vt.getDisplayHeight();
     if (!dims) dims = { w, h };
-    else if (dims.w !== w || dims.h !== h) return { eligible: false, reason: 'clips have different dimensions' };
+    else if (dims.w !== w || dims.h !== h)
+      return { eligible: false, reason: 'clips have different dimensions' };
 
     // Audio must be consistently present (or absent) across all clips.
     const at = await input.getPrimaryAudioTrack();
     const aCodec = at ? await at.getCodec() : null;
     if (audioCodec === undefined) audioCodec = aCodec;
-    else if (audioCodec !== aCodec) return { eligible: false, reason: 'clips have mismatched audio tracks' };
+    else if (audioCodec !== aCodec)
+      return { eligible: false, reason: 'clips have mismatched audio tracks' };
 
     // Trimmed in-point must sit on a keyframe (can't start decode mid-GOP on a copy).
     if (c.in > EPS) {
       const sink = new EncodedPacketSink(vt);
       const kp = await sink.getKeyPacket(c.in, { metadataOnly: true });
       if (!kp || Math.abs(kp.timestamp - c.in) > KEYFRAME_TOL) {
-        return { eligible: false, reason: 'a trim start is not on a keyframe — re-encode for frame-accurate cuts' };
+        return {
+          eligible: false,
+          reason: 'a trim start is not on a keyframe — re-encode for frame-accurate cuts'
+        };
       }
     }
 
@@ -143,10 +166,16 @@ export async function analyzeFastConcat(opts: FastConcatOptions): Promise<Analys
   // it can only satisfy a forced MP4/WebM if the source codec fits that container.
   const container = pickContainer(videoCodec!);
   if (opts.format === 'mp4' && container !== 'mp4') {
-    return { eligible: false, reason: 'MP4 requested but source isn’t H.264/HEVC — re-encoding to MP4' };
+    return {
+      eligible: false,
+      reason: 'MP4 requested but source isn’t H.264/HEVC — re-encoding to MP4'
+    };
   }
   if (opts.format === 'webm' && container !== 'webm') {
-    return { eligible: false, reason: 'WebM requested but source is H.264/HEVC — re-encoding to WebM' };
+    return {
+      eligible: false,
+      reason: 'WebM requested but source is H.264/HEVC — re-encoding to WebM'
+    };
   }
 
   return { eligible: true, segments, videoCodec: videoCodec!, audioCodec: audioCodec ?? null };
@@ -173,7 +202,7 @@ export async function fastConcatExport(opts: FastConcatOptions): Promise<Blob> {
   const container = pickContainer(videoCodec!);
   const output = new Output({
     format: container === 'mp4' ? new Mp4OutputFormat() : new WebMOutputFormat(),
-    target: new BufferTarget(),
+    target: new BufferTarget()
   });
   const videoSource = new EncodedVideoPacketSource(videoCodec!);
   output.addVideoTrack(videoSource);
@@ -187,7 +216,10 @@ export async function fastConcatExport(opts: FastConcatOptions): Promise<Blob> {
   const t0 = performance.now();
 
   for (const seg of segments) {
-    if (shouldCancel()) { await output.cancel(); throw new ExportCanceled(); }
+    if (shouldCancel()) {
+      await output.cancel();
+      throw new ExportCanceled();
+    }
     const offset = seg.trackStart - seg.in; // add to every source timestamp
     const input = new Input({ source: new BlobSource(seg.file), formats: ALL_FORMATS });
 
@@ -196,12 +228,16 @@ export async function fastConcatExport(opts: FastConcatOptions): Promise<Blob> {
     if (!vt) throw new Error('source lost its video track');
     const vMeta = { decoderConfig: (await vt.getDecoderConfig()) ?? undefined };
     const vSink = new EncodedPacketSink(vt);
-    const startPacket = seg.in > EPS ? await vSink.getKeyPacket(seg.in) : await vSink.getFirstPacket();
+    const startPacket =
+      seg.in > EPS ? await vSink.getKeyPacket(seg.in) : await vSink.getFirstPacket();
     let firstOfSeg = true;
     if (startPacket) {
       for await (const pkt of vSink.packets(startPacket)) {
-        if (shouldCancel()) { await output.cancel(); throw new ExportCanceled(); }
-        if (pkt.timestamp >= seg.out - EPS) break;          // reached the out point
+        if (shouldCancel()) {
+          await output.cancel();
+          throw new ExportCanceled();
+        }
+        if (pkt.timestamp >= seg.out - EPS) break; // reached the out point
         const shifted = pkt.clone({ timestamp: pkt.timestamp + offset });
         await videoSource.add(shifted, firstOfSeg ? vMeta : undefined);
         firstOfSeg = false;
@@ -220,7 +256,9 @@ export async function fastConcatExport(opts: FastConcatOptions): Promise<Blob> {
           for await (const pkt of aSink.packets(aStart)) {
             if (pkt.timestamp >= seg.out - EPS) break;
             if (pkt.timestamp + pkt.duration <= seg.in - EPS) continue; // before the in point
-            const shifted: EncodedPacket = pkt.clone({ timestamp: Math.max(0, pkt.timestamp + offset) });
+            const shifted: EncodedPacket = pkt.clone({
+              timestamp: Math.max(0, pkt.timestamp + offset)
+            });
             await audioSource.add(shifted, firstA ? aMeta : undefined);
             firstA = false;
           }

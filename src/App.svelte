@@ -18,14 +18,37 @@
   import RelinkPrompt from './components/RelinkPrompt.svelte';
   import ChangelogDialog from './components/ChangelogDialog.svelte';
 
-  import { dispatch, doc, assets, addAssets, relinkByName, project, projectLoad } from './state/document.svelte.js';
-  import { ui, seek, zoomTo, getFitZoom, getTimelineEnd, getDuration, flash, openChangelog, RESOLUTION_HEIGHTS } from './state/ui.svelte.js';
+  import {
+    dispatch,
+    doc,
+    assets,
+    addAssets,
+    addAssetToTimeline,
+    project,
+    projectLoad
+  } from './state/document.svelte.js';
+  import {
+    ui,
+    seek,
+    zoomTo,
+    getFitZoom,
+    getTimelineEnd,
+    getDuration,
+    flash,
+    openChangelog,
+    RESOLUTION_HEIGHTS
+  } from './state/ui.svelte.js';
   import { APP_VERSION, LAST_VERSION_KEY, isNewerVersion } from './version.js';
   import { uid, FRAME, detectKind } from './utils/helpers.js';
   import type { Asset } from './utils/helpers.js';
   import { setWorker, engineSend } from './engine/bridge.js';
   import { AudioMixer, type AudioClipDesc } from './engine/AudioMixer.js';
-  import { exportTimeline, ExportCanceled, lastExportFailures, type ExportClip } from './engine/Exporter.js';
+  import {
+    exportTimeline,
+    ExportCanceled,
+    lastExportFailures,
+    type ExportClip
+  } from './engine/Exporter.js';
   import { fastConcatExport, FastConcatIneligible, type FastClip } from './engine/FastConcat.js';
   import { fileStore, setMeterReader, setBufferReleaser } from './engine/mediaStore.js';
   import { computeWaveform, generateThumbnails, thumbnailCount } from './engine/visuals.svelte.js';
@@ -62,7 +85,9 @@
     w.onmessage = async (e: MessageEvent) => {
       const msg = e.data;
       if (msg.type === 'source_ready' || msg.type === 'source_error')
-        console.log(`[visuals] worker ${msg.type} · asset ${msg.assetId}${msg.kind ? ' · ' + msg.kind : ''}`);
+        console.log(
+          `[visuals] worker ${msg.type} · asset ${msg.assetId}${msg.kind ? ' · ' + msg.kind : ''}`
+        );
       switch (msg.type) {
         case 'source_ready': {
           pendingAudioDecodes.delete(msg.assetId);
@@ -76,14 +101,23 @@
               height: msg.height,
               kind: msg.kind,
               loading: false,
-              missing: false,
+              missing: false
             });
           }
           // Decode a bounded filmstrip for video sources (from the retained raw File).
           if (msg.kind === 'video') {
             const file = fileStore.get(msg.assetId);
-            if (file) void generateThumbnails(msg.assetId, file, msg.duration, thumbnailCount(msg.duration));
-            else console.warn(`[visuals] no retained file for asset ${msg.assetId} — relink to generate thumbnails`);
+            if (file)
+              void generateThumbnails(
+                msg.assetId,
+                file,
+                msg.duration,
+                thumbnailCount(msg.duration)
+              );
+            else
+              console.warn(
+                `[visuals] no retained file for asset ${msg.assetId} — relink to generate thumbnails`
+              );
           }
           break;
         }
@@ -104,11 +138,18 @@
               duration: audioBuf.duration,
               kind: 'audio',
               loading: false,
-              missing: false,
+              missing: false
             });
           } else {
-            console.warn(`[App] could not demux ${assets[idx].name} (${detectedKind}) — file may be corrupt or use an unsupported codec`);
-            assets.splice(idx, 1, { ...assets[idx], loading: false, missing: true, unsupported: true });
+            console.warn(
+              `[App] could not demux ${assets[idx].name} (${detectedKind}) — file may be corrupt or use an unsupported codec`
+            );
+            assets.splice(idx, 1, {
+              ...assets[idx],
+              loading: false,
+              missing: true,
+              unsupported: true
+            });
           }
           break;
         }
@@ -130,7 +171,11 @@
   // build (welcome already dismissed) — brand-new users get the WelcomeDialog instead.
   onMount(() => {
     let stored: string | null = null;
-    try { stored = localStorage.getItem(LAST_VERSION_KEY); } catch { /* private mode */ }
+    try {
+      stored = localStorage.getItem(LAST_VERSION_KEY);
+    } catch {
+      /* private mode */
+    }
 
     if (stored === null) {
       const isExistingUser = !!localStorage.getItem('splice_welcome');
@@ -139,7 +184,11 @@
       openChangelog(stored);
     }
 
-    try { localStorage.setItem(LAST_VERSION_KEY, APP_VERSION); } catch { /* private mode */ }
+    try {
+      localStorage.setItem(LAST_VERSION_KEY, APP_VERSION);
+    } catch {
+      /* private mode */
+    }
   });
 
   // ── Main-thread rAF clock — AudioContext drives playhead ──
@@ -221,6 +270,7 @@
   // again on each project (re)load; the asset check is untracked so mid-session
   // availability changes don't re-trigger it.
   $effect(() => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- read registers the dep
     projectLoad.epoch;
     untrack(() => {
       if (assets.some((a: Asset) => a.missing && !a.unsupported)) ui.relinkPromptOpen = true;
@@ -246,7 +296,7 @@
         out: c.out,
         speed: c.speed,
         gain: c.gain,
-        muted: doc.tracks.find((t) => t.id === c.trackId)?.muted ?? false,
+        muted: doc.tracks.find((t) => t.id === c.trackId)?.muted ?? false
       }));
   }
 
@@ -260,7 +310,7 @@
     engineSend({
       type: 'update_edit_list',
       clips: JSON.parse(JSON.stringify(clips)),
-      tracks: JSON.parse(JSON.stringify(tracks)),
+      tracks: JSON.parse(JSON.stringify(tracks))
     });
   });
 
@@ -274,7 +324,11 @@
   // Load a File's media into an EXISTING asset slot (by id) and flip it online.
   // Shared by import (resolve-or-create id) and explicit rebind (caller-chosen id),
   // so both paths run the same kind-specific loader. `kind` is derived from the file.
-  async function loadMediaIntoAsset(assetId: string, file: File, kind: ReturnType<typeof detectKind>): Promise<void> {
+  async function loadMediaIntoAsset(
+    assetId: string,
+    file: File,
+    kind: ReturnType<typeof detectKind>
+  ): Promise<void> {
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
     // Files mp4box/worker can't parse but decodeAudioData can (MP3, WAV, OGG, FLAC…).
     // M4A is an MP4 container — let the worker handle it.
@@ -294,9 +348,12 @@
           assets.splice(idx, 1, {
             ...assets[idx],
             duration: 5, // default still-image duration on timeline (seconds)
-            width: bitmap.width, height: bitmap.height,
-            kind: 'image', loading: false, missing: false,
-            objectUrl,
+            width: bitmap.width,
+            height: bitmap.height,
+            kind: 'image',
+            loading: false,
+            missing: false,
+            objectUrl
           });
         }
         bitmap.close();
@@ -318,8 +375,11 @@
       if (idx < 0) return;
       if (audioBuf && audioBuf.duration > 0) {
         assets.splice(idx, 1, {
-          ...assets[idx], duration: audioBuf.duration,
-          kind: 'audio', loading: false, missing: false,
+          ...assets[idx],
+          duration: audioBuf.duration,
+          kind: 'audio',
+          loading: false,
+          missing: false
         });
       } else {
         assets.splice(idx, 1, { ...assets[idx], loading: false, missing: true });
@@ -327,10 +387,12 @@
       return;
     }
 
-    const audioCopy = buffer.slice(0);  // keep a copy for main-thread audio decode
+    const audioCopy = buffer.slice(0); // keep a copy for main-thread audio decode
     const audioP = mixer?.loadBuffer(assetId, audioCopy) ?? Promise.resolve(null);
     // Build the waveform once the audio track (if any) decodes.
-    void audioP.then((buf) => { if (buf) computeWaveform(assetId, buf); });
+    void audioP.then((buf) => {
+      if (buf) computeWaveform(assetId, buf);
+    });
     pendingAudioDecodes.set(assetId, audioP);
     engineSend({ type: 'load_source', assetId, buffer }, [buffer]);
   }
@@ -350,10 +412,18 @@
     if (existing && existing.missing) {
       assetId = existing.id;
       const idx = assets.findIndex((a: Asset) => a.id === assetId);
-      if (idx >= 0) assets.splice(idx, 1, { ...assets[idx], loading: true, missing: false, unsupported: false });
+      if (idx >= 0)
+        assets.splice(idx, 1, {
+          ...assets[idx],
+          loading: true,
+          missing: false,
+          unsupported: false
+        });
     } else {
       assetId = uid('a');
-      addAssets([{ id: assetId, name, duration: 0, width: 0, height: 0, kind, loading: true, missing: false }]);
+      addAssets([
+        { id: assetId, name, duration: 0, width: 0, height: 0, kind, loading: true, missing: false }
+      ]);
     }
     ui.selectedAssetId = assetId;
     ui.previewMode = 'asset';
@@ -369,10 +439,21 @@
     const kind = detectKind(file.name);
     // Release any stale image preview blob before replacing the media.
     const prevUrl = assets[idx].objectUrl;
-    if (prevUrl) { try { URL.revokeObjectURL(prevUrl); } catch { /* already revoked */ } }
+    if (prevUrl) {
+      try {
+        URL.revokeObjectURL(prevUrl);
+      } catch {
+        /* already revoked */
+      }
+    }
     assets.splice(idx, 1, {
-      ...assets[idx], name: file.name, kind,
-      loading: true, missing: false, unsupported: false, objectUrl: undefined,
+      ...assets[idx],
+      name: file.name,
+      kind,
+      loading: true,
+      missing: false,
+      unsupported: false,
+      objectUrl: undefined
     });
     ui.selectedAssetId = assetId;
     ui.previewMode = 'asset';
@@ -381,6 +462,16 @@
 
   function handleImport(files: File[]) {
     for (const f of files) importFile(f);
+  }
+
+  // Tap-to-add from the media bin (mobile/touch — no drag onto the timeline). Appends
+  // the asset to a matching track, flashes the new clip, and reveals it on the timeline.
+  function handleAddToTimeline(asset: Asset) {
+    const id = addAssetToTimeline(asset);
+    if (!id) return;
+    flash(id);
+    ui.previewMode = 'timeline';
+    ui.mobilePanel = 'timeline';
   }
 
   // ── Export (main thread — see engine/Exporter.ts) ──
@@ -416,7 +507,12 @@
 
     const onlineClips = doc.clips.filter((c) => !isClipMissing(c));
     if (!onlineClips.length) {
-      ui.exportJob = { status: 'error', pct: 0, etaSec: null, message: 'Nothing to export — add online clips to the timeline first.' };
+      ui.exportJob = {
+        status: 'error',
+        pct: 0,
+        etaSec: null,
+        message: 'Nothing to export — add online clips to the timeline first.'
+      };
       return;
     }
 
@@ -436,7 +532,7 @@
         out: c.out,
         speed: c.speed,
         gain: c.gain,
-        muted: track?.muted ?? false,
+        muted: track?.muted ?? false
       };
     });
 
@@ -449,7 +545,8 @@
     exportCancelFlag = false;
     ui.exportJob = { status: 'running', pct: 0, etaSec: null };
     const onProgress = (pct: number, etaSec: number | null, message?: string) => {
-      if (ui.exportJob?.status === 'running') ui.exportJob = { status: 'running', pct, etaSec, message };
+      if (ui.exportJob?.status === 'running')
+        ui.exportJob = { status: 'running', pct, etaSec, message };
     };
     const shouldCancel = () => exportCancelFlag;
 
@@ -467,18 +564,24 @@
         const fastClips: FastClip[] = onlineClips.map((c) => {
           const track = doc.tracks.find((t) => t.id === c.trackId);
           return {
-            clipId: c.id, assetId: c.sourceId, trackId: c.trackId,
+            clipId: c.id,
+            assetId: c.sourceId,
+            trackId: c.trackId,
             trackKind: track?.kind ?? 'video',
-            trackStart: c.trackStart, in: c.in, out: c.out, speed: c.speed,
+            trackStart: c.trackStart,
+            in: c.in,
+            out: c.out,
+            speed: c.speed
           };
         });
         try {
           blob = await fastConcatExport({
-            clips: fastClips, files: fileStore,
+            clips: fastClips,
+            files: fileStore,
             resolution: project.settings.resolution,
             format: project.settings.format,
             onProgress: (pct, eta) => onProgress(pct, eta, 'Fast remux — no re-encode'),
-            shouldCancel,
+            shouldCancel
           });
           usedFast = true;
         } catch (err) {
@@ -500,7 +603,8 @@
       // the export never hard-fails on a codec gap.
       if (!blob) {
         blob = await exportTimeline({
-          width, height,
+          width,
+          height,
           frameRate: project.settings.fps,
           quality: project.settings.quality,
           format: project.settings.format,
@@ -509,28 +613,42 @@
           files: fileStore,
           audioBuffers,
           onProgress: (pct, etaSec) => onProgress(pct, etaSec),
-          shouldCancel,
+          shouldCancel
         });
       }
 
       const ext = blob.type.includes('webm') ? 'webm' : 'mp4';
       // Name the download after the project (sanitised for the filesystem).
-      const base = (project.name || 'export').trim().replace(/[^\w.-]+/g, '_').replace(/^[_.]+|_+$/g, '') || 'export';
+      const base =
+        (project.name || 'export')
+          .trim()
+          .replace(/[^\w.-]+/g, '_')
+          .replace(/^[_.]+|_+$/g, '') || 'export';
       let note: string | undefined;
 
       // Asked for MP4 but got WebM → both the native and software H.264 paths failed.
       if (!usedFast && ext === 'webm' && project.settings.format === 'mp4') {
         const why = lastExportFailures();
-        note = 'MP4 encoding failed on this browser — exported WebM instead.' + (why ? ` (${why})` : '');
+        note =
+          'MP4 encoding failed on this browser — exported WebM instead.' + (why ? ` (${why})` : '');
       }
       // 'auto' keeps WebM (no native H.264) for speed; MP4 is one setting away.
       if (!note && !usedFast && ext === 'webm' && project.settings.format === 'auto') {
-        note = 'Exported WebM (fast). Set Format → MP4 for an H.264/AAC file'
-          + (fastSkip ? ` (Fast Remux skipped: ${fastSkip}).` : '.');
+        note =
+          'Exported WebM (fast). Set Format → MP4 for an H.264/AAC file' +
+          (fastSkip ? ` (Fast Remux skipped: ${fastSkip}).` : '.');
       }
 
       const url = URL.createObjectURL(blob);
-      ui.exportJob = { status: 'done', pct: 100, etaSec: 0, url, filename: `${base}.${ext}`, note, sizeBytes: blob.size };
+      ui.exportJob = {
+        status: 'done',
+        pct: 100,
+        etaSec: 0,
+        url,
+        filename: `${base}.${ext}`,
+        note,
+        sizeBytes: blob.size
+      };
       ui.tour.exported = true;
     } catch (err) {
       if (err instanceof ExportCanceled) {
@@ -586,7 +704,11 @@
   const SPEED_LADDER = [0.25, 0.5, 1, 1.5, 2, 4];
   function shuttle(dir: 1 | -1) {
     ui.previewMode = 'timeline';
-    if (!ui.playing) { ui.playing = true; ui.playbackRate = 1; return; }
+    if (!ui.playing) {
+      ui.playing = true;
+      ui.playbackRate = 1;
+      return;
+    }
     let idx = SPEED_LADDER.indexOf(ui.playbackRate);
     if (idx < 0) idx = SPEED_LADDER.indexOf(1);
     ui.playbackRate = SPEED_LADDER[Math.max(0, Math.min(SPEED_LADDER.length - 1, idx + dir))];
@@ -607,48 +729,75 @@
       const mod = e.metaKey || e.ctrlKey;
       if (mod && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault();
-        if (e.shiftKey) dispatch({ type: 'REDO' }); else dispatch({ type: 'UNDO' });
+        if (e.shiftKey) dispatch({ type: 'REDO' });
+        else dispatch({ type: 'UNDO' });
       } else if (mod && (e.key === 'y' || e.key === 'Y')) {
-        e.preventDefault(); dispatch({ type: 'REDO' });
-      } else if (mod && (e.key === 'd' || e.key === 'D')) {
-        e.preventDefault(); duplicateSelected();
-      } else if (e.code === 'Space') {
-        e.preventDefault(); ui.previewMode = 'timeline'; ui.playing = !ui.playing;
-      } else if (e.key === 'k' || e.key === 'K') {
-        e.preventDefault(); ui.playing = false; ui.playbackRate = 1;
-      } else if (e.key === 'l' || e.key === 'L') {
-        e.preventDefault(); shuttle(1);
-      } else if (e.key === 'j' || e.key === 'J') {
-        e.preventDefault(); shuttle(-1);
-      } else if (e.key === ',' || e.key === 'ArrowLeft') {
-        e.preventDefault(); stepFrame(e.shiftKey ? -10 : -1);
-      } else if (e.key === '.' || e.key === 'ArrowRight') {
-        e.preventDefault(); stepFrame(e.shiftKey ? 10 : 1);
-      } else if (e.key === 'Home') { e.preventDefault(); jump('start'); }
-      else if (e.key === 'End') { e.preventDefault(); jump('end'); }
-      else if (e.key === 's' || e.key === 'S') {
         e.preventDefault();
-        if (doc.selectedClipId) dispatch({ type: 'SPLIT', clipId: doc.selectedClipId, t: ui.playhead });
+        dispatch({ type: 'REDO' });
+      } else if (mod && (e.key === 'd' || e.key === 'D')) {
+        e.preventDefault();
+        duplicateSelected();
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        ui.previewMode = 'timeline';
+        ui.playing = !ui.playing;
+      } else if (e.key === 'k' || e.key === 'K') {
+        e.preventDefault();
+        ui.playing = false;
+        ui.playbackRate = 1;
+      } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
+        shuttle(1);
+      } else if (e.key === 'j' || e.key === 'J') {
+        e.preventDefault();
+        shuttle(-1);
+      } else if (e.key === ',' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stepFrame(e.shiftKey ? -10 : -1);
+      } else if (e.key === '.' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        stepFrame(e.shiftKey ? 10 : 1);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        jump('start');
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        jump('end');
+      } else if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        if (doc.selectedClipId)
+          dispatch({ type: 'SPLIT', clipId: doc.selectedClipId, t: ui.playhead });
       } else if (!mod && (e.key === 'd' || e.key === 'D')) {
-        e.preventDefault(); duplicateSelected();
+        e.preventDefault();
+        duplicateSelected();
       } else if (e.key === 'b' || e.key === 'B' || e.key === 'c' || e.key === 'C') {
-        e.preventDefault(); ui.bladeMode = !ui.bladeMode;
+        e.preventDefault();
+        ui.bladeMode = !ui.bladeMode;
       } else if (e.key === 'i' || e.key === 'I') {
-        e.preventDefault(); dispatch({ type: 'SET_IN', playhead: ui.playhead });
+        e.preventDefault();
+        dispatch({ type: 'SET_IN', playhead: ui.playhead });
       } else if (e.key === 'o' || e.key === 'O') {
-        e.preventDefault(); dispatch({ type: 'SET_OUT', playhead: ui.playhead });
+        e.preventDefault();
+        dispatch({ type: 'SET_OUT', playhead: ui.playhead });
       } else if (e.key === 'f' || e.key === 'F') {
-        e.preventDefault(); zoomTo(getFitZoom());
+        e.preventDefault();
+        zoomTo(getFitZoom());
       } else if (e.key === '+' || e.key === '=') {
-        e.preventDefault(); zoomTo(ui.zoom * 1.3);
+        e.preventDefault();
+        zoomTo(ui.zoom * 1.3);
       } else if (e.key === '-' || e.key === '_') {
-        e.preventDefault(); zoomTo(ui.zoom / 1.3);
+        e.preventDefault();
+        zoomTo(ui.zoom / 1.3);
       } else if (e.key === 'Escape') {
-        e.preventDefault(); ui.bladeMode = false; dispatch({ type: 'SELECT', id: null });
+        e.preventDefault();
+        ui.bladeMode = false;
+        dispatch({ type: 'SELECT', id: null });
       } else if (e.key === '?') {
-        e.preventDefault(); ui.shortcutsOpen = !ui.shortcutsOpen;
+        e.preventDefault();
+        ui.shortcutsOpen = !ui.shortcutsOpen;
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        e.preventDefault(); dispatch({ type: 'DELETE', leaveGap: e.altKey });
+        e.preventDefault();
+        dispatch({ type: 'DELETE', leaveGap: e.altKey });
       }
     };
     window.addEventListener('keydown', onKey);
@@ -669,7 +818,10 @@
     const startY = e.clientY;
     const startH = tlHPx;
     const move = (ev: MouseEvent) => {
-      const newH = Math.max(100, Math.min(window.innerHeight - 200, startH + (startY - ev.clientY)));
+      const newH = Math.max(
+        100,
+        Math.min(window.innerHeight - 200, startH + (startY - ev.clientY))
+      );
       tlHPx = newH;
     };
     const up = () => {
@@ -716,7 +868,7 @@
   style="--grid-cols:{gridCols};--tl-h:{tlHPx}px"
 >
   <Tooltip />
-  <LeftRail onImport={handleImport} onRebind={rebindFile} />
+  <LeftRail onImport={handleImport} onRebind={rebindFile} onAddToTimeline={handleAddToTimeline} />
   <Topbar
     onExport={openExport}
     onNewProject={handleNewProject}
@@ -743,15 +895,18 @@
       onclick={() => {
         ui.mobilePanel = 'media';
         ui.railOpen = true;
-      }}>Media</button>
+      }}>Media</button
+    >
     <button
       class="mtab"
       class:is-active={ui.mobilePanel === 'props'}
-      onclick={() => (ui.mobilePanel = 'props')}>Properties</button>
+      onclick={() => (ui.mobilePanel = 'props')}>Properties</button
+    >
     <button
       class="mtab"
       class:is-active={ui.mobilePanel === 'timeline'}
-      onclick={() => (ui.mobilePanel = 'timeline')}>Timeline</button>
+      onclick={() => (ui.mobilePanel = 'timeline')}>Timeline</button
+    >
   </nav>
 
   <!-- Horizontal divider between top and timeline -->

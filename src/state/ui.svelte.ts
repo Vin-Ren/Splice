@@ -33,9 +33,9 @@ export interface ExportJob {
   pct: number;
   etaSec: number | null;
   message?: string;
-  url?: string;       // object URL of the finished file
+  url?: string; // object URL of the finished file
   filename?: string;
-  note?: string;      // explanation shown on the done screen (e.g. why WebM not MP4)
+  note?: string; // explanation shown on the done screen (e.g. why WebM not MP4)
   sizeBytes?: number; // size of the finished file
 }
 
@@ -111,9 +111,16 @@ export const ui = $state({
   changelogSince: APP_VERSION,
   // Onboarding "you did it" flags for actions that can't be inferred from doc state
   // alone (this session only). Set at the relevant handlers; read by the guide.
-  tour: { moved: false, resized: false, exported: false, sharedFile: false, openedProjects: false, tracks: false },
+  tour: {
+    moved: false,
+    resized: false,
+    exported: false,
+    sharedFile: false,
+    openedProjects: false,
+    tracks: false
+  },
   // in-page confirm dialog (replaces native confirm())
-  confirm: null as { message: string; title: string; confirmLabel: string; danger: boolean } | null,
+  confirm: null as { message: string; title: string; confirmLabel: string; danger: boolean } | null
 });
 
 // ── in-page confirm dialog ──
@@ -121,17 +128,20 @@ let _confirmResolve: ((v: boolean) => void) | null = null;
 
 export function askConfirm(
   message: string,
-  opts: { title?: string; confirmLabel?: string; danger?: boolean } = {},
+  opts: { title?: string; confirmLabel?: string; danger?: boolean } = {}
 ): Promise<boolean> {
   // Resolve any prior pending confirm as cancelled before opening a new one.
-  if (_confirmResolve) { _confirmResolve(false); _confirmResolve = null; }
+  if (_confirmResolve) {
+    _confirmResolve(false);
+    _confirmResolve = null;
+  }
   return new Promise((resolve) => {
     _confirmResolve = resolve;
     ui.confirm = {
       message,
       title: opts.title ?? 'Confirm',
       confirmLabel: opts.confirmLabel ?? 'OK',
-      danger: opts.danger ?? false,
+      danger: opts.danger ?? false
     };
   });
 }
@@ -179,9 +189,17 @@ export function getPreviewFrame(): PreviewFrame {
   const videoTracks = doc.tracks.filter((t) => t.kind !== 'audio');
   for (const t of videoTracks) {
     const c = doc.clips.find(
-      (cl: Clip) => cl.trackId === t.id && ui.playhead >= cl.trackStart && ui.playhead < cl.trackStart + clipDur(cl)
+      (cl: Clip) =>
+        cl.trackId === t.id &&
+        ui.playhead >= cl.trackStart &&
+        ui.playhead < cl.trackStart + clipDur(cl)
     );
-    if (c) return { source: 'timeline', asset: assets.find((x: Asset) => x.id === c.sourceId) ?? null, clip: c };
+    if (c)
+      return {
+        source: 'timeline',
+        asset: assets.find((x: Asset) => x.id === c.sourceId) ?? null,
+        clip: c
+      };
   }
   return { source: 'timeline', asset: null };
 }
@@ -205,7 +223,9 @@ export function fit() {
 
 export function flash(id: string) {
   ui.flashId = id;
-  setTimeout(() => { if (ui.flashId === id) ui.flashId = null; }, 380);
+  setTimeout(() => {
+    if (ui.flashId === id) ui.flashId = null;
+  }, 380);
 }
 
 // Open the changelog. `since` flags entries newer than that version as NEW; omit it

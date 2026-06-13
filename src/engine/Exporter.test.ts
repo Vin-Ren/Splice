@@ -5,8 +5,18 @@ import type { ExportClip } from './Exporter.js';
 // Build a video ExportClip with sensible defaults (only timing fields matter here).
 function clip(over: Partial<ExportClip>): ExportClip {
   return {
-    clipId: 'c', assetId: 'a', kind: 'video', trackKind: 'video', trackIndex: 0,
-    trackStart: 0, in: 0, out: 1, speed: 1, gain: 1, muted: false, ...over,
+    clipId: 'c',
+    assetId: 'a',
+    kind: 'video',
+    trackKind: 'video',
+    trackIndex: 0,
+    trackStart: 0,
+    in: 0,
+    out: 1,
+    speed: 1,
+    gain: 1,
+    muted: false,
+    ...over
   };
 }
 
@@ -24,15 +34,50 @@ function oldActiveFrames(c: ExportClip, frameDur: number, totalFrames: number): 
 describe('planVideoClips', () => {
   const cases: { name: string; clip: ExportClip; fps: number; totalFrames: number }[] = [
     { name: 'whole timeline', clip: clip({ in: 0, out: 10 }), fps: 30, totalFrames: 300 },
-    { name: 'offset start', clip: clip({ trackStart: 2, in: 0, out: 3 }), fps: 30, totalFrames: 300 },
-    { name: 'trimmed in-point', clip: clip({ trackStart: 1, in: 1.5, out: 4 }), fps: 30, totalFrames: 300 },
-    { name: '2x speed', clip: clip({ trackStart: 0.5, in: 0, out: 8, speed: 2 }), fps: 30, totalFrames: 300 },
-    { name: '0.5x slow-mo', clip: clip({ trackStart: 0, in: 2, out: 4, speed: 0.5 }), fps: 24, totalFrames: 300 },
-    { name: 'fractional fps 23.976', clip: clip({ trackStart: 1.234, in: 0.1, out: 5 }), fps: 24000 / 1001, totalFrames: 200 },
+    {
+      name: 'offset start',
+      clip: clip({ trackStart: 2, in: 0, out: 3 }),
+      fps: 30,
+      totalFrames: 300
+    },
+    {
+      name: 'trimmed in-point',
+      clip: clip({ trackStart: 1, in: 1.5, out: 4 }),
+      fps: 30,
+      totalFrames: 300
+    },
+    {
+      name: '2x speed',
+      clip: clip({ trackStart: 0.5, in: 0, out: 8, speed: 2 }),
+      fps: 30,
+      totalFrames: 300
+    },
+    {
+      name: '0.5x slow-mo',
+      clip: clip({ trackStart: 0, in: 2, out: 4, speed: 0.5 }),
+      fps: 24,
+      totalFrames: 300
+    },
+    {
+      name: 'fractional fps 23.976',
+      clip: clip({ trackStart: 1.234, in: 0.1, out: 5 }),
+      fps: 24000 / 1001,
+      totalFrames: 200
+    },
     { name: 'fps 25', clip: clip({ trackStart: 0.04, in: 0, out: 2 }), fps: 25, totalFrames: 100 },
     { name: 'fps 60', clip: clip({ trackStart: 0, in: 0, out: 1 }), fps: 60, totalFrames: 120 },
-    { name: 'extends past end (clamped)', clip: clip({ trackStart: 8, in: 0, out: 10 }), fps: 30, totalFrames: 300 },
-    { name: 'sub-frame duration (likely none)', clip: clip({ trackStart: 0.51, in: 0, out: 0.01 }), fps: 30, totalFrames: 60 },
+    {
+      name: 'extends past end (clamped)',
+      clip: clip({ trackStart: 8, in: 0, out: 10 }),
+      fps: 30,
+      totalFrames: 300
+    },
+    {
+      name: 'sub-frame duration (likely none)',
+      clip: clip({ trackStart: 0.51, in: 0, out: 0.01 }),
+      fps: 30,
+      totalFrames: 60
+    }
   ];
 
   for (const { name, clip: c, fps, totalFrames } of cases) {

@@ -2,6 +2,9 @@ node_modules/
 dist/
 reference/
 Prompt.md
+.env
+.env.*
+!.env.example
 
 # Claude's auto-memory lives in ~/.claude/projects/.../memory; this is a stale local copy
 memory/

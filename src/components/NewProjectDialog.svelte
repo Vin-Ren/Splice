@@ -35,7 +35,10 @@
     try {
       const text = await file.text();
       const err = importProjectJSON(text);
-      if (err) { importError = err; return; }
+      if (err) {
+        importError = err;
+        return;
+      }
       onCreated?.();
       close();
     } catch {
@@ -47,7 +50,13 @@
 {#if ui.newProjectOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div class="shortcuts-overlay" onclick={close} role="presentation">
-    <div class="shortcuts-dialog export-dialog" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
+    <div
+      class="shortcuts-dialog export-dialog"
+      onclick={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+    >
       <div class="shortcuts-head">
         <span class="mono-caps">New Project</span>
         <button class="btn btn--icon" onclick={close}>✕</button>
@@ -55,7 +64,9 @@
 
       <div class="export-body">
         {#if hasWork}
-          <div class="np-note mono">Your current project stays saved and can be reopened from the project menu.</div>
+          <div class="np-note mono">
+            Your current project stays saved and can be reopened from the project menu.
+          </div>
         {/if}
 
         <div class="np-choices">
@@ -67,7 +78,9 @@
           <button class="np-choice" onclick={pickFile}>
             <span class="np-icon">⬆</span>
             <span class="np-choice-title mono-caps">Import .splice</span>
-            <span class="np-choice-sub">Open a saved project file. Re-import its media folder to relink clips.</span>
+            <span class="np-choice-sub"
+              >Open a saved project file. Re-import its media folder to relink clips.</span
+            >
           </button>
         </div>
 
@@ -86,21 +99,67 @@
 {/if}
 
 <style>
-  .export-dialog { width: min(460px, 92vw); }
-  .export-body { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
-  .np-note { font-size: 10px; line-height: 1.5; color: var(--muted); }
-  .np-choices { display: flex; gap: 12px; }
-  .np-choice {
-    flex: 1 1 0; display: flex; flex-direction: column; gap: 6px; text-align: left;
-    padding: 16px 14px; cursor: pointer;
-    border: 2px solid var(--ink); background: var(--surface); color: var(--ink);
-    border-radius: 0; box-shadow: 3px 3px 0 var(--ink);
-    transition: transform .08s, box-shadow .08s, background .08s;
+  .export-dialog {
+    width: min(460px, 92vw);
   }
-  .np-choice:hover { background: var(--hover); transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--ink); }
-  .np-choice:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
-  .np-icon { font-size: 22px; line-height: 1; }
-  .np-choice-title { font-size: 11px; letter-spacing: .06em; }
-  .np-choice-sub { font-size: 10px; line-height: 1.5; color: var(--muted); }
-  .np-error { font-size: 10px; line-height: 1.5; color: var(--danger); }
+  .export-body {
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .np-note {
+    font-size: 10px;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  .np-choices {
+    display: flex;
+    gap: 12px;
+  }
+  .np-choice {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    text-align: left;
+    padding: 16px 14px;
+    cursor: pointer;
+    border: 2px solid var(--ink);
+    background: var(--surface);
+    color: var(--ink);
+    border-radius: 0;
+    box-shadow: 3px 3px 0 var(--ink);
+    transition:
+      transform 0.08s,
+      box-shadow 0.08s,
+      background 0.08s;
+  }
+  .np-choice:hover {
+    background: var(--hover);
+    transform: translate(-1px, -1px);
+    box-shadow: 4px 4px 0 var(--ink);
+  }
+  .np-choice:active {
+    transform: translate(2px, 2px);
+    box-shadow: 1px 1px 0 var(--ink);
+  }
+  .np-icon {
+    font-size: 22px;
+    line-height: 1;
+  }
+  .np-choice-title {
+    font-size: 11px;
+    letter-spacing: 0.06em;
+  }
+  .np-choice-sub {
+    font-size: 10px;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  .np-error {
+    font-size: 10px;
+    line-height: 1.5;
+    color: var(--danger);
+  }
 </style>
