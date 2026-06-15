@@ -69,23 +69,6 @@
     if (ui.exportJob?.status === 'running') return; // already exporting
     onExport?.();
   }
-
-  function cycleTheme() {
-    const next = ui.theme === 'system' ? 'dark' : ui.theme === 'dark' ? 'light' : 'system';
-    ui.theme = next;
-    localStorage.setItem('splice_theme', next);
-    applyTheme(next);
-  }
-
-  function applyTheme(t: string) {
-    if (t === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
-    else if (t === 'light') document.documentElement.setAttribute('data-theme', 'light');
-    else document.documentElement.removeAttribute('data-theme');
-  }
-
-  const themeLabel = $derived(
-    ui.theme === 'system' ? 'SYS' : ui.theme === 'dark' ? 'DARK' : 'LIGHT'
-  );
 </script>
 
 <header class="topbar">
@@ -149,9 +132,6 @@
   </div>
   <div class="topbar-actions">
     <div class="topbar-group">
-      <button class="btn btn--mono" data-tip="Start a new project" onclick={() => onNewProject?.()}
-        >+ NEW</button
-      >
       <button
         class="btn btn--icon"
         data-tip="Project settings"
@@ -173,12 +153,7 @@
         data-tip="Redo ( ⌘⇧Z )">↷ REDO</button
       >
     </div>
-    <span class="tb-div"></span>
-    <button
-      class="btn btn--icon"
-      data-tip="Toggle theme (system / dark / light)"
-      onclick={cycleTheme}>☽ {themeLabel}</button
-    >
+    <span class="tb-div mobile-hide"></span>
     <button
       class="btn btn--icon mobile-hide"
       data-tip="Keyboard shortcuts ( ? )"

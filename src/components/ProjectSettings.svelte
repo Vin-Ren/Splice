@@ -40,6 +40,19 @@
   ];
   const fpsOptions = [24, 25, 30, 60];
 
+  function cycleTheme() {
+    const next = ui.theme === 'system' ? 'dark' : ui.theme === 'dark' ? 'light' : 'system';
+    ui.theme = next;
+    localStorage.setItem('splice_theme', next);
+    if (next === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+    else if (next === 'light') document.documentElement.setAttribute('data-theme', 'light');
+    else document.documentElement.removeAttribute('data-theme');
+  }
+
+  const themeLabel = $derived(
+    ui.theme === 'system' ? 'SYS' : ui.theme === 'dark' ? 'DARK' : 'LIGHT'
+  );
+
   function close() {
     ui.projectSettingsOpen = false;
   }
@@ -158,6 +171,12 @@
             spellcheck="false"
           />
         </label>
+
+        <div class="ps-section mono">APPEARANCE</div>
+        <div class="ps-prop">
+          <span class="export-label mono">THEME</span>
+          <button class="btn btn--mono" onclick={cycleTheme}>{themeLabel}</button>
+        </div>
 
         <div class="ps-section mono">RENDER / EXPORT DEFAULTS</div>
 
