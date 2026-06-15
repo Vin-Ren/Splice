@@ -2084,23 +2084,38 @@ body {
     display: none;
   }
 
-  /* topbar wraps rather than overflowing; non-essential actions hide */
+  /* topbar: single tight row on mobile */
   .topbar {
-    flex-wrap: wrap;
-    height: auto;
-    min-height: 38px;
-    padding: 0 10px;
-    gap: 4px 8px;
+    flex-wrap: nowrap;
+    min-height: 44px;
+    padding: 0 8px;
+    gap: 0 4px;
+  }
+  .topbar-brand {
+    font-size: 12px;
+    flex-shrink: 0;
   }
   .topbar-actions {
-    flex-wrap: wrap;
-    gap: 4px;
+    flex-wrap: nowrap;
+    gap: 2px;
+    flex-shrink: 0;
   }
   .topbar-project-wrap {
-    margin-left: 8px;
+    margin-left: 4px;
+    flex-shrink: 1;
+    min-width: 0;
   }
   .topbar-project {
-    max-width: 42vw;
+    max-width: 36vw;
+    padding: 4px 5px;
+    font-size: 11px;
+  }
+  .topbar .btn {
+    padding: 4px 7px;
+    font-size: 10px;
+  }
+  .tb-div {
+    margin: 0 1px;
   }
   .mobile-hide {
     display: none !important;
