@@ -168,8 +168,9 @@
   }
 
   // ── Move (and cross-track drag) ───────────────────────────────────────────────
-  function onClipDown(e: MouseEvent) {
+  function onClipDown(e: PointerEvent) {
     if (e.button !== 0) return;
+    if (!e.isPrimary) return; // ignore non-primary touch points (multi-touch)
     e.stopPropagation();
     if (ui.bladeMode) {
       onSplit(clip.id, xToTime(e.clientX));
@@ -196,9 +197,13 @@
     let begun = false;
     let lastDesired = origStart;
     let targetTrackId = origTrackId;
+    // Touch needs a larger movement threshold to distinguish tap from drag.
+    const threshold = e.pointerType === 'touch' ? 10 : 2;
+    const pid = e.pointerId;
 
-    const move = (ev: MouseEvent) => {
-      if (!begun && (Math.abs(ev.clientX - startX) > 2 || Math.abs(ev.clientY - startY) > 4)) {
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      if (!begun && (Math.abs(ev.clientX - startX) > threshold || Math.abs(ev.clientY - startY) > threshold * 2)) {
         begun = true;
         onBeginDrag();
       }
@@ -245,17 +250,18 @@
       onMove(clip.id, placed);
     };
 
-    const up = () => {
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
       if (begun) {
         if (targetTrackId !== origTrackId) onMoveToTrack(clip.id, targetTrackId, lastDesired);
         onCrossTrackHint(null);
       }
       onSnapHint(null);
-      window.removeEventListener('mousemove', move);
-      window.removeEventListener('mouseup', up);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
     };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   }
 
   function scrollLeft(): number {
@@ -264,8 +270,9 @@
   }
 
   // ── Trim (drag a clip edge) ───────────────────────────────────────────────────
-  function onTrimDown(e: MouseEvent, edge: 'l' | 'r') {
+  function onTrimDown(e: PointerEvent, edge: 'l' | 'r') {
     if (e.button !== 0 || ui.bladeMode) return;
+    if (!e.isPrimary) return;
     e.stopPropagation();
     onSelect(clip.id);
 
@@ -275,6 +282,7 @@
       origStart = clip.trackStart;
     const origDur = clipDur(clip);
     const rightEdge = origStart + origDur;
+    const pid = e.pointerId;
 
     // Neighbor bounds on this lane: can't trim past an adjacent clip.
     let leftBound = 0,
@@ -288,7 +296,8 @@
 
     onTrimStart();
 
-    const move = (ev: MouseEvent) => {
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
       const t = applySnap(xToTime(ev.clientX), ev.altKey);
 
       if (edge === 'l') {
@@ -316,14 +325,15 @@
       }
     };
 
-    const up = () => {
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
       onSnapHint(null);
       onTrimEnd();
-      window.removeEventListener('mousemove', move);
-      window.removeEventListener('mouseup', up);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
     };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   }
 
   function onClipCtx(e: MouseEvent) {
@@ -347,7 +357,7 @@
     ? ' is-selected'
     : ''}{clip.id === ui.flashId ? ' clip--enter' : ''}{isMissing ? ' clip--missing' : ''}"
   style="left:{left}px; width:{w}px; {isAud ? '' : `background:${posterColor(clip.sourceId)}`}"
-  onmousedown={onClipDown}
+  onpointerdown={onClipDown}
   oncontextmenu={onClipCtx}
   title={asset ? asset.name : clip.sourceId}
 >
@@ -391,7 +401,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="clip-trim clip-trim--l"
-      onmousedown={(e) => onTrimDown(e, 'l')}
+      onpointerdown={(e) => onTrimDown(e, 'l')}
       data-tip={isImg ? 'Drag to change duration' : 'Drag to trim the head'}
     >
       <span class="clip-trim-bar"></span>
@@ -399,7 +409,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="clip-trim clip-trim--r"
-      onmousedown={(e) => onTrimDown(e, 'r')}
+      onpointerdown={(e) => onTrimDown(e, 'r')}
       data-tip={isImg ? 'Drag to change duration' : 'Drag to trim the tail'}
     >
       <span class="clip-trim-bar"></span>

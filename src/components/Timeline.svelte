@@ -129,6 +129,41 @@
     return () => ro.disconnect();
   });
 
+  // ── Pinch-to-zoom on touch ──────────────────────────────────────────────────
+  onMount(() => {
+    const el = scrollRef;
+    if (!el) return;
+    let pinchRef: { dist: number; zoom: number } | null = null;
+
+    function touchDist(a: Touch, b: Touch) {
+      return Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
+    }
+    function onTouchStart(e: TouchEvent) {
+      if (e.touches.length === 2) {
+        pinchRef = { dist: touchDist(e.touches[0], e.touches[1]), zoom: ui.zoom };
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        anchorRef = { time: xToTime(midX), clientX: midX };
+      }
+    }
+    function onTouchMove(e: TouchEvent) {
+      if (e.touches.length !== 2 || !pinchRef) return;
+      e.preventDefault();
+      const d = touchDist(e.touches[0], e.touches[1]);
+      zoomTo(pinchRef.zoom * (d / pinchRef.dist));
+    }
+    function onTouchEnd() {
+      pinchRef = null;
+    }
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd);
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+    };
+  });
+
   onMount(() => {
     const el = scrollRef;
     if (!el) return;
@@ -202,18 +237,23 @@
     zoomTo(newZoom);
   }
 
-  function startSeek(e: MouseEvent) {
+  function startSeek(e: PointerEvent) {
     if (e.button !== 0) return;
+    if (!e.isPrimary) return;
     ui.scrubbing = true; // suspend the playback clock so the drag isn't overwritten
     seek(xToTime(e.clientX));
-    const move = (ev: MouseEvent) => seek(xToTime(ev.clientX));
-    const up = () => {
-      ui.scrubbing = false; // release → playback re-cues from the drop point (App.svelte)
-      window.removeEventListener('mousemove', move);
-      window.removeEventListener('mouseup', up);
+    const pid = e.pointerId;
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId === pid) seek(xToTime(ev.clientX));
     };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      ui.scrubbing = false; // release → playback re-cues from the drop point (App.svelte)
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   }
 
   function laneTargets(trackId: string, excludeId?: string): number[] {
@@ -279,7 +319,7 @@
     };
     let begun = false;
 
-    const move = (ev: MouseEvent) => {
+    const move = (ev: PointerEvent) => {
       if (!begun && (Math.abs(ev.clientX - clientX) > 2 || Math.abs(ev.clientY - clientY) > 4)) {
         begun = true;
         dispatch({ type: 'BEGIN' });
@@ -289,14 +329,14 @@
       groupMove(ev.clientX - clientX, ev.clientY);
     };
     const up = () => {
-      window.removeEventListener('mousemove', move);
-      window.removeEventListener('mouseup', up);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
       // A click without a drag collapses the multi-selection to just this clip.
       if (!begun) dispatch({ type: 'SELECT', id: clipId });
       groupDrag = null;
     };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   }
 
   function groupMove(dx: number, clientY: number) {
@@ -362,20 +402,25 @@
       .map((c: Clip) => c.id);
   }
 
-  // Empty-lane mousedown: drag = marquee select, click = seek + clear selection.
-  function startLaneSelect(e: MouseEvent) {
+  // Empty-lane pointerdown: drag = marquee select (mouse only), click/tap = seek + clear selection.
+  function startLaneSelect(e: PointerEvent) {
     if (e.button !== 0) return;
+    if (!e.isPrimary) return;
     const startX = e.clientX,
       startY = e.clientY;
     const origin = contentXY(startX, startY);
     const additive = e.shiftKey || e.metaKey || e.ctrlKey;
     const base = additive ? doc.selectedClipIds.slice() : [];
     let dragged = false;
+    const pid = e.pointerId;
+    // Marquee selection is mouse-only; on touch, any move just seeks.
+    const isTouch = e.pointerType === 'touch';
 
-    const move = (ev: MouseEvent) => {
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
       if (!dragged && (Math.abs(ev.clientX - startX) > 3 || Math.abs(ev.clientY - startY) > 3))
         dragged = true;
-      if (!dragged) return;
+      if (!dragged || isTouch) return;
       const cur = contentXY(ev.clientX, ev.clientY);
       marquee = { x0: origin.x, y0: origin.y, x1: cur.x, y1: cur.y };
       const ids = clipsInRect(
@@ -387,17 +432,18 @@
       dispatch({ type: 'SELECT', ids: additive ? Array.from(new Set([...base, ...ids])) : ids });
       if (ids.length) ui.lastFocused = 'clip';
     };
-    const up = () => {
-      window.removeEventListener('mousemove', move);
-      window.removeEventListener('mouseup', up);
-      if (!dragged) {
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      if (!dragged || isTouch) {
         seek(xToTime(startX));
         if (!additive) dispatch({ type: 'SELECT', id: null });
       }
       marquee = null;
     };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   }
 
   function handleSplit(clipId: string, t: number) {
@@ -617,14 +663,14 @@
         onclick={() => dispatch({ type: 'DELETE', leaveGap: false })}
         data-tip="Delete clip — ripple ( Del ) · Alt: leave gap">DELETE</button
       >
-      <span class="tl-div"></span>
+      <span class="tl-div mobile-hide"></span>
       <button
-        class="btn btn--mono"
+        class="btn btn--mono mobile-hide"
         onclick={() => addTrack('video')}
         data-tip="Add a new video track">+ VIDEO TRACK</button
       >
       <button
-        class="btn btn--mono"
+        class="btn btn--mono mobile-hide"
         onclick={() => addTrack('audio')}
         data-tip="Add a new audio track">+ AUDIO TRACK</button
       >
@@ -636,7 +682,7 @@
         disabled={ui.zoom <= zoomMin}
         data-tip="Zoom out ( − )">−</button
       >
-      <span class="zoom-meter mono">▭▭▭</span>
+      <span class="zoom-meter mono mobile-hide">▭▭▭</span>
       <button
         class="btn btn--icon"
         onclick={() => zoomAtPlayhead(ui.zoom * 1.3)}
@@ -671,7 +717,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="tl-ruler-row" bind:this={rulerRowRef}>
           <div class="tl-gutter-corner"></div>
-          <div class="tl-ruler" style="height:{RULER_H}px" onmousedown={startSeek}>
+          <div class="tl-ruler" style="height:{RULER_H}px" onpointerdown={startSeek}>
             {#each ticks() as t (t)}
               <div class="tick" style="left:{t * ui.zoom}px">
                 <span class="tick-label mono">{formatRuler(t)}</span>
@@ -738,7 +784,7 @@
                 class="tl-lane{track.muted ? ' is-muted' : ''}{crossTrackHint?.trackId === track.id
                   ? ' is-cross-target'
                   : ''}"
-                onmousedown={startLaneSelect}
+                onpointerdown={startLaneSelect}
                 ondragover={(e) => onLaneDragOver(e, track.id, track.kind)}
                 ondragleave={onLaneDragLeave}
                 ondrop={(e) => onLaneDrop(e, track.id, track.kind)}
@@ -820,7 +866,7 @@
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class="playhead-grip"
-            onmousedown={(e) => {
+            onpointerdown={(e) => {
               e.stopPropagation();
               startSeek(e);
             }}

@@ -464,10 +464,10 @@
     for (const f of files) importFile(f);
   }
 
-  // Tap-to-add from the media bin (mobile/touch — no drag onto the timeline). Appends
-  // the asset to a matching track, flashes the new clip, and reveals it on the timeline.
+  // Tap-to-add from the media bin. Places at the current playhead position so the user
+  // has direct control over where the clip lands; switches to the timeline tab on mobile.
   function handleAddToTimeline(asset: Asset) {
-    const id = addAssetToTimeline(asset);
+    const id = addAssetToTimeline(asset, ui.playhead);
     if (!id) return;
     flash(id);
     ui.previewMode = 'timeline';
@@ -908,6 +908,38 @@
       onclick={() => (ui.mobilePanel = 'timeline')}>Timeline</button
     >
   </nav>
+
+  <!-- Mobile clip action bar: quick actions shown when a clip is selected (hidden on desktop). -->
+  {#if doc.selectedClipId}
+    <div class="mobile-clip-bar" role="toolbar" aria-label="Clip actions">
+      <button
+        class="mcb-btn"
+        onclick={() => {
+          if (doc.selectedClipId)
+            dispatch({ type: 'SPLIT', clipId: doc.selectedClipId, t: ui.playhead });
+        }}>Split</button
+      >
+      <button
+        class="mcb-btn"
+        onclick={() => {
+          if (!doc.selectedClipId) return;
+          const newId = `c${Date.now()}`;
+          dispatch({ type: 'DUPLICATE', id: newId, clipId: doc.selectedClipId });
+          flash(newId);
+        }}>Dup</button
+      >
+      <button
+        class="mcb-btn mcb-btn--danger"
+        onclick={() => dispatch({ type: 'DELETE', leaveGap: false })}>Del</button
+      >
+      <button
+        class="mcb-btn"
+        onclick={() => {
+          ui.mobilePanel = 'props';
+        }}>Props</button
+      >
+    </div>
+  {/if}
 
   <!-- Horizontal divider between top and timeline -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

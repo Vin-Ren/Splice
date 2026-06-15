@@ -1304,6 +1304,7 @@ body {
   user-select: none;
   display: flex;
   align-items: flex-start;
+  touch-action: none;
 }
 .clip:hover {
   filter: brightness(0.96);
@@ -2022,6 +2023,11 @@ body {
   display: none;
 }
 
+/* ── Mobile clip action bar — hidden on desktop, shown when a clip is selected ── */
+.mobile-clip-bar {
+  display: none;
+}
+
 /* ============================================================
    RESPONSIVE — mobile editor (≤768px): fixed preview on top, a tab
    bar switches the lower region between media / properties / timeline.
@@ -2164,6 +2170,57 @@ body {
     opacity: 1;
   }
 
+  /* Mobile clip action bar: quick actions when a clip is selected */
+  .mobile-clip-bar {
+    display: flex;
+    flex: 0 0 auto;
+    order: 3;
+    background: var(--ink);
+    border-bottom: 2px solid var(--bg);
+  }
+  .mcb-btn {
+    flex: 1;
+    appearance: none;
+    background: transparent;
+    border: 0;
+    border-right: 1px solid var(--bg);
+    color: var(--bg);
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 10px 4px;
+    cursor: pointer;
+    line-height: 1;
+  }
+  .mcb-btn:last-child {
+    border-right: 0;
+  }
+  .mcb-btn:active {
+    opacity: 0.65;
+  }
+  .mcb-btn--danger {
+    color: var(--danger);
+  }
+
+  /* Larger trim handles for touch — extend the hit area without changing the visual bar */
+  .clip-trim {
+    width: 22px;
+  }
+  .clip-trim--l {
+    left: -8px;
+  }
+  .clip-trim--r {
+    right: -8px;
+  }
+  /* Trim bars always visible on mobile — no hover needed */
+  .clip-trim-bar {
+    opacity: 0.6;
+  }
+  .clip.is-selected .clip-trim-bar {
+    opacity: 1;
+  }
+
   /* media bin: vertical list (it now owns the whole lower region) */
   .rail {
     border-bottom: 0;
@@ -2181,6 +2238,9 @@ body {
 
   .props {
     border-bottom: 0;
+  }
+  .props-title {
+    padding: 7px 14px;
   }
   .timeline {
     min-height: 0;

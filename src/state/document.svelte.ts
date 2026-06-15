@@ -733,18 +733,20 @@ export const canRedo = {
 // on touch/mobile, where dragging from the bin onto a lane isn't available. Drops the
 // clip just after the last clip on the first track of a matching kind, or creates one.
 // Returns the new clip id (to flash it) or null if the asset can't be placed.
-export function addAssetToTimeline(asset: Asset): string | null {
+export function addAssetToTimeline(asset: Asset, t?: number): string | null {
   if (!asset || asset.missing) return null;
   const kind: 'video' | 'audio' = asset.kind === 'audio' ? 'audio' : 'video';
   const newId = `c${Date.now()}`;
-  const track = hist.present.tracks.find((t) => t.kind === kind);
+  const track = hist.present.tracks.find((tk) => tk.kind === kind);
   if (track) {
-    const end = hist.present.clips
-      .filter((c) => c.trackId === track.id)
-      .reduce((m, c) => Math.max(m, c.trackStart + clipDur(c)), 0);
-    dispatch({ type: 'DROP', id: newId, asset, t: end, trackId: track.id });
+    const targetT =
+      t ??
+      hist.present.clips
+        .filter((c) => c.trackId === track.id)
+        .reduce((m, c) => Math.max(m, c.trackStart + clipDur(c)), 0);
+    dispatch({ type: 'DROP', id: newId, asset, t: targetT, trackId: track.id });
   } else {
-    dispatch({ type: 'CREATE_TRACK_AND_DROP', id: newId, asset, t: 0, kind });
+    dispatch({ type: 'CREATE_TRACK_AND_DROP', id: newId, asset, t: t ?? 0, kind });
   }
   return newId;
 }
