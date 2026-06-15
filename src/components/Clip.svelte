@@ -10,6 +10,7 @@
     type Interval
   } from '../utils/helpers.js';
   import { ui, openMenu } from '../state/ui.svelte.js';
+  import { longpress } from '../utils/longpress.js';
   import { getWaveform, getThumbnails, isGenerating } from '../engine/visuals.svelte.js';
 
   interface Props {
@@ -203,7 +204,10 @@
 
     const move = (ev: PointerEvent) => {
       if (ev.pointerId !== pid) return;
-      if (!begun && (Math.abs(ev.clientX - startX) > threshold || Math.abs(ev.clientY - startY) > threshold * 2)) {
+      if (
+        !begun &&
+        (Math.abs(ev.clientX - startX) > threshold || Math.abs(ev.clientY - startY) > threshold * 2)
+      ) {
         begun = true;
         onBeginDrag();
       }
@@ -336,18 +340,23 @@
     window.addEventListener('pointerup', up);
   }
 
-  function onClipCtx(e: MouseEvent) {
-    e.preventDefault();
-    e.stopPropagation();
+  // Coordinate-based opener shared by right-click (desktop) and long-press (touch).
+  function openClipMenu(x: number, y: number) {
     onSelect(clip.id);
-    openMenu(e.clientX, e.clientY, [
-      { label: 'Split here', hint: '⌖', onClick: () => onSplit(clip.id, xToTime(e.clientX)) },
+    openMenu(x, y, [
+      { label: 'Split here', hint: '⌖', onClick: () => onSplit(clip.id, xToTime(x)) },
       { label: 'Split at playhead', hint: 'S', onClick: () => onSplit(clip.id, ui.playhead) },
       { label: 'Duplicate', hint: 'D', onClick: () => onDuplicate(clip.id) },
       { divider: true },
       { label: 'Delete · ripple', hint: 'Del', danger: true, onClick: () => onDelete(false) },
       { label: 'Delete · leave gap', hint: '⌥Del', danger: true, onClick: () => onDelete(true) }
     ]);
+  }
+
+  function onClipCtx(e: MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    openClipMenu(e.clientX, e.clientY);
   }
 </script>
 
@@ -359,6 +368,7 @@
   style="left:{left}px; width:{w}px; {isAud ? '' : `background:${posterColor(clip.sourceId)}`}"
   onpointerdown={onClipDown}
   oncontextmenu={onClipCtx}
+  use:longpress={openClipMenu}
   title={asset ? asset.name : clip.sourceId}
 >
   {#if isAud}

@@ -77,7 +77,7 @@
 
 <section class="props panel">
   {#if focusedAsset}
-    <div class="props-title mono-caps">{focusedAsset.name}</div>
+    <div class="props-title mono-caps" title={focusedAsset.name}>{focusedAsset.name}</div>
     <div class="prop-row">
       <span class="prop-label">KIND</span>
       <div class="prop-control">
@@ -116,7 +116,7 @@
       </div>
     </div>
   {:else if clip && asset}
-    <div class="props-title mono-caps">{asset.name}</div>
+    <div class="props-title mono-caps" title={asset.name}>{asset.name}</div>
 
     {#if !isImage}
       <div class="prop-row">

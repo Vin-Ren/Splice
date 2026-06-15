@@ -4,7 +4,7 @@
 // time a user loads a version newer than the one they last saw (tracked in
 // localStorage under LAST_VERSION_KEY), then records the new version.
 
-export const APP_VERSION = '0.1.2';
+export const APP_VERSION = '0.1.3';
 
 // localStorage key holding the last version the user has been shown the changelog for.
 export const LAST_VERSION_KEY = 'splice_last_version';
@@ -19,6 +19,19 @@ export interface ChangelogEntry {
 // Most recent first — the dialog renders them in this order. Add a new entry (and bump
 // APP_VERSION) on each release; the changelog pops up for users on an older version.
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.1.3',
+    date: '2026-06-16',
+    title: 'Friendlier on phones — touch menus, landscape support & a tidier top bar',
+    changes: [
+      'Long-press a clip, a track header, or empty timeline space to open its menu — the touch equivalent of right-click, so track rename / mute / reorder / add / remove are now reachable without a mouse.',
+      'On touch, a one-finger drag along the ruler scrubs the playhead.',
+      'Landscape phones now get the mobile editor layout (they previously fell back to the cramped desktop one), with slimmed top and tab bars to reclaim vertical space.',
+      'Reworked the top bar: the Splice wordmark and current project sit on the left, with secondary actions (shortcuts, guide, report) tucked into a “⋯ More” menu.',
+      'Project Settings now scrolls on short screens instead of running off the bottom, and long asset names in Properties wrap instead of being clipped.',
+      'Shorter, clearer welcome screen, with a note that Splice is built for desktop but usable on mobile.'
+    ]
+  },
   {
     version: '0.1.2',
     date: '2026-06-10',

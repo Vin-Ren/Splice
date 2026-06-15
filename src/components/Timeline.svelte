@@ -15,6 +15,7 @@
     getDuration
   } from '../state/ui.svelte.js';
   import { clipInterval, formatRuler, type Clip, type Asset } from '../utils/helpers.js';
+  import { longpress } from '../utils/longpress.js';
   import ClipComponent from './Clip.svelte';
 
   const GUTTER_W = 98;
@@ -517,11 +518,10 @@
     }
   }
 
-  function trackMenu(e: MouseEvent, t: { id: string; name: string; muted: boolean }) {
-    e.preventDefault();
-    e.stopPropagation();
+  // Coordinate-based openers shared by right-click (desktop) and long-press (touch).
+  function openTrackMenu(x: number, y: number, t: { id: string; name: string; muted: boolean }) {
     const idx = doc.tracks.findIndex((x) => x.id === t.id);
-    openMenu(e.clientX, e.clientY, [
+    openMenu(x, y, [
       { label: 'Rename track', onClick: () => startRenameTrack(t) },
       {
         label: t.muted ? 'Unmute track' : 'Mute track',
@@ -551,16 +551,24 @@
       }
     ]);
   }
-
-  function bgMenu(e: MouseEvent) {
+  function trackMenu(e: MouseEvent, t: { id: string; name: string; muted: boolean }) {
     e.preventDefault();
-    openMenu(e.clientX, e.clientY, [
+    e.stopPropagation();
+    openTrackMenu(e.clientX, e.clientY, t);
+  }
+
+  function openBgMenu(x: number, y: number) {
+    openMenu(x, y, [
       { label: 'Add video track', onClick: () => addTrack('video') },
       { label: 'Add audio track', onClick: () => addTrack('audio') },
       { divider: true },
       { label: 'Fit to window', hint: 'F', onClick: fit },
       { label: 'Reset edit', danger: true, onClick: () => dispatch({ type: 'RESET' }) }
     ]);
+  }
+  function bgMenu(e: MouseEvent) {
+    e.preventDefault();
+    openBgMenu(e.clientX, e.clientY);
   }
 
   function onLaneDragOver(e: DragEvent, trackId: string, trackKind: string) {
@@ -712,6 +720,13 @@
         style="width:{totalW}px"
         bind:this={contentRef}
         oncontextmenu={bgMenu}
+        use:longpress={(x, y, target) => {
+          // Clips and track heads have their own long-press menus; only open the
+          // background menu when the press lands on empty timeline space.
+          const el = target as HTMLElement | null;
+          if (el?.closest('.clip') || el?.closest('.track-head')) return;
+          openBgMenu(x, y);
+        }}
       >
         <!-- sticky ruler row -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -738,6 +753,7 @@
               <div
                 class="track-head{track.muted ? ' is-muted' : ''}"
                 oncontextmenu={(e) => trackMenu(e, track)}
+                use:longpress={(x, y) => openTrackMenu(x, y, track)}
               >
                 <div class="track-head-top">
                   {#if editingTrackId === track.id}
@@ -753,7 +769,7 @@
                     <!-- svelte-ignore a11y_no_static_element_interactions -->
                     <div
                       class="track-name mono-caps"
-                      data-tip="Double-click to rename · right-click for options"
+                      data-tip="Double-click to rename · right-click or long-press for options"
                       ondblclick={() => startRenameTrack(track)}
                     >
                       {track.name}

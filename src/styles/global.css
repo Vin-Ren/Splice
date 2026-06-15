@@ -488,8 +488,17 @@ body {
   border-bottom: 2px solid var(--ink);
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+  gap: 12px;
   padding: 0 16px;
+}
+/* Lead cluster — wordmark + current project name; takes the slack on the left. */
+.topbar-lead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-right: auto;
 }
 .topbar-brand {
   font-size: 13px;
@@ -690,6 +699,56 @@ body {
   margin: 0 2px;
 }
 
+/* "More" overflow menu (shortcuts / guide / report) */
+.tb-more {
+  position: relative;
+  display: flex;
+}
+.tb-more-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1190;
+  background: transparent;
+}
+.tb-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 1200;
+  min-width: 200px;
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  gap: 2px;
+}
+.tb-more-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: transparent;
+  border: 2px solid transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  padding: 7px 9px;
+  cursor: pointer;
+}
+.tb-more-item:hover {
+  background: var(--hover);
+  border-color: var(--divider);
+}
+.tb-more-key {
+  font-size: 10px;
+  color: var(--muted);
+  background: var(--hover);
+  border: 1px solid var(--divider);
+  padding: 1px 5px;
+}
+
 /* - PANEL / PROPERTIES - */
 .panel {
   background: var(--surface);
@@ -716,9 +775,10 @@ body {
 .props-title {
   padding: 12px 14px;
   border-bottom: 2px solid var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* Long asset/object names wrap (and break mid-word if needed) instead of being
+     clipped off the edge of the panel; hover shows the full name via title=. */
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .prop-row {
   display: flex;
@@ -1164,6 +1224,9 @@ body {
 .tl-ruler {
   flex: 1 1 auto;
   position: relative;
+  /* Let a one-finger drag on the ruler scrub the playhead instead of scrolling
+     the timeline (two-finger pinch still zooms via the scroll container). */
+  touch-action: none;
 }
 
 /* - track rows - */
@@ -1597,6 +1660,12 @@ body {
 .welcome-body {
   padding: 22px 18px 18px;
 }
+.welcome-tagline {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0 0 16px;
+  color: var(--ink);
+}
 .welcome-notice {
   font-size: 11px;
   letter-spacing: 0.1em;
@@ -1604,9 +1673,19 @@ body {
   color: var(--danger);
   font-weight: 600;
 }
+.welcome-mobile {
+  font-size: 11px;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  color: var(--muted);
+  background: var(--hover);
+  border: 1px solid var(--divider);
+}
 .welcome-list {
   font-size: 11px;
-  line-height: 1;
+  line-height: 1.45;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1635,7 +1714,14 @@ body {
   padding: 14px 18px;
   border-top: 2px solid var(--ink);
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.welcome-foot-note {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
 }
 
 /* - SHORTCUTS MODAL - */
@@ -2035,10 +2121,14 @@ body {
 }
 
 /* ============================================================
-   RESPONSIVE — mobile editor (≤768px): fixed preview on top, a tab
-   bar switches the lower region between media / properties / timeline.
+   RESPONSIVE — mobile editor: fixed preview on top, a tab bar switches
+   the lower region between media / properties / timeline.
+   Triggers in portrait (≤768px wide) AND on short landscape viewports
+   (≤540px tall) — landscape phones are often wider than 768px, so the
+   height condition is what catches them and keeps them off the desktop
+   grid (whose tall fixed topbar wastes scarce vertical space).
    ============================================================ */
-@media (max-width: 768px) {
+@media (max-width: 768px), (max-height: 540px) and (orientation: landscape) {
   .app {
     display: flex;
     flex-direction: column;
@@ -2092,22 +2182,21 @@ body {
     padding: 0 8px;
     gap: 0 4px;
   }
+  /* Drop the wordmark on phones — the project name + actions need the width. */
   .topbar-brand {
-    font-size: 12px;
-    flex-shrink: 0;
+    display: none;
+  }
+  .topbar-lead {
+    min-width: 0;
+    flex-shrink: 1;
   }
   .topbar-actions {
     flex-wrap: nowrap;
     gap: 2px;
     flex-shrink: 0;
   }
-  .topbar-project-wrap {
-    margin-left: 4px;
-    flex-shrink: 1;
-    min-width: 0;
-  }
   .topbar-project {
-    max-width: 36vw;
+    max-width: 42vw;
     padding: 4px 5px;
     font-size: 11px;
   }
@@ -2298,6 +2387,34 @@ body {
     bottom: 8px;
     width: auto;
     max-height: 46vh;
+  }
+}
+
+/* ============================================================
+   LANDSCAPE PHONES (short viewports): vertical space is scarce, so
+   slim every fixed band of chrome — topbar, tab bar, clip bar and the
+   preview-resize handle — to leave more room for the editor itself.
+   ============================================================ */
+@media (max-height: 540px) and (orientation: landscape) {
+  .topbar {
+    min-height: 38px;
+  }
+  .topbar .btn {
+    padding: 3px 6px;
+  }
+  .mtab {
+    padding: 7px 6px;
+  }
+  .mobile-preview-resize {
+    height: 10px;
+  }
+  .mcb-btn {
+    padding: 7px 4px;
+  }
+  /* the preview already collapses to a thin slice via the handle; keep its
+     floor low so a user can hand most of the height to the timeline */
+  .preview-stage {
+    min-height: 56px;
   }
 }
 

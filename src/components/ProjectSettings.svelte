@@ -169,8 +169,9 @@
         {#if focusedAsset}
           <div class="ps-section mono">ASSET · {focusedAsset.kind.toUpperCase()}</div>
           <div class="ps-prop">
-            <span class="export-label mono">NAME</span><span class="ps-val mono"
-              >{focusedAsset.name}</span
+            <span class="export-label mono">NAME</span><span
+              class="ps-val mono"
+              title={focusedAsset.name}>{focusedAsset.name}</span
             >
           </div>
           {#if focusedAsset.width > 0}
@@ -214,7 +215,9 @@
             <div class="proj-item{p.id === project.id ? ' is-current' : ''}">
               <button class="proj-open" onclick={() => switchTo(p.id)} title={p.name}>
                 <span class="proj-name">{p.name}</span>
-                <span class="proj-date mono">{p.id === project.id ? 'current' : fmtDate(p.updatedAt)}</span>
+                <span class="proj-date mono"
+                  >{p.id === project.id ? 'current' : fmtDate(p.updatedAt)}</span
+                >
               </button>
               <button
                 class="proj-del"
@@ -354,6 +357,11 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+    /* The dialog is a flex column capped at 82vh; let the body take the remaining
+       height and scroll instead of overflowing past the viewport on short screens. */
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
   }
   .export-field {
     display: flex;
