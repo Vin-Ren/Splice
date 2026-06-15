@@ -895,11 +895,7 @@
 >
   <Tooltip />
   <LeftRail onImport={handleImport} onRebind={rebindFile} onAddToTimeline={handleAddToTimeline} />
-  <Topbar
-    onExport={openExport}
-    onNewProject={handleNewProject}
-    onProjectSettings={openProjectSettings}
-  />
+  <Topbar onExport={openExport} onProjectSettings={openProjectSettings} />
   <Properties />
 
   <!-- Vertical divider between props and preview -->

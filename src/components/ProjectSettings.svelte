@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ui } from '../state/ui.svelte.js';
+  import { ui, askConfirm } from '../state/ui.svelte.js';
   import {
     project,
     renameProject,
@@ -7,12 +7,60 @@
     setAssetDuration,
     exportProjectJSON,
     projectFileName,
-    importProjectJSON
+    importProjectJSON,
+    listProjects,
+    openProject,
+    deleteProject,
+    type ProjectRegistryEntry
   } from '../state/document.svelte.js';
   import type { ExportResolution } from '../state/ui.svelte.js';
 
   let fileInput = $state<HTMLInputElement>();
   let importError = $state('');
+
+  // Project management
+  let projects = $state<ProjectRegistryEntry[]>([]);
+
+  function refreshProjects() {
+    const list = listProjects();
+    if (!list.some((p) => p.id === project.id)) {
+      list.unshift({ id: project.id, name: project.name, updatedAt: Date.now() });
+    }
+    projects = list;
+  }
+
+  $effect(() => {
+    if (ui.projectSettingsOpen) refreshProjects();
+  });
+
+  function switchTo(id: string) {
+    openProject(id);
+    ui.tour.openedProjects = true;
+    ui.projectSettingsOpen = false;
+  }
+
+  async function removeProject(p: ProjectRegistryEntry) {
+    const ok = await askConfirm(
+      `Delete project "${p.name}"?\n\nThis permanently removes its timeline and asset list. Media files on disk are untouched.`,
+      { title: 'Delete project', confirmLabel: 'DELETE', danger: true }
+    );
+    if (!ok) return;
+    deleteProject(p.id);
+    refreshProjects();
+  }
+
+  function newProject() {
+    ui.projectSettingsOpen = false;
+    ui.newProjectOpen = true;
+  }
+
+  function fmtDate(ts: number): string {
+    try {
+      return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    } catch {
+      return '';
+    }
+  }
 
   // Properties of the most-recently-focused asset (shown when an asset was focused last).
   const focusedAsset = $derived(
@@ -159,6 +207,25 @@
           </label>
           <div class="ps-section mono">PROJECT</div>
         {/if}
+
+        <div class="ps-section mono">PROJECTS</div>
+        <div class="proj-list">
+          {#each projects as p (p.id)}
+            <div class="proj-item{p.id === project.id ? ' is-current' : ''}">
+              <button class="proj-open" onclick={() => switchTo(p.id)} title={p.name}>
+                <span class="proj-name">{p.name}</span>
+                <span class="proj-date mono">{p.id === project.id ? 'current' : fmtDate(p.updatedAt)}</span>
+              </button>
+              <button
+                class="proj-del"
+                data-tip="Delete project"
+                disabled={p.id === project.id && projects.length === 1}
+                onclick={() => removeProject(p)}>&#215;</button
+              >
+            </div>
+          {/each}
+        </div>
+        <button class="proj-new mono" onclick={newProject}>+ NEW PROJECT</button>
 
         <label class="export-field">
           <span class="export-label mono">PROJECT NAME</span>

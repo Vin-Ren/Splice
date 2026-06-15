@@ -1,4 +1,4 @@
-/* ── LIGHT THEME (default) ── */
+/* - LIGHT THEME (default) - */
 :root {
   --bg: #f4f2ee;
   --surface: #fff;
@@ -12,7 +12,7 @@
   --sans: 'IBM Plex Sans', system-ui, sans-serif;
 }
 
-/* ── DARK THEME ── */
+/* - DARK THEME - */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     --bg: #1a1a1a;
@@ -75,7 +75,7 @@ body {
   font-weight: 500;
 }
 
-/* ── buttons ── */
+/* - buttons - */
 .btn {
   font-family: var(--mono);
   font-size: 11px;
@@ -135,7 +135,7 @@ body {
   min-width: 48px;
 }
 
-/* ── APP GRID — rail | props | vdiv | preview, stacked with timeline ── */
+/* - APP GRID — rail | props | vdiv | preview, stacked with timeline - */
 .app {
   display: grid;
   height: 100%;
@@ -153,7 +153,7 @@ body {
   user-select: text;
 }
 
-/* ── RESIZE HANDLES ── */
+/* - RESIZE HANDLES - */
 .resize-handle--h {
   grid-area: hdiv;
   height: 8px;
@@ -199,7 +199,7 @@ body {
   border-radius: 1px;
 }
 
-/* ── LEFT RAIL ── */
+/* - LEFT RAIL - */
 .rail {
   grid-area: rail;
   background: var(--surface);
@@ -481,14 +481,14 @@ body {
   z-index: 5;
 }
 
-/* ── TOPBAR ── */
+/* - TOPBAR - */
 .topbar {
   grid-area: topbar;
   background: var(--surface);
   border-bottom: 2px solid var(--ink);
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   padding: 0 16px;
 }
 .topbar-brand {
@@ -534,7 +534,6 @@ body {
 .topbar-project-wrap {
   position: relative;
   margin-right: auto;
-  margin-left: 14px;
 }
 .topbar-project {
   display: inline-flex;
@@ -543,17 +542,19 @@ body {
   font-size: 12px;
   letter-spacing: 0.02em;
   max-width: 280px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   background: transparent;
   border: 2px solid transparent;
   color: var(--ink);
   padding: 4px 8px;
   cursor: pointer;
 }
-.topbar-project:hover,
-.topbar-project.is-open {
+.proj-name-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.topbar-project:hover {
   border-color: var(--divider);
   background: var(--hover);
 }
@@ -689,7 +690,7 @@ body {
   margin: 0 2px;
 }
 
-/* ── PANEL / PROPERTIES ── */
+/* - PANEL / PROPERTIES - */
 .panel {
   background: var(--surface);
 }
@@ -864,7 +865,7 @@ body {
   color: var(--muted);
 }
 
-/* ── PREVIEW ── */
+/* - PREVIEW - */
 .preview {
   grid-area: preview;
   background: var(--bg);
@@ -975,7 +976,7 @@ body {
   transform: translateX(-1px);
 }
 
-/* ── AUDIO METER ── */
+/* - AUDIO METER - */
 .audio-meter {
   flex: 0 0 48px;
   display: flex;
@@ -1078,7 +1079,7 @@ body {
   white-space: nowrap;
 }
 
-/* ── TIMELINE ── */
+/* - TIMELINE - */
 .timeline {
   grid-area: timeline;
   background: var(--surface);
@@ -1136,7 +1137,7 @@ body {
   box-sizing: border-box;
 }
 
-/* ── sticky ruler row ── */
+/* - sticky ruler row - */
 .tl-ruler-row {
   position: sticky;
   top: 0;
@@ -1165,7 +1166,7 @@ body {
   position: relative;
 }
 
-/* ── track rows ── */
+/* - track rows - */
 .tl-tracks {
   display: flex;
   flex-direction: column;
@@ -1359,7 +1360,7 @@ body {
   pointer-events: none;
 }
 
-/* ── clip trim handles (drag in/out) ── */
+/* - clip trim handles (drag in/out) - */
 .clip-trim {
   position: absolute;
   top: 0;
@@ -1405,7 +1406,7 @@ body {
   display: none;
 }
 
-/* ── snap guide (shown while a snap is engaged) ── */
+/* - snap guide (shown while a snap is engaged) - */
 .snap-guide {
   position: absolute;
   top: 0;
@@ -1454,7 +1455,7 @@ body {
   cursor: ew-resize;
 }
 
-/* ── TOOLTIP ── */
+/* - TOOLTIP - */
 .tooltip {
   position: fixed;
   z-index: 1000;
@@ -1472,7 +1473,7 @@ body {
   line-height: 1.35;
 }
 
-/* ── CONTEXT MENU ── */
+/* - CONTEXT MENU - */
 .ctxmenu {
   position: fixed;
   z-index: 1200;
@@ -1525,7 +1526,7 @@ body {
   margin: 4px 2px;
 }
 
-/* ── clip entrance (optimistic drop / duplicate) ── */
+/* - clip entrance (optimistic drop / duplicate) - */
 @keyframes clipPop {
   from {
     transform: scaleX(0.55);
@@ -1541,7 +1542,7 @@ body {
   transform-origin: left center;
 }
 
-/* ── drag insertion hint ── */
+/* - drag insertion hint - */
 .drop-hint {
   position: absolute;
   top: 0;
@@ -1561,7 +1562,7 @@ body {
   z-index: 5;
 }
 
-/* ── WELCOME DIALOG ── */
+/* - WELCOME DIALOG - */
 .welcome-overlay {
   position: fixed;
   inset: 0;
@@ -1637,7 +1638,7 @@ body {
   justify-content: flex-end;
 }
 
-/* ── SHORTCUTS MODAL ── */
+/* - SHORTCUTS MODAL - */
 .shortcuts-overlay {
   position: fixed;
   inset: 0;
@@ -1705,7 +1706,7 @@ body {
   display: inline-block;
 }
 
-/* ── ONBOARDING GUIDE ── */
+/* - ONBOARDING GUIDE - */
 .onboarding {
   position: fixed;
   right: 16px;
@@ -1805,7 +1806,7 @@ body {
   transform: scale(1.25);
 }
 
-/* ── RAIL RESIZE HANDLE ── */
+/* - RAIL RESIZE HANDLE - */
 .rail-resize-handle {
   position: absolute;
   right: -3px;
@@ -1834,7 +1835,7 @@ body {
   bottom: 10%;
 }
 
-/* ── AUDIO CLIP WAVEFORM SVG ── */
+/* - AUDIO CLIP WAVEFORM SVG - */
 .clip-wave-svg {
   position: absolute;
   left: 0;
@@ -1852,7 +1853,7 @@ body {
   opacity: 0.92;
 }
 
-/* ── VIDEO CLIP DOUBLE-HEIGHT SPLIT LAYOUT ── */
+/* - VIDEO CLIP DOUBLE-HEIGHT SPLIT LAYOUT - */
 .clip--vid-double {
   display: block;
 }
@@ -1945,7 +1946,7 @@ body {
   margin: 4px;
 }
 
-/* ── INCOMPATIBLE TRACK DROP HINT ── */
+/* - INCOMPATIBLE TRACK DROP HINT - */
 .lane-incompat-hint {
   position: absolute;
   inset: 0;
@@ -1967,7 +1968,7 @@ body {
   color: var(--muted);
 }
 
-/* ── NEW TRACK DROP ZONE ── */
+/* - NEW TRACK DROP ZONE - */
 .tl-new-track-zone-row {
   display: flex;
 }
@@ -2002,7 +2003,7 @@ body {
   background: var(--surface);
 }
 
-/* ── MISSING CLIP ── */
+/* - MISSING CLIP - */
 .clip--missing {
   opacity: 0.45;
   background: repeating-linear-gradient(
@@ -2018,17 +2019,17 @@ body {
   display: none;
 }
 
-/* ── Mobile workspace tabs — hidden on desktop, shown in the mobile layout ── */
+/* - Mobile workspace tabs — hidden on desktop, shown in the mobile layout - */
 .mobile-tabs {
   display: none;
 }
 
-/* ── Mobile clip action bar — hidden on desktop, shown when a clip is selected ── */
+/* - Mobile clip action bar — hidden on desktop, shown when a clip is selected - */
 .mobile-clip-bar {
   display: none;
 }
 
-/* ── Mobile preview resize handle — hidden on desktop ── */
+/* - Mobile preview resize handle — hidden on desktop - */
 .mobile-preview-resize {
   display: none;
 }
