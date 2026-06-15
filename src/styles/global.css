@@ -2028,6 +2028,11 @@ body {
   display: none;
 }
 
+/* ── Mobile preview resize handle — hidden on desktop ── */
+.mobile-preview-resize {
+  display: none;
+}
+
 /* ============================================================
    RESPONSIVE — mobile editor (≤768px): fixed preview on top, a tab
    bar switches the lower region between media / properties / timeline.
@@ -2083,14 +2088,13 @@ body {
   .topbar {
     flex-wrap: wrap;
     height: auto;
-    min-height: 48px;
-    padding: 6px 10px;
-    gap: 6px 8px;
-    row-gap: 6px;
+    min-height: 38px;
+    padding: 0 10px;
+    gap: 4px 8px;
   }
   .topbar-actions {
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 4px;
   }
   .topbar-project-wrap {
     margin-left: 8px;
@@ -2131,12 +2135,37 @@ body {
     color: var(--bg);
   }
 
-  /* preview takes a fixed top slice; the lower panel fills the rest */
+  /* preview takes a resizable top slice (JS-driven via --mobile-preview-h) */
   .preview-stage {
-    height: 34vh;
-    min-height: 150px;
+    height: var(--mobile-preview-h, 34vh);
+    min-height: 80px;
     padding: 10px;
   }
+
+  /* drag handle between preview and tabs */
+  .mobile-preview-resize {
+    display: block;
+    order: 2;
+    flex: 0 0 auto;
+    height: 14px;
+    background: var(--ink);
+    cursor: ns-resize;
+    touch-action: none;
+    position: relative;
+  }
+  .mobile-preview-resize::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 36px;
+    height: 3px;
+    background: var(--bg);
+    border-radius: 2px;
+    opacity: 0.5;
+  }
+
   .transport {
     padding: 8px 12px 12px;
   }

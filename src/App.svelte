@@ -257,7 +257,12 @@
     const rate = ui.playbackRate;
     if (playing && !scrubbing) {
       const audioClips = buildAudioClips();
-      untrack(() => mixer!.play(audioClips, ui.playhead, rate));
+      // Ensure the AudioContext is running before scheduling sources. On mobile the
+      // context starts suspended and only resumes on a user gesture; if we schedule
+      // sources while suspended, ctx.currentTime is frozen and the playhead never moves.
+      void mixer!.ensureRunning().then(() => {
+        untrack(() => mixer!.play(audioClips, ui.playhead, rate));
+      });
     } else {
       mixer.pause();
     }
@@ -809,6 +814,8 @@
   let tlHPx = $state(Math.round(window.innerHeight * 0.38));
   // Props width fraction — drag the vertical divider between props and preview
   let propsFrac = $state(0.4);
+  // Mobile preview height (px) — drag the handle between preview and the tab panels
+  let mobilePreviewPx = $state(Math.round(window.innerHeight * 0.34));
   let appRef: HTMLDivElement;
 
   function startResizeTimeline(e: MouseEvent) {
@@ -853,6 +860,25 @@
     window.addEventListener('mouseup', up);
   }
 
+  function startMobilePreviewResize(e: PointerEvent) {
+    if (!e.isPrimary) return;
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = mobilePreviewPx;
+    const pid = e.pointerId;
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      mobilePreviewPx = Math.max(80, Math.min(window.innerHeight * 0.72, startH + (ev.clientY - startY)));
+    };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
   const gridCols = $derived(
     ui.railOpen
       ? `${ui.railWidth}px ${propsFrac * 100}fr 8px ${(1 - propsFrac) * 100}fr`
@@ -865,7 +891,7 @@
   class="app"
   bind:this={appRef}
   data-mpanel={ui.mobilePanel}
-  style="--grid-cols:{gridCols};--tl-h:{tlHPx}px"
+  style="--grid-cols:{gridCols};--tl-h:{tlHPx}px;--mobile-preview-h:{mobilePreviewPx}px"
 >
   <Tooltip />
   <LeftRail onImport={handleImport} onRebind={rebindFile} onAddToTimeline={handleAddToTimeline} />
@@ -886,6 +912,15 @@
   ></div>
 
   <Preview />
+
+  <!-- Mobile-only preview resize handle (hidden on desktop). -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div
+    class="mobile-preview-resize"
+    role="separator"
+    aria-label="Resize preview"
+    onpointerdown={startMobilePreviewResize}
+  ></div>
 
   <!-- Mobile-only workspace switcher (hidden on desktop via CSS). -->
   <nav class="mobile-tabs" aria-label="Workspace">

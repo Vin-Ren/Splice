@@ -96,20 +96,23 @@
   }
 
   let scrubEl: HTMLDivElement;
-  function onScrubDown(e: MouseEvent) {
+  function onScrubDown(e: PointerEvent) {
     if (e.button !== 0) return;
+    if (!e.isPrimary) return;
     ui.scrubbing = true; // suspend the playback clock; audio re-cues on release
     updateScrub(e);
-    const move = (ev: MouseEvent) => updateScrub(ev);
-    const up = () => {
+    const pid = e.pointerId;
+    const move = (ev: PointerEvent) => { if (ev.pointerId === pid) updateScrub(ev); };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
       ui.scrubbing = false;
-      window.removeEventListener('mousemove', move);
-      window.removeEventListener('mouseup', up);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
     };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   }
-  function updateScrub(e: MouseEvent) {
+  function updateScrub(e: PointerEvent) {
     if (!scrubEl) return;
     const r = scrubEl.getBoundingClientRect();
     const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
@@ -245,7 +248,7 @@
         onclick={togglePlay}
         data-tip="Play / Pause ( Space )"
       >
-        {ui.playing ? '⏸' : '▶'}
+        {ui.playing ? '||' : '▶'}
       </button>
       <button
         class="btn btn--glyph"
@@ -287,7 +290,7 @@
       aria-valuenow={ui.playhead}
       tabindex="0"
       bind:this={scrubEl}
-      onmousedown={onScrubDown}
+      onpointerdown={onScrubDown}
     >
       <div class="scrub-track"></div>
       <div
