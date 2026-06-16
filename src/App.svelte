@@ -722,7 +722,7 @@
     ui.exportJob = null;
   }
 
-  function handleNewProject() {
+  function _handleNewProject() {
     ui.newProjectOpen = true;
   }
 
