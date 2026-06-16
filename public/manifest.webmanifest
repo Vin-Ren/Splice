@@ -1,0 +1,24 @@
+{
+  "name": "Splice",
+  "short_name": "Splice",
+  "description": "Trim, split and arrange video clips on a timeline, then export.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    { "src": "/favicon.png", "type": "image/png", "sizes": "64x64" }
+  ],
+  "url_handlers": [
+    {
+      "origin": "https://splice.vinren.id"
+    }
+  ],
+  "launch_handler": {
+    "client_mode": ["navigate-existing", "auto"]
+  }
+}
