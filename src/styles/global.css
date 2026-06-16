@@ -1921,6 +1921,17 @@ body {
   bottom: 10%;
 }
 
+/* - IMAGE CLIP PREVIEW - */
+.clip-img-strip {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0.82;
+  pointer-events: none;
+}
+
 /* - AUDIO CLIP WAVEFORM SVG - */
 .clip-wave-svg {
   position: absolute;

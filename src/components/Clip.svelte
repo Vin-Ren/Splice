@@ -189,7 +189,6 @@
       return;
     }
     onSelect(clip.id);
-    const startX = e.clientX;
     const startY = e.clientY;
     const origStart = clip.trackStart;
     const origTrackId = clip.trackId;
@@ -201,35 +200,28 @@
     // Touch needs a larger movement threshold to distinguish tap from drag.
     const threshold = e.pointerType === 'touch' ? 10 : 2;
     const pid = e.pointerId;
+    // Grab offset in timeline-time space so position stays correct through auto-scroll.
+    const grabOffset = xToTime(e.clientX) - origStart;
 
-    const move = (ev: PointerEvent) => {
-      if (ev.pointerId !== pid) return;
-      if (
-        !begun &&
-        (Math.abs(ev.clientX - startX) > threshold || Math.abs(ev.clientY - startY) > threshold * 2)
-      ) {
-        begun = true;
-        onBeginDrag();
-      }
-      if (!begun) return;
+    // ── Edge-scroll state ──
+    // When the pointer reaches near the left/right edge of the scroll container
+    // during a drag, auto-scroll continues even if the finger stops moving.
+    const EDGE_ZONE = 60;
+    const EDGE_SPEED = 7;
+    let edgeDir = 0;
+    let edgeRafId = 0;
+    let lastClientX = e.clientX;
+    let lastAltKey = false;
 
-      // Cross-track detection — only retarget onto a kind-compatible track. Hovering
-      // an incompatible lane (audio→video, or video/image→audio) keeps the clip on its
-      // own track and shows no drop hint.
-      const overTrackId = yToTrackId(ev.clientY);
-      const ok = !!overTrackId && canDropTrack(overTrackId);
-      targetTrackId = ok ? overTrackId! : origTrackId;
-      if (ok && overTrackId !== origTrackId) {
-        onCrossTrackHint({ trackId: overTrackId!, px: Math.max(0, ev.clientX - scrollLeft()) });
-      } else {
-        onCrossTrackHint(null);
-      }
+    function getScrollEl(): HTMLElement | null {
+      return document.querySelector('.tl-scroll');
+    }
 
-      const dt = (ev.clientX - startX) / ui.zoom;
-      let desired = Math.max(0, origStart + dt);
+    function applyDragMove(clientX: number, altKey: boolean) {
+      let desired = Math.max(0, xToTime(clientX) - grabOffset);
 
       // Snap either the leading or trailing edge, whichever is closer (Alt bypasses)
-      if (!ev.altKey) {
+      if (!altKey) {
         const sL = snapValue(desired, targets, ui.zoom);
         const sR = snapValue(desired + dur, targets, ui.zoom);
         if (
@@ -252,10 +244,68 @@
       const placed = clampToGap(desired, dur, others);
       lastDesired = placed;
       onMove(clip.id, placed);
+    }
+
+    function edgeScrollStep() {
+      if (edgeDir === 0) { edgeRafId = 0; return; }
+      const sc = getScrollEl();
+      if (sc) {
+        sc.scrollLeft += edgeDir * EDGE_SPEED;
+        applyDragMove(lastClientX, lastAltKey);
+      }
+      edgeRafId = requestAnimationFrame(edgeScrollStep);
+    }
+
+    function updateEdge(clientX: number) {
+      const sc = getScrollEl();
+      if (!sc) { edgeDir = 0; return; }
+      const rect = sc.getBoundingClientRect();
+      const prev = edgeDir;
+      if (clientX < rect.left + EDGE_ZONE) edgeDir = -1;
+      else if (clientX > rect.right - EDGE_ZONE) edgeDir = 1;
+      else edgeDir = 0;
+      if (prev === 0 && edgeDir !== 0 && !edgeRafId) edgeScrollStep();
+    }
+
+    function stopEdge() {
+      edgeDir = 0;
+      if (edgeRafId) { cancelAnimationFrame(edgeRafId); edgeRafId = 0; }
+    }
+
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      if (
+        !begun &&
+        (Math.abs(ev.clientX - e.clientX) > threshold ||
+          Math.abs(ev.clientY - startY) > threshold * 2)
+      ) {
+        begun = true;
+        onBeginDrag();
+      }
+      if (!begun) return;
+
+      lastClientX = ev.clientX;
+      lastAltKey = ev.altKey;
+
+      // Cross-track detection — only retarget onto a kind-compatible track. Hovering
+      // an incompatible lane (audio→video, or video/image→audio) keeps the clip on its
+      // own track and shows no drop hint.
+      const overTrackId = yToTrackId(ev.clientY);
+      const ok = !!overTrackId && canDropTrack(overTrackId);
+      targetTrackId = ok ? overTrackId! : origTrackId;
+      if (ok && overTrackId !== origTrackId) {
+        onCrossTrackHint({ trackId: overTrackId!, px: Math.max(0, ev.clientX - scrollLeft()) });
+      } else {
+        onCrossTrackHint(null);
+      }
+
+      updateEdge(ev.clientX);
+      applyDragMove(ev.clientX, ev.altKey);
     };
 
     const up = (ev: PointerEvent) => {
       if (ev.pointerId !== pid) return;
+      stopEdge();
       if (begun) {
         if (targetTrackId !== origTrackId) onMoveToTrack(clip.id, targetTrackId, lastDesired);
         onCrossTrackHint(null);
@@ -375,6 +425,13 @@
     <svg class="clip-wave-svg" viewBox={waveViewBox} preserveAspectRatio="none" aria-hidden="true">
       <path d={wavePath} />
     </svg>
+  {/if}
+  {#if isImg && asset?.objectUrl}
+    <div
+      class="clip-img-strip"
+      style="background-image:url({asset.objectUrl})"
+      aria-hidden="true"
+    ></div>
   {/if}
   {#if isVid}
     <div class="clip-vid-top">
