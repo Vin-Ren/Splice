@@ -82,6 +82,9 @@
 
   function thumbStyle(asset: Asset) {
     if (asset.kind === 'audio') return '';
+    if (asset.kind === 'image' && asset.objectUrl) {
+      return `background-image:url('${asset.objectUrl}');background-size:cover;background-position:center`;
+    }
     return `background:${posterColor(asset.id)}`;
   }
 
