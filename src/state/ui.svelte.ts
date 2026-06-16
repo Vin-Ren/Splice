@@ -95,6 +95,10 @@ export const ui = $state({
   // export job (null = idle / dialog closed). Render settings now live per-project
   // in the document store (project.settings).
   exportJob: null as ExportJob | null,
+  // Human-readable progress log for the current/last export — a running narrative
+  // (stage transitions, fast-remux vs re-encode, milestones, result) shown in the
+  // export dialog so a long render isn't an opaque progress bar. Reset per export.
+  exportLog: [] as string[],
   // project settings dialog visibility
   projectSettingsOpen: false,
   // "report an issue" dialog visibility

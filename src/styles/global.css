@@ -2186,9 +2186,12 @@ body {
   .topbar-brand {
     display: none;
   }
+  /* Lead takes the slack and truncates; actions never shrink, so the project name
+     ellipsises into whatever space is left instead of overrunning undo/redo. */
   .topbar-lead {
     min-width: 0;
-    flex-shrink: 1;
+    flex: 1 1 auto;
+    overflow: hidden;
   }
   .topbar-actions {
     flex-wrap: nowrap;
@@ -2196,13 +2199,19 @@ body {
     flex-shrink: 0;
   }
   .topbar-project {
-    max-width: 42vw;
+    max-width: 100%;
+    min-width: 0;
     padding: 4px 5px;
     font-size: 11px;
   }
   .topbar .btn {
     padding: 4px 7px;
     font-size: 10px;
+  }
+  /* Undo/redo collapse to their glyphs — the labels are the first thing to go when
+     width is tight (the symbols + tooltips still convey the action). */
+  .topbar-actions .btn-label {
+    display: none;
   }
   .tb-div {
     margin: 0 1px;
@@ -2391,11 +2400,59 @@ body {
 }
 
 /* ============================================================
-   LANDSCAPE PHONES (short viewports): vertical space is scarce, so
-   slim every fixed band of chrome — topbar, tab bar, clip bar and the
-   preview-resize handle — to leave more room for the editor itself.
+   LANDSCAPE PHONES (short viewports): height is the scarce resource and
+   width is abundant, so we abandon the portrait vertical stack entirely and
+   lay the editor out in TWO COLUMNS — a full-height preview on the left, and
+   the active workspace panel (timeline / media / props) on the right. The
+   topbar, tab bar and clip bar become thin rows stacked above the panel in
+   the right column, so chrome eats from the PANEL's height, never the
+   preview's. This overrides the flex stack inherited from the shared mobile
+   query above.
    ============================================================ */
 @media (max-height: 540px) and (orientation: landscape) {
+  .app {
+    display: grid;
+    grid-template-columns: minmax(240px, var(--ls-preview, 44%)) minmax(0, 1fr);
+    grid-template-rows: auto auto auto 1fr; /* topbar / tabs / clipbar / panel */
+    grid-template-areas:
+      'preview topbar'
+      'preview tabs'
+      'preview clipbar'
+      'preview panel';
+  }
+  .preview {
+    grid-area: preview;
+    border-right: 2px solid var(--ink);
+    border-bottom: 0;
+  }
+  .topbar {
+    grid-area: topbar;
+  }
+  .mobile-tabs {
+    grid-area: tabs;
+  }
+  .mobile-clip-bar {
+    grid-area: clipbar;
+  }
+  /* All three lower panels share the one panel cell; the data-mpanel rules in
+     the shared mobile query hide the two that aren't active. */
+  .rail,
+  .props,
+  .timeline {
+    grid-area: panel;
+    min-height: 0;
+  }
+  /* Preview fills its column instead of the portrait fixed slice; its drag
+     handle is meaningless when the split is horizontal. */
+  .preview-stage {
+    height: auto;
+    min-height: 0;
+  }
+  .mobile-preview-resize {
+    display: none;
+  }
+
+  /* Slim the remaining chrome to claw back vertical space. */
   .topbar {
     min-height: 38px;
   }
@@ -2405,16 +2462,16 @@ body {
   .mtab {
     padding: 7px 6px;
   }
-  .mobile-preview-resize {
-    height: 10px;
-  }
   .mcb-btn {
     padding: 7px 4px;
   }
-  /* the preview already collapses to a thin slice via the handle; keep its
-     floor low so a user can hand most of the height to the timeline */
-  .preview-stage {
-    min-height: 56px;
+
+  /* Dialogs: on a ~360px-tall screen the 82/90vh caps leave a cramped scroll
+     area, so let them use almost the whole height. The bodies already scroll
+     (flex:1 + overflow-y:auto), so taller just means less scrolling. */
+  .shortcuts-dialog,
+  .welcome-dialog {
+    max-height: 94dvh;
   }
 }
 

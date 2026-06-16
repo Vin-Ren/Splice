@@ -358,10 +358,12 @@
     flex-direction: column;
     gap: 12px;
     /* The dialog is a flex column capped at 82vh; let the body take the remaining
-       height and scroll instead of overflowing past the viewport on short screens. */
+       height and scroll VERTICALLY instead of overflowing past the viewport on short
+       screens. overflow-x stays hidden — content fits the width, never sideways-scrolls
+       (setting only overflow-y:auto would let the browser compute overflow-x to auto). */
     flex: 1 1 auto;
     min-height: 0;
-    overflow-y: auto;
+    overflow: hidden auto;
   }
   .export-field {
     display: flex;
@@ -406,6 +408,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     max-width: 240px;
+    /* allow the value to shrink (and ellipsise) within a narrow row instead of
+       forcing the row wider than the dialog */
+    min-width: 0;
   }
   .ps-res {
     display: flex;
@@ -438,5 +443,37 @@
     justify-content: flex-end;
     gap: 8px;
     margin-top: 4px;
+  }
+
+  /* Narrow viewports: a label + fixed-width control can't share one row inside a
+     ~330px dialog, so stack each field (label above a full-width control) and let
+     paired controls wrap to fit instead of being clipped. */
+  @media (max-width: 480px) {
+    .export-field {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
+    }
+    .export-select {
+      min-width: 0;
+      width: 100%;
+    }
+    .ps-res {
+      flex-wrap: wrap;
+    }
+    .ps-res .export-select {
+      min-width: 0;
+      flex: 1 1 140px;
+      width: auto;
+    }
+    .ps-file-row {
+      flex-wrap: wrap;
+    }
+    .ps-file-row .btn {
+      flex: 1 1 140px;
+    }
+    .export-actions {
+      flex-wrap: wrap;
+    }
   }
 </style>

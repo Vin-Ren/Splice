@@ -61,13 +61,13 @@
         class="btn btn--icon"
         disabled={!canUndo.value}
         onclick={() => dispatch({ type: 'UNDO' })}
-        data-tip="Undo ( ⌘Z )">&#8630; UNDO</button
+        data-tip="Undo ( ⌘Z )">&#8630;&nbsp;<span class="btn-label">UNDO</span></button
       >
       <button
         class="btn btn--icon"
         disabled={!canRedo.value}
         onclick={() => dispatch({ type: 'REDO' })}
-        data-tip="Redo ( ⌘⇧Z )">&#8631; REDO</button
+        data-tip="Redo ( ⌘⇧Z )">&#8631;&nbsp;<span class="btn-label">REDO</span></button
       >
     </div>
     <span class="tb-div"></span>

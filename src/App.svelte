@@ -482,6 +482,12 @@
   // ── Export (main thread — see engine/Exporter.ts) ──
   let exportCancelFlag = false;
 
+  // Append a timestamped line to the export log shown in the dialog.
+  function logExport(msg: string) {
+    const t = new Date().toLocaleTimeString([], { hour12: false });
+    ui.exportLog.push(`${t}  ${msg}`);
+  }
+
   // EXPORT button opens the dialog in its settings step; the user picks options then starts.
   function openExport() {
     if (ui.exportJob?.status === 'running') return;
@@ -549,9 +555,27 @@
 
     exportCancelFlag = false;
     ui.exportJob = { status: 'running', pct: 0, etaSec: null };
+    ui.exportLog = [];
+    logExport(
+      `Export started · ${project.settings.format.toUpperCase()} · ${width}×${height} · ${onlineClips.length} clip(s)`
+    );
+
+    // Throttle the per-frame progress into the log: one line per ~20% step plus any
+    // stage message change, so the log narrates without flooding.
+    let lastBucket = -1;
+    let lastMsg = '';
     const onProgress = (pct: number, etaSec: number | null, message?: string) => {
       if (ui.exportJob?.status === 'running')
         ui.exportJob = { status: 'running', pct, etaSec, message };
+      if (message && message !== lastMsg) {
+        lastMsg = message;
+        logExport(message);
+      }
+      const bucket = Math.floor(pct / 20);
+      if (pct > 0 && pct < 100 && bucket > lastBucket) {
+        lastBucket = bucket;
+        logExport(`${pct}%${etaSec != null ? ` · ~${Math.ceil(etaSec)}s left` : ''}`);
+      }
     };
     const shouldCancel = () => exportCancelFlag;
 
@@ -566,6 +590,7 @@
       // Analysis happens once inside fastConcatExport; ineligibility throws a typed
       // error we catch to fall back silently to the re-encoder.
       if (project.settings.fastConcat) {
+        logExport('Trying ⚡ Fast Remux (stream copy, no re-encode)…');
         const fastClips: FastClip[] = onlineClips.map((c) => {
           const track = doc.tracks.find((t) => t.id === c.trackId);
           return {
@@ -589,14 +614,17 @@
             shouldCancel
           });
           usedFast = true;
+          logExport('Fast Remux succeeded — lossless, no re-encode.');
         } catch (err) {
           if (err instanceof ExportCanceled) throw err;
           if (err instanceof FastConcatIneligible) {
             fastSkip = err.reason;
             console.log('[Export] fast remux not eligible —', err.reason);
+            logExport(`Fast Remux skipped: ${err.reason}`);
           } else {
             fastSkip = 'fast remux failed';
             console.warn('[Export] fast remux errored, falling back to re-encode', err);
+            logExport('Fast Remux failed — falling back to re-encode.');
           }
         }
       }
@@ -607,6 +635,9 @@
       // 'auto' without native AVC. It self-falls-back to WebM if an MP4 path errors, so
       // the export never hard-fails on a codec gap.
       if (!blob) {
+        logExport(
+          `Re-encoding ${width}×${height} @ ${project.settings.fps}fps (${project.settings.quality})…`
+        );
         blob = await exportTimeline({
           width,
           height,
@@ -645,6 +676,9 @@
       }
 
       const url = URL.createObjectURL(blob);
+      const sizeMB = (blob.size / 1_000_000).toFixed(1);
+      logExport(`✓ Complete · ${base}.${ext} · ${sizeMB} MB`);
+      if (note) logExport(`⚠ ${note}`);
       ui.exportJob = {
         status: 'done',
         pct: 100,
@@ -657,9 +691,11 @@
       ui.tour.exported = true;
     } catch (err) {
       if (err instanceof ExportCanceled) {
+        logExport('Export canceled.');
         ui.exportJob = { status: 'canceled', pct: 0, etaSec: null };
       } else {
         console.error('[Export]', err);
+        logExport(`✗ Failed: ${String(err)}`);
         ui.exportJob = { status: 'error', pct: 0, etaSec: null, message: String(err) };
       }
     }

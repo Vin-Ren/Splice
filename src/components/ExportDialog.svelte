@@ -33,6 +33,14 @@
     onClose
   }: { onStart: () => void; onCancel: () => void; onClose: () => void } = $props();
 
+  // Keep the log scrolled to the newest line as it grows.
+  let logEl: HTMLDivElement | undefined = $state();
+  $effect(() => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- registers the dep
+    ui.exportLog.length;
+    if (logEl) logEl.scrollTop = logEl.scrollHeight;
+  });
+
   const resolutions: { value: ExportResolution; label: string }[] = [
     { value: 'source', label: 'Source' },
     { value: '480p', label: '480p' },
@@ -182,6 +190,19 @@
             <button class="btn btn--mono" onclick={onClose}>CLOSE</button>
           </div>
         {/if}
+
+        <!-- Progress log — a running narrative of the export stages so a long render
+             isn't an opaque bar. Shown once the export has started. -->
+        {#if ui.exportLog.length && ui.exportJob.status !== 'setup'}
+          <div class="export-log-wrap">
+            <div class="export-log-label mono">LOG</div>
+            <div class="export-log mono" bind:this={logEl}>
+              {#each ui.exportLog as line}
+                <div class="export-log-line">{line}</div>
+              {/each}
+            </div>
+          </div>
+        {/if}
       </div>
     </div>
   </div>
@@ -196,6 +217,13 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+    /* The dialog is a flex column capped at 82vh; let the body take the remaining
+       height and scroll VERTICALLY instead of overflowing past the viewport on short
+       screens (e.g. landscape phones). overflow-x stays hidden so it fits the width and
+       never sideways-scrolls. Mirrors ProjectSettings' body. */
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden auto;
   }
   .export-form {
     display: flex;
@@ -284,5 +312,67 @@
     justify-content: flex-end;
     gap: 8px;
     margin-top: 4px;
+  }
+
+  .export-log-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 4px;
+  }
+  .export-log-label {
+    font-size: 9px;
+    letter-spacing: 0.14em;
+    color: var(--muted);
+  }
+  .export-log {
+    max-height: 140px;
+    overflow: hidden auto;
+    background: var(--bg);
+    border: 2px solid var(--ink);
+    padding: 8px 10px;
+    font-size: 10px;
+    line-height: 1.6;
+    color: var(--muted);
+    overscroll-behavior: contain;
+  }
+  .export-log-line {
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .export-log-line:last-child {
+    color: var(--ink);
+  }
+
+  /* Narrow viewports: a label + fixed-width select can't share one row inside a
+     ~330px dialog, so stack each field (label above a full-width control) and let
+     the wrapped controls fit the width instead of being clipped. */
+  @media (max-width: 480px) {
+    .export-field {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
+    }
+    /* the checkbox stays inline next to its label */
+    .export-field--check {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .export-select {
+      min-width: 0;
+      width: 100%;
+    }
+    .export-res {
+      flex-wrap: wrap;
+    }
+    .export-res .export-select {
+      min-width: 0;
+      flex: 1 1 140px;
+      width: auto;
+    }
+    .export-actions {
+      flex-wrap: wrap;
+    }
   }
 </style>
