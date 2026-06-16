@@ -913,7 +913,10 @@
     const pid = e.pointerId;
     const move = (ev: PointerEvent) => {
       if (ev.pointerId !== pid) return;
-      mobilePreviewPx = Math.max(80, Math.min(window.innerHeight * 0.72, startH + (ev.clientY - startY)));
+      mobilePreviewPx = Math.max(
+        80,
+        Math.min(window.innerHeight * 0.72, startH + (ev.clientY - startY))
+      );
     };
     const up = (ev: PointerEvent) => {
       if (ev.pointerId !== pid) return;
@@ -939,7 +942,12 @@
   style="--grid-cols:{gridCols};--tl-h:{tlHPx}px;--mobile-preview-h:{mobilePreviewPx}px"
 >
   <Tooltip />
-  <LeftRail onImport={handleImport} onRebind={rebindFile} onAddToTimeline={handleAddToTimeline} onAddToNewTrack={handleAddToNewTrack} />
+  <LeftRail
+    onImport={handleImport}
+    onRebind={rebindFile}
+    onAddToTimeline={handleAddToTimeline}
+    onAddToNewTrack={handleAddToNewTrack}
+  />
   <Topbar onExport={openExport} onProjectSettings={openProjectSettings} />
   <Properties />
 

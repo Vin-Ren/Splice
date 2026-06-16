@@ -102,7 +102,9 @@
     ui.scrubbing = true; // suspend the playback clock; audio re-cues on release
     updateScrub(e);
     const pid = e.pointerId;
-    const move = (ev: PointerEvent) => { if (ev.pointerId === pid) updateScrub(ev); };
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId === pid) updateScrub(ev);
+    };
     const up = (ev: PointerEvent) => {
       if (ev.pointerId !== pid) return;
       ui.scrubbing = false;

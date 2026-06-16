@@ -247,7 +247,10 @@
     }
 
     function edgeScrollStep() {
-      if (edgeDir === 0) { edgeRafId = 0; return; }
+      if (edgeDir === 0) {
+        edgeRafId = 0;
+        return;
+      }
       const sc = getScrollEl();
       if (sc) {
         sc.scrollLeft += edgeDir * EDGE_SPEED;
@@ -258,7 +261,10 @@
 
     function updateEdge(clientX: number) {
       const sc = getScrollEl();
-      if (!sc) { edgeDir = 0; return; }
+      if (!sc) {
+        edgeDir = 0;
+        return;
+      }
       const rect = sc.getBoundingClientRect();
       const prev = edgeDir;
       if (clientX < rect.left + EDGE_ZONE) edgeDir = -1;
@@ -269,7 +275,10 @@
 
     function stopEdge() {
       edgeDir = 0;
-      if (edgeRafId) { cancelAnimationFrame(edgeRafId); edgeRafId = 0; }
+      if (edgeRafId) {
+        cancelAnimationFrame(edgeRafId);
+        edgeRafId = 0;
+      }
     }
 
     const move = (ev: PointerEvent) => {
