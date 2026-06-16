@@ -1,17 +1,21 @@
 <script lang="ts">
   import { assets, removeAsset, clearAssets } from '../state/document.svelte.js';
-  import { ui, askConfirm } from '../state/ui.svelte.js';
+  import { ui, askConfirm, openMenu } from '../state/ui.svelte.js';
   import { posterColor, formatTC } from '../utils/helpers.js';
   import type { Asset } from '../utils/helpers.js';
+  import { longpress } from '../utils/longpress.js';
+  import { getThumbnails } from '../engine/visuals.svelte.js';
 
   let {
     onImport,
     onRebind,
-    onAddToTimeline
+    onAddToTimeline,
+    onAddToNewTrack
   }: {
     onImport: (files: File[]) => void;
     onRebind?: (assetId: string, file: File) => void;
     onAddToTimeline?: (asset: Asset) => void;
+    onAddToNewTrack?: (asset: Asset, kind: 'video' | 'audio') => void;
   } = $props();
 
   let fileInput: HTMLInputElement;
@@ -85,7 +89,30 @@
     if (asset.kind === 'image' && asset.objectUrl) {
       return `background-image:url('${asset.objectUrl}');background-size:cover;background-position:center`;
     }
+    if (asset.kind === 'video') {
+      const strip = getThumbnails(asset.id);
+      if (strip && strip.length > 0) {
+        return `background-image:url('${strip[0].url}');background-size:cover;background-position:center`;
+      }
+    }
     return `background:${posterColor(asset.id)}`;
+  }
+
+  function openAssetMenu(x: number, y: number, asset: Asset) {
+    const kind: 'video' | 'audio' = asset.kind === 'audio' ? 'audio' : 'video';
+    openMenu(x, y, [
+      { label: 'Add to timeline', onClick: () => onAddToTimeline?.(asset) },
+      {
+        label: `Add to new ${kind} track`,
+        onClick: () => onAddToNewTrack?.(asset, kind)
+      },
+      { divider: true },
+      {
+        label: 'Remove asset',
+        danger: true,
+        onClick: () => removeAsset(asset.id)
+      }
+    ]);
   }
 
   function assetSub(asset: Asset): string {
@@ -190,6 +217,7 @@
             }}
             ondragstart={(e) => handleDragAsset(e, asset)}
             ondragend={handleDragEnd}
+            use:longpress={(x, y) => openAssetMenu(x, y, asset)}
             title={asset.missing || asset.unsupported
               ? `${asset.name} — re-import this file to relink`
               : asset.name}

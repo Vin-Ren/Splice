@@ -857,7 +857,17 @@
 
         <!-- new track drop zone row -->
         <div class="tl-new-track-zone-row">
-          <div class="tl-gutter-corner tl-gutter-corner--bottom"></div>
+          <div class="tl-gutter-corner tl-gutter-corner--bottom">
+            <button
+              class="tl-add-track-btn"
+              onclick={() => addTrack('video')}
+              data-tip="Add a new video track">+VID</button
+            ><button
+              class="tl-add-track-btn"
+              onclick={() => addTrack('audio')}
+              data-tip="Add a new audio track">+AUD</button
+            >
+          </div>
           <div
             class="tl-new-track-zone{newTrackHint ? ' is-hinted' : ''}"
             ondragover={onNewTrackDragOver}

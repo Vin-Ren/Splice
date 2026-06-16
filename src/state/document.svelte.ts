@@ -729,6 +729,15 @@ export const canRedo = {
   }
 };
 
+// Always create a NEW track of the given kind and drop the asset at t=0.
+// Use this when the user explicitly wants a new track rather than appending to an existing one.
+export function addAssetToNewTrack(asset: Asset, kind: 'video' | 'audio'): string | null {
+  if (!asset || asset.missing) return null;
+  const newId = `c${Date.now()}`;
+  dispatch({ type: 'CREATE_TRACK_AND_DROP', id: newId, asset, t: 0, kind });
+  return newId;
+}
+
 // Append an asset to the timeline without drag-and-drop — the tap-to-add path used
 // on touch/mobile, where dragging from the bin onto a lane isn't available. Drops the
 // clip just after the last clip on the first track of a matching kind, or creates one.

@@ -24,6 +24,7 @@
     assets,
     addAssets,
     addAssetToTimeline,
+    addAssetToNewTrack,
     project,
     projectLoad
   } from './state/document.svelte.js';
@@ -473,6 +474,14 @@
   // has direct control over where the clip lands; switches to the timeline tab on mobile.
   function handleAddToTimeline(asset: Asset) {
     const id = addAssetToTimeline(asset, ui.playhead);
+    if (!id) return;
+    flash(id);
+    ui.previewMode = 'timeline';
+    ui.mobilePanel = 'timeline';
+  }
+
+  function handleAddToNewTrack(asset: Asset, kind: 'video' | 'audio') {
+    const id = addAssetToNewTrack(asset, kind);
     if (!id) return;
     flash(id);
     ui.previewMode = 'timeline';
@@ -930,7 +939,7 @@
   style="--grid-cols:{gridCols};--tl-h:{tlHPx}px;--mobile-preview-h:{mobilePreviewPx}px"
 >
   <Tooltip />
-  <LeftRail onImport={handleImport} onRebind={rebindFile} onAddToTimeline={handleAddToTimeline} />
+  <LeftRail onImport={handleImport} onRebind={rebindFile} onAddToTimeline={handleAddToTimeline} onAddToNewTrack={handleAddToNewTrack} />
   <Topbar onExport={openExport} onProjectSettings={openProjectSettings} />
   <Properties />
 

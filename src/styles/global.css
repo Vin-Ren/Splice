@@ -1220,6 +1220,28 @@ body {
   height: 40px;
   border-bottom: 0;
   border-top: 1px dashed var(--divider);
+  display: flex;
+  align-items: stretch;
+  padding: 5px 4px;
+  gap: 3px;
+}
+.tl-add-track-btn {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  flex: 1;
+  border: 1px solid var(--divider);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+  line-height: 1;
+}
+.tl-add-track-btn:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+  background: var(--hover);
 }
 .tl-ruler {
   flex: 1 1 auto;
