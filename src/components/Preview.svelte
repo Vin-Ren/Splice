@@ -270,19 +270,19 @@
       <button
         class="btn btn--glyph"
         onclick={() => stepFrame(-1)}
-        data-tip="Step back 1 frame ( , )">◀</button
+        data-tip="Step back 1 frame ( , )">◁</button
       >
       <button
         class="btn btn--glyph btn--play{ui.playing ? ' is-active' : ''}"
         onclick={togglePlay}
         data-tip="Play / Pause ( Space )"
       >
-        {ui.playing ? '||' : '▶'}
+        {ui.playing ? '⏸' : '▶'}
       </button>
       <button
         class="btn btn--glyph"
         onclick={() => stepFrame(1)}
-        data-tip="Step forward 1 frame ( . )">▶</button
+        data-tip="Step forward 1 frame ( . )">▷</button
       >
       <button class="btn btn--glyph" onclick={() => jumpTo('end')} data-tip="Jump to end ( End )"
         >▶|</button
