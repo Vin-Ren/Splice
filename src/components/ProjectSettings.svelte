@@ -84,8 +84,21 @@
     { value: '720p', label: '720p' },
     { value: '1080p', label: '1080p' },
     { value: '1440p', label: '1440p' },
-    { value: '2160p', label: '2160p (4K)' }
+    { value: '2160p', label: '2160p (4K)' },
+    { value: 'custom', label: 'Custom W×H' }
   ];
+
+  function onCustomWidth(e: Event) {
+    const v = parseInt((e.target as HTMLInputElement).value, 10);
+    if (Number.isFinite(v) && v > 0) project.settings.customWidth = v;
+  }
+  function onCustomHeight(e: Event) {
+    const v = parseInt((e.target as HTMLInputElement).value, 10);
+    if (Number.isFinite(v) && v > 0) project.settings.customHeight = v;
+  }
+
+  // Video/image assets available as a base-resolution source
+  const videoAssets = $derived(assets.filter((a) => a.kind === 'video' || a.kind === 'image'));
   const fpsOptions = [24, 25, 30, 60];
 
   function cycleTheme() {
@@ -265,6 +278,50 @@
           </span>
         </label>
 
+        {#if project.settings.resolution === 'custom'}
+          <div class="export-field ps-custom-dims">
+            <span class="export-label mono">W × H</span>
+            <span class="ps-res">
+              <input
+                class="export-select mono ps-dim-input"
+                type="number"
+                min="2"
+                step="2"
+                value={project.settings.customWidth ?? 1920}
+                onchange={onCustomWidth}
+                data-tip="Output width in pixels (must be even)"
+              />
+              <span class="mono ps-dim-sep">×</span>
+              <input
+                class="export-select mono ps-dim-input"
+                type="number"
+                min="2"
+                step="2"
+                value={project.settings.customHeight ?? 1080}
+                onchange={onCustomHeight}
+                data-tip="Output height in pixels (must be even)"
+              />
+            </span>
+          </div>
+        {:else if videoAssets.length > 0}
+          <div class="export-field">
+            <span class="export-label mono">BASE ASSET</span>
+            <select
+              class="export-select mono"
+              value={project.settings.baseAssetId ?? ''}
+              onchange={(e) => {
+                project.settings.baseAssetId = (e.target as HTMLSelectElement).value || null;
+              }}
+              data-tip="Asset whose dimensions define the source aspect for presets"
+            >
+              <option value="">Auto (first clip)</option>
+              {#each videoAssets as a}
+                <option value={a.id}>{a.name} ({a.width}×{a.height})</option>
+              {/each}
+            </select>
+          </div>
+        {/if}
+
         <label class="export-field">
           <span class="export-label mono">FRAME RATE</span>
           <select class="export-select mono" bind:value={project.settings.fps}>
@@ -419,6 +476,19 @@
   }
   .ps-res .export-select {
     min-width: 120px;
+  }
+  .ps-dim-input {
+    min-width: 0;
+    width: 80px;
+    text-align: center;
+  }
+  .ps-dim-sep {
+    font-size: 14px;
+    color: var(--muted);
+    flex: 0 0 auto;
+  }
+  .ps-custom-dims .ps-res {
+    align-items: center;
   }
   .ps-file-row {
     display: flex;

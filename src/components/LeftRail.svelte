@@ -171,7 +171,7 @@
   <aside class="rail" ondragover={onRailDragOver} ondragleave={onRailDragLeave} ondrop={onRailDrop}>
     <div class="rail-head">
       <div class="rail-head-title">
-        <span class="mono-caps"
+        <span class="mono-caps rail-head-label"
           >Assets {#if assets.length}<span class="rail-count">{assets.length}</span>{/if}</span
         >
         <button

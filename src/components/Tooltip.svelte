@@ -2,9 +2,9 @@
   import { onMount } from 'svelte';
 
   let visible = $state(false);
-  let ready = $state(false); // becomes true once positioned, to avoid a flash at 0,0
+  let ready = $state(false);
   let text = $state('');
-  let anchorX = $state(0); // desired center x (element centre)
+  let anchorX = $state(0);
   let anchorBottom = $state(0);
   let anchorTop = $state(0);
   let left = $state(0);
@@ -12,8 +12,21 @@
   let tipEl = $state<HTMLDivElement>();
   let currentEl: Element | null = null;
 
+  // Track whether the last pointer interaction was touch — if so, suppress hover tooltips
+  // entirely (touch taps fire synthetic mouseover with no matching mouseout, causing sticks).
+  let lastPointerType = 'mouse';
+
   onMount(() => {
+    function onPointerDown(e: PointerEvent) {
+      lastPointerType = e.pointerType;
+      if (e.pointerType !== 'mouse') {
+        visible = false;
+        currentEl = null;
+      }
+    }
+
     function onOver(e: MouseEvent) {
+      if (lastPointerType !== 'mouse') return;
       const el = (e.target as HTMLElement).closest('[data-tip]') as HTMLElement | null;
       if (!el || el === currentEl) return;
       currentEl = el;
@@ -25,21 +38,30 @@
       ready = false;
       visible = true;
     }
+
     function onOut(e: MouseEvent) {
       if (!(e.target as HTMLElement).closest('[data-tip]')) return;
       currentEl = null;
       visible = false;
     }
+
+    function onScroll() {
+      visible = false;
+      currentEl = null;
+    }
+
+    document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('mouseover', onOver);
     document.addEventListener('mouseout', onOut);
+    document.addEventListener('scroll', onScroll, true);
     return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('mouseover', onOver);
       document.removeEventListener('mouseout', onOut);
+      document.removeEventListener('scroll', onScroll, true);
     };
   });
 
-  // Clamp the tooltip box inside the viewport once it's measurable. Centre on the anchor,
-  // but never let it overflow the left/right edges; flip above if it would clip the bottom.
   $effect(() => {
     if (!visible || !tipEl || !text) return;
     const m = 6;

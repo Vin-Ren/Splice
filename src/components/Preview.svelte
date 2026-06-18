@@ -130,6 +130,26 @@
 
   const modeLabel = $derived(ui.previewMode === 'asset' ? 'SOURCE' : 'PROGRAM');
 
+  let previewSection = $state<HTMLElement>();
+  let isFullscreen = $state(false);
+
+  $effect(() => {
+    const onChange = () => {
+      isFullscreen = !!document.fullscreenElement;
+    };
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  });
+
+  function toggleFullscreen() {
+    if (!previewSection) return;
+    if (!document.fullscreenElement) {
+      previewSection.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  }
+
   // Color by position on the dB scale (0..1): red near 0 dB (~-7), orange (~-17), else green.
   function meterColor(pos: number): string {
     if (pos > 0.85) return '#c0392b';
@@ -160,7 +180,7 @@
   }
 </script>
 
-<section class="preview">
+<section class="preview" bind:this={previewSection}>
   <div class="preview-stage">
     <div class="canvas-wrap">
       <canvas bind:this={canvas} class="comp-canvas" width="1280" height="720"></canvas>
@@ -169,6 +189,13 @@
       {/if}
       <div class="canvas-mode mono">{modeLabel}</div>
       <div class="canvas-tag mono">{frameLabel()}</div>
+      <button
+        class="preview-fullscreen-btn mono"
+        onclick={toggleFullscreen}
+        data-tip={isFullscreen ? 'Exit fullscreen ( F11 )' : 'Fullscreen preview ( F11 )'}
+        aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+        >{isFullscreen ? '⊡' : '⊞'}</button
+      >
     </div>
     <div class="audio-meter" aria-label="Audio level meter" aria-hidden="true">
       <div class="meter-scale mono">

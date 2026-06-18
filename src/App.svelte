@@ -507,17 +507,35 @@
   // This drives BOTH the export and the live preview canvas (encoders + the preview
   // compositor require even dimensions), so the two always match.
   function projectDimensions(): { width: number; height: number } {
-    const firstVideo = doc.clips
-      .filter((c) => !isClipMissing(c))
-      .map((c) => assets.find((a: Asset) => a.id === c.sourceId))
-      .find((a) => a && (a.kind === 'video' || a.kind === 'image') && a.width > 0);
+    const res = project.settings.resolution;
+
+    // Custom: use the explicit W×H if valid, otherwise fall back to 1920×1080.
+    if (res === 'custom') {
+      const cw = project.settings.customWidth ?? 1920;
+      const ch = project.settings.customHeight ?? 1080;
+      if (Number.isFinite(cw) && cw > 0 && Number.isFinite(ch) && ch > 0) {
+        return { width: cw - (cw % 2), height: ch - (ch % 2) };
+      }
+      return { width: 1920, height: 1080 };
+    }
+
+    // Resolve the source asset — prefer the explicit base asset, then fall back to
+    // the first online video/image clip on the timeline.
+    const baseId = project.settings.baseAssetId;
+    const baseAsset = baseId ? assets.find((a: Asset) => a.id === baseId && a.width > 0) : null;
+    const firstVideo =
+      baseAsset ??
+      doc.clips
+        .filter((c) => !isClipMissing(c))
+        .map((c) => assets.find((a: Asset) => a.id === c.sourceId))
+        .find((a) => a && (a.kind === 'video' || a.kind === 'image') && a.width > 0);
     const srcW = firstVideo?.width || 1280;
     const srcH = firstVideo?.height || 720;
-    const res = project.settings.resolution;
+
     if (res === 'source') {
       return { width: srcW - (srcW % 2), height: srcH - (srcH % 2) };
     }
-    const targetH = RESOLUTION_HEIGHTS[res];
+    const targetH = RESOLUTION_HEIGHTS[res as Exclude<typeof res, 'source' | 'custom'>];
     const w = Math.round((srcW / srcH) * targetH);
     return { width: w - (w % 2), height: targetH - (targetH % 2) };
   }
@@ -848,6 +866,13 @@
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         dispatch({ type: 'DELETE', leaveGap: e.altKey });
+      } else if (e.key === 'F11') {
+        e.preventDefault();
+        const el = document.querySelector('.preview') as HTMLElement | null;
+        if (el) {
+          if (!document.fullscreenElement) el.requestFullscreen().catch(() => {});
+          else document.exitFullscreen().catch(() => {});
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -979,25 +1004,40 @@
       onclick={() => {
         ui.mobilePanel = 'media';
         ui.railOpen = true;
-      }}>Media</button
+      }}
     >
-    <button
-      class="mtab"
-      class:is-active={ui.mobilePanel === 'props'}
-      onclick={() => (ui.mobilePanel = 'props')}>Properties</button
-    >
+      <span class="mtab-label">Media</span>
+      {#if assets.length > 0}
+        <span class="mtab-badge">{assets.length}</span>
+      {/if}
+    </button>
     <button
       class="mtab"
       class:is-active={ui.mobilePanel === 'timeline'}
-      onclick={() => (ui.mobilePanel = 'timeline')}>Timeline</button
+      onclick={() => (ui.mobilePanel = 'timeline')}
     >
+      <span class="mtab-label">Timeline</span>
+      {#if doc.clips.length > 0}
+        <span class="mtab-badge">{doc.clips.length}</span>
+      {/if}
+    </button>
+    <button
+      class="mtab"
+      class:is-active={ui.mobilePanel === 'props'}
+      onclick={() => (ui.mobilePanel = 'props')}
+    >
+      <span class="mtab-label">Properties</span>
+      {#if doc.selectedClipId != null}
+        <span class="mtab-dot"></span>
+      {/if}
+    </button>
   </nav>
 
   <!-- Mobile clip action bar: quick actions shown when a clip is selected (hidden on desktop). -->
   {#if doc.selectedClipId}
     <div class="mobile-clip-bar" role="toolbar" aria-label="Clip actions">
       <button
-        class="mcb-btn"
+        class="mcb-btn mcb-btn--primary"
         onclick={() => {
           if (doc.selectedClipId)
             dispatch({ type: 'SPLIT', clipId: doc.selectedClipId, t: ui.playhead });

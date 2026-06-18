@@ -47,8 +47,18 @@
     { value: '720p', label: '720p' },
     { value: '1080p', label: '1080p' },
     { value: '1440p', label: '1440p' },
-    { value: '2160p', label: '2160p (4K)' }
+    { value: '2160p', label: '2160p (4K)' },
+    { value: 'custom', label: 'Custom W×H' }
   ];
+
+  function onCustomWidth(e: Event) {
+    const v = parseInt((e.target as HTMLInputElement).value, 10);
+    if (Number.isFinite(v) && v > 0) project.settings.customWidth = v;
+  }
+  function onCustomHeight(e: Event) {
+    const v = parseInt((e.target as HTMLInputElement).value, 10);
+    if (Number.isFinite(v) && v > 0) project.settings.customHeight = v;
+  }
   const fpsOptions = [24, 25, 30, 60];
 
   function fmtEta(sec: number | null): string {
@@ -100,6 +110,34 @@
                 >
               </span>
             </label>
+
+            {#if project.settings.resolution === 'custom'}
+              <div class="export-field">
+                <span class="export-label mono">W × H</span>
+                <span class="export-res export-res--dims">
+                  <input
+                    class="export-select mono export-dim-input"
+                    type="number"
+                    min="2"
+                    step="2"
+                    value={project.settings.customWidth ?? 1920}
+                    onchange={onCustomWidth}
+                    data-tip="Output width in pixels (must be even)"
+                  />
+                  <span class="mono" style="color:var(--muted)">×</span>
+                  <input
+                    class="export-select mono export-dim-input"
+                    type="number"
+                    min="2"
+                    step="2"
+                    value={project.settings.customHeight ?? 1080}
+                    onchange={onCustomHeight}
+                    data-tip="Output height in pixels (must be even)"
+                  />
+                </span>
+              </div>
+            {/if}
+
             <label class="export-field">
               <span class="export-label mono">FRAME RATE</span>
               <select class="export-select mono" bind:value={project.settings.fps}>
@@ -258,6 +296,15 @@
   }
   .export-res .export-select {
     min-width: 120px;
+  }
+  .export-res--dims {
+    align-items: center;
+    gap: 6px;
+  }
+  .export-dim-input {
+    min-width: 0;
+    width: 80px;
+    text-align: center;
   }
   .export-field--check {
     cursor: pointer;

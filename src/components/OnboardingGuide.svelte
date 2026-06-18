@@ -3,13 +3,8 @@
   import { doc, assets, canRedo } from '../state/document.svelte.js';
   import type { Asset, Clip } from '../utils/helpers.js';
 
-  // `done` (optional) makes a step interactive: it lights up / auto-advances once the
-  // user actually performs the action, read live from app state. Steps without it are
-  // informational and advanced manually.
   type Step = { icon: string; title: string; text: string; keys?: string[]; done?: () => boolean };
 
-  // Baselines captured when the guide first mounts, so "you zoomed" / "you added a
-  // track" compare against the state at the start rather than absolute values.
   const z0 = ui.zoom;
 
   const isTrimmed = (c: Clip) => {
@@ -18,6 +13,7 @@
     return !!a && a.kind !== 'image' && c.out < a.duration - 0.02;
   };
 
+  // Desktop steps — keyboard-centric
   const steps: Step[] = [
     {
       icon: '📂',
@@ -113,22 +109,118 @@
     }
   ];
 
+  // Mobile steps — touch-centric, no keyboard shortcuts, no "resize dividers"
+  const mobileSteps: Step[] = [
+    {
+      icon: '📂',
+      title: 'IMPORT MEDIA',
+      text: 'Tap + IMPORT (Media tab) to pick video, audio & image files from your device.',
+      done: () => assets.length > 0
+    },
+    {
+      icon: '🎬',
+      title: 'ADD TO TIMELINE',
+      text: 'Tap + ADD on any asset, or long-press it for more options. Dropping below all lanes auto-creates a new track.',
+      done: () => doc.clips.length > 0
+    },
+    {
+      icon: '↔',
+      title: 'MOVE CLIPS',
+      text: 'Drag a clip left or right to reposition it along the timeline, or up/down onto another track. Edges snap to nearby clips.',
+      done: () => ui.tour.moved
+    },
+    {
+      icon: '✂',
+      title: 'TRIM & SPLIT',
+      text: 'Drag a clip’s left or right edge to trim it. Tap a clip to select it, then tap Split in the action bar to cut at the playhead.',
+      done: () => doc.clips.some(isTrimmed)
+    },
+    {
+      icon: '▢',
+      title: 'SELECT & EDIT',
+      text: 'Tap a clip to select it. The action bar shows Split, Dup (duplicate), Del (delete), and Props (open Properties).',
+      done: () => doc.selectedClipId != null
+    },
+    {
+      icon: '⏱',
+      title: 'SCRUB & PLAY',
+      text: 'Tap or drag the ruler to move the red playhead. Tap ▶ in the transport controls to play/pause.',
+      done: () => ui.playing || ui.playhead > 0.01
+    },
+    {
+      icon: '🔍',
+      title: 'ZOOM & PAN',
+      text: 'Pinch on the timeline to zoom in and out. Drag sideways to pan. Use + / − in the Timeline toolbar to step the zoom.',
+      done: () => Math.abs(ui.zoom - z0) > 0.01
+    },
+    {
+      icon: '🎞',
+      title: 'TRACKS',
+      text: 'Tap + in the Timeline toolbar to add video or audio tracks. Tap M to mute. Long-press a track head to rename or remove it.',
+      done: () => ui.tour.tracks
+    },
+    {
+      icon: '🎚',
+      title: 'CLIP PROPERTIES',
+      text: 'Tap a clip, then tap Props (or the Properties tab) to adjust speed, gain, and exact start / duration / end.',
+      done: () =>
+        doc.clips.some((c) => Math.abs(c.speed - 1) > 0.001 || Math.abs(c.gain - 1) > 0.001)
+    },
+    {
+      icon: '⤓',
+      title: 'EXPORT',
+      text: 'Tap ⬇ EXPORT in the top bar to render an MP4 or WebM. Set resolution & fps in ⚙ Settings.',
+      done: () => ui.tour.exported
+    },
+    {
+      icon: '🗂',
+      title: 'PROJECTS',
+      text: 'Tap the project name at the top to switch projects. Open ⚙ Settings to rename, tweak defaults, or save a .splice file.',
+      done: () => ui.tour.openedProjects
+    },
+    {
+      icon: '↩',
+      title: 'UNDO ANYTHING',
+      text: 'Tap ↩ / ↪ in the top bar to undo or redo. Your edits survive a page reload — nothing is lost.',
+      done: () => canRedo.value
+    }
+  ];
+
+  // Mirror the mobile CSS breakpoint
+  const mq =
+    typeof window !== 'undefined'
+      ? window.matchMedia('(max-width: 768px), (max-height: 540px) and (orientation: landscape)')
+      : null;
+  let isMobile = $state(mq?.matches ?? false);
+  $effect(() => {
+    if (!mq) return;
+    const handler = (e: MediaQueryListEvent) => {
+      isMobile = e.matches;
+    };
+    mq.addEventListener('change', handler);
+    return () => mq.removeEventListener('change', handler);
+  });
+
+  const activeSteps = $derived(isMobile ? mobileSteps : steps);
+
   let step = $state(0);
 
-  const isLast = $derived(step === steps.length - 1);
-  const progress = $derived(((step + 1) / steps.length) * 100);
+  // Clamp step when switching between desktop/mobile step sets
+  $effect(() => {
+    if (step >= activeSteps.length) step = activeSteps.length - 1;
+  });
 
-  // Live set of completed step indices (recomputes as app state changes).
-  const completed = $derived(new Set(steps.flatMap((s, i) => (s.done?.() ? [i] : []))));
+  const isLast = $derived(step === activeSteps.length - 1);
+  const progress = $derived(((step + 1) / activeSteps.length) * 100);
+
+  const completed = $derived(new Set(activeSteps.flatMap((s, i) => (s.done?.() ? [i] : []))));
   const curDone = $derived(completed.has(step));
   const doneCount = $derived(completed.size);
 
-  // Steps already complete the moment they're first shown shouldn't auto-advance
-  // (e.g. reopening the guide on an existing project) — only ones completed live do.
   const doneOnArrival = new Set<number>();
   const autoAdvanced = new Set<number>();
   function recordArrival(i: number) {
-    if (steps[i].done?.()) doneOnArrival.add(i);
+    if (activeSteps[i].done?.()) doneOnArrival.add(i);
   }
   recordArrival(0);
 
@@ -143,19 +235,17 @@
   }
 
   function next() {
-    if (step < steps.length - 1) goTo(step + 1);
+    if (step < activeSteps.length - 1) goTo(step + 1);
     else dismiss();
   }
   function prev() {
     if (step > 0) goTo(step - 1);
   }
 
-  // Gentle auto-advance: when the active step is completed live, move on after a beat
-  // so the user sees the ✓ confirmation first.
   $effect(() => {
     const i = step;
-    if (!steps[i].done || !completed.has(i)) return;
-    if (doneOnArrival.has(i) || autoAdvanced.has(i) || i >= steps.length - 1) return;
+    if (!activeSteps[i].done || !completed.has(i)) return;
+    if (doneOnArrival.has(i) || autoAdvanced.has(i) || i >= activeSteps.length - 1) return;
     autoAdvanced.add(i);
     const t = setTimeout(() => {
       if (step === i) goTo(i + 1);
@@ -163,10 +253,25 @@
     return () => clearTimeout(t);
   });
 
-  // Arrow-key navigation. Capture phase + stopPropagation so the editor's global
-  // shortcuts (←/→ step frames, Esc deselects) don't also fire while the guide is up.
+  // Swipe navigation (mobile)
+  let swipeStartX = 0;
+  let swipeStartY = 0;
+  function onSwipeStart(e: PointerEvent) {
+    swipeStartX = e.clientX;
+    swipeStartY = e.clientY;
+  }
+  function onSwipeEnd(e: PointerEvent) {
+    const dx = e.clientX - swipeStartX;
+    const dy = e.clientY - swipeStartY;
+    if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 40) {
+      if (dx < 0) next();
+      else prev();
+    }
+  }
+
+  // Arrow-key navigation (desktop only)
   $effect(() => {
-    if (!ui.onboardingVisible) return;
+    if (!ui.onboardingVisible || isMobile) return;
     const onKey = (e: KeyboardEvent) => {
       const tag = ((e.target as HTMLElement)?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -190,7 +295,13 @@
 </script>
 
 {#if ui.onboardingVisible}
-  <div class="onboarding">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="onboarding"
+    class:onboarding--mobile={isMobile}
+    onpointerdown={onSwipeStart}
+    onpointerup={onSwipeEnd}
+  >
     <div class="onboarding-progress">
       <div class="onboarding-progress-fill" style="width:{progress}%"></div>
     </div>
@@ -198,7 +309,7 @@
       <span class="mono-caps" style="color:var(--bg);font-size:10px">
         GETTING STARTED
         <span class="onboarding-pager"
-          >{step + 1}/{steps.length}{#if doneCount > 0}
+          >{step + 1}/{activeSteps.length}{#if doneCount > 0}
             · {doneCount} ✓{/if}</span
         >
       </span>
@@ -207,27 +318,27 @@
       >
     </div>
     <div class="onboarding-body">
-      <div class="onboarding-icon">{curDone ? '✓' : steps[step].icon}</div>
+      <div class="onboarding-icon">{curDone ? '✓' : activeSteps[step].icon}</div>
       <div class="onboarding-copy">
-        <div class="onboarding-title mono-caps">{steps[step].title}</div>
-        <div class="onboarding-text">{steps[step].text}</div>
-        {#if steps[step].keys}
+        <div class="onboarding-title mono-caps">{activeSteps[step].title}</div>
+        <div class="onboarding-text">{activeSteps[step].text}</div>
+        {#if !isMobile && activeSteps[step].keys}
           <div class="onboarding-keys">
-            {#each steps[step].keys ?? [] as key}
+            {#each activeSteps[step].keys ?? [] as key}
               <span class="kbd mono">{key}</span>
             {/each}
           </div>
         {/if}
         {#if curDone}
           <div class="onboarding-done mono">✓ DONE{isLast ? '' : ' — NICE!'}</div>
-        {:else if steps[step].done}
+        {:else if activeSteps[step].done}
           <div class="onboarding-try mono">↳ TRY IT — this checks off automatically</div>
         {/if}
       </div>
     </div>
     <div class="onboarding-foot">
       <div class="onboarding-dots">
-        {#each steps as _, i}
+        {#each activeSteps as _, i}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class="onboarding-dot{i === step ? ' is-active' : ''}{completed.has(i)

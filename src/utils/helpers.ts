@@ -229,7 +229,7 @@ export function detectKind(filename: string): AssetKind {
 }
 
 // ─── Render / project settings (shared by the export dialog and the document store) ───
-export type ExportResolution = 'source' | '480p' | '720p' | '1080p' | '1440p' | '2160p';
+export type ExportResolution = 'source' | '480p' | '720p' | '1080p' | '1440p' | '2160p' | 'custom';
 export interface ExportSettings {
   resolution: ExportResolution;
   fps: number;
@@ -242,10 +242,15 @@ export interface ExportSettings {
   // Explicit sequence length (seconds). 0 = auto (derived from the clips). When set,
   // the ruler/playhead extend to it and export renders exactly this long.
   duration: number;
+  // Custom canvas size (used when resolution === 'custom'). Every asset scales into this.
+  customWidth?: number;
+  customHeight?: number;
+  // Which asset's dimensions define the source aspect for presets. null = auto (first clip).
+  baseAssetId?: string | null;
 }
 
 /** Target height (px) for each resolution preset; width is derived from source aspect. */
-export const RESOLUTION_HEIGHTS: Record<Exclude<ExportResolution, 'source'>, number> = {
+export const RESOLUTION_HEIGHTS: Record<Exclude<ExportResolution, 'source' | 'custom'>, number> = {
   '480p': 480,
   '720p': 720,
   '1080p': 1080,
@@ -259,7 +264,10 @@ export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   quality: 'high',
   format: 'auto',
   fastConcat: true,
-  duration: 0
+  duration: 0,
+  customWidth: 1920,
+  customHeight: 1080,
+  baseAssetId: null
 };
 
 export const DEFAULT_PROJECT_NAME = 'Untitled Project';

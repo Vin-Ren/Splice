@@ -983,6 +983,70 @@ body {
   font-size: 9px;
   letter-spacing: 0.12em;
 }
+.preview-fullscreen-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: rgba(26, 26, 26, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: rgba(255, 255, 255, 0.8);
+  font-family: var(--mono);
+  font-size: 14px;
+  line-height: 1;
+  padding: 4px 6px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+  z-index: 10;
+  border-radius: 0;
+}
+.canvas-wrap:hover .preview-fullscreen-btn {
+  opacity: 1;
+}
+.preview-fullscreen-btn:hover {
+  background: rgba(26, 26, 26, 0.9);
+  color: #fff;
+}
+/* When the section is fullscreen, fill the viewport and let canvas scale */
+.preview:fullscreen {
+  display: flex;
+  flex-direction: column;
+  background: #000;
+  width: 100vw;
+  height: 100vh;
+}
+.preview:fullscreen .preview-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  padding: 0;
+}
+.preview:fullscreen .canvas-wrap {
+  border: 0;
+}
+.preview:fullscreen .preview-fullscreen-btn {
+  opacity: 1;
+}
+/* Firefox prefix */
+.preview:-moz-full-screen {
+  display: flex;
+  flex-direction: column;
+  background: #000;
+  width: 100vw;
+  height: 100vh;
+}
+.preview:-moz-full-screen .preview-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  padding: 0;
+}
+.preview:-moz-full-screen .canvas-wrap {
+  border: 0;
+}
+.preview:-moz-full-screen .preview-fullscreen-btn {
+  opacity: 1;
+}
 .transport {
   flex: 0 0 auto;
   padding: 10px 16px 14px;
@@ -2268,11 +2332,16 @@ body {
     border-right: 2px solid var(--ink);
     color: var(--muted);
     font-family: var(--mono);
-    font-size: 11px;
-    letter-spacing: 0.08em;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.07em;
     text-transform: uppercase;
-    padding: 11px 6px;
+    padding: 13px 4px;
     cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
   }
   .mtab:last-child {
     border-right: 0;
@@ -2280,6 +2349,45 @@ body {
   .mtab.is-active {
     background: var(--ink);
     color: var(--bg);
+  }
+  .mtab-label {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+  }
+  .mtab-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    font-size: 9px;
+    font-family: var(--mono);
+    background: var(--divider);
+    color: var(--muted);
+    line-height: 1;
+    position: absolute;
+    top: 6px;
+    right: 8px;
+  }
+  .mtab.is-active .mtab-badge {
+    background: rgba(244, 242, 238, 0.25);
+    color: var(--bg);
+  }
+  .mtab-dot {
+    position: absolute;
+    top: 6px;
+    right: 10px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--success);
+    border: 1px solid var(--surface);
+  }
+  .mtab.is-active .mtab-dot {
+    border-color: var(--ink);
   }
 
   /* preview takes a resizable top slice (JS-driven via --mobile-preview-h) */
@@ -2345,22 +2453,26 @@ body {
   .asset-remove {
     opacity: 1;
   }
+  /* Fullscreen button always visible on touch */
+  .preview-fullscreen-btn {
+    opacity: 0.8;
+  }
 
   /* Mobile clip action bar: quick actions when a clip is selected */
   .mobile-clip-bar {
     display: flex;
     flex: 0 0 auto;
     order: 3;
-    background: var(--ink);
-    border-bottom: 2px solid var(--bg);
+    background: var(--surface);
+    border-bottom: 2px solid var(--ink);
   }
   .mcb-btn {
     flex: 1;
     appearance: none;
     background: transparent;
     border: 0;
-    border-right: 1px solid var(--bg);
-    color: var(--bg);
+    border-right: 1px solid var(--divider);
+    color: var(--ink);
     font-family: var(--mono);
     font-size: 10px;
     letter-spacing: 0.06em;
@@ -2373,10 +2485,14 @@ body {
     border-right: 0;
   }
   .mcb-btn:active {
-    opacity: 0.65;
+    background: var(--hover);
   }
   .mcb-btn--danger {
     color: var(--danger);
+  }
+  .mcb-btn--primary {
+    color: var(--success);
+    font-weight: 600;
   }
 
   /* Larger trim handles for touch — extend the hit area without changing the visual bar */
@@ -2401,6 +2517,11 @@ body {
   .rail {
     border-bottom: 0;
   }
+  /* hide the collapse toggle and "Assets N" label — the Media tab badge covers it */
+  .rail-head .btn--icon,
+  .rail-head-label {
+    display: none;
+  }
   .rail--closed {
     writing-mode: initial;
     flex-direction: row;
@@ -2422,13 +2543,65 @@ body {
     min-height: 0;
   }
 
-  /* onboarding guide → bottom sheet (its desktop --tl-h anchor is unset here) */
-  .onboarding {
-    left: 8px;
-    right: 8px;
-    bottom: 8px;
+  /* onboarding guide → full-screen takeover on mobile */
+  .onboarding--mobile {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    max-height: none;
+    border: 0;
+    box-shadow: none;
+    border-radius: 0;
+    z-index: 200;
+    display: flex;
+    flex-direction: column;
+  }
+  .onboarding--mobile .onboarding-body {
+    flex: 1 1 auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 24px 28px 16px;
+    gap: 16px;
+  }
+  .onboarding--mobile .onboarding-icon {
+    font-size: 52px;
     width: auto;
-    max-height: 46vh;
+  }
+  .onboarding--mobile .onboarding-title {
+    font-size: 15px;
+    margin-bottom: 10px;
+  }
+  .onboarding--mobile .onboarding-text {
+    font-size: 14px;
+    line-height: 1.65;
+    max-width: 420px;
+    margin: 0 auto;
+  }
+  .onboarding--mobile .onboarding-foot {
+    padding: 14px 20px;
+  }
+  .onboarding--mobile .onboarding-dots {
+    justify-content: center;
+    gap: 8px;
+  }
+  .onboarding--mobile .onboarding-dot {
+    width: 8px;
+    height: 8px;
+  }
+  .onboarding--mobile .onboarding-try,
+  .onboarding--mobile .onboarding-done {
+    text-align: center;
+    margin-top: 12px;
+  }
+  /* swipe hint: subtle left/right arrows in the foot on mobile */
+  .onboarding--mobile .onboarding-nav .btn--icon {
+    font-size: 18px;
+    padding: 6px 12px;
+  }
+  .onboarding--mobile .btn--mono {
+    padding: 10px 20px;
   }
 }
 
@@ -2493,7 +2666,24 @@ body {
     padding: 3px 6px;
   }
   .mtab {
-    padding: 7px 6px;
+    padding: 7px 4px;
+    font-size: 11px;
+  }
+  .mtab-label {
+    font-size: 11px;
+  }
+  .mtab-badge {
+    min-width: 14px;
+    height: 14px;
+    font-size: 8px;
+    top: 4px;
+    right: 4px;
+  }
+  .mtab-dot {
+    width: 6px;
+    height: 6px;
+    top: 4px;
+    right: 6px;
   }
   .mcb-btn {
     padding: 7px 4px;
