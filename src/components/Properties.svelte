@@ -245,7 +245,7 @@
       </div>
     {/if}
   {:else if assets.length === 0}
-    <div class="panel-empty">IMPORT MEDIA<br>TO GET STARTED</div>
+    <div class="panel-empty">IMPORT MEDIA<br />TO GET STARTED</div>
   {:else}
     <div class="panel-empty">NO CLIP SELECTED</div>
   {/if}
