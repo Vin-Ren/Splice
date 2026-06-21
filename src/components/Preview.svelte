@@ -132,6 +132,8 @@
 
   let previewSection = $state<HTMLElement>();
   let isFullscreen = $state(false);
+  // In-app "bigger screen": maximise the preview over the app (no OS fullscreen).
+  let expanded = $state(false);
 
   $effect(() => {
     const onChange = () => {
@@ -140,6 +142,25 @@
     document.addEventListener('fullscreenchange', onChange);
     return () => document.removeEventListener('fullscreenchange', onChange);
   });
+
+  // Esc closes the in-app expanded view. Capture + stopPropagation so the global
+  // Escape handler (which deselects the clip) doesn't also fire while collapsing.
+  $effect(() => {
+    if (!expanded) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        expanded = false;
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  });
+
+  function toggleExpand() {
+    expanded = !expanded;
+  }
 
   function toggleFullscreen() {
     if (!previewSection) return;
@@ -180,7 +201,7 @@
   }
 </script>
 
-<section class="preview" bind:this={previewSection}>
+<section class="preview" class:preview--expanded={expanded} bind:this={previewSection}>
   <div class="preview-stage">
     <div class="canvas-wrap">
       <canvas bind:this={canvas} class="comp-canvas" width="1280" height="720"></canvas>
@@ -189,13 +210,21 @@
       {/if}
       <div class="canvas-mode mono">{modeLabel}</div>
       <div class="canvas-tag mono">{frameLabel()}</div>
-      <button
-        class="preview-fullscreen-btn mono"
-        onclick={toggleFullscreen}
-        data-tip={isFullscreen ? 'Exit fullscreen ( F11 )' : 'Fullscreen preview ( F11 )'}
-        aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-        >{isFullscreen ? '⊡' : '⊞'}</button
-      >
+      <div class="preview-view-controls">
+        <button
+          class="preview-view-btn mono"
+          onclick={toggleExpand}
+          data-tip={expanded ? 'Shrink preview ( Esc )' : 'Expand preview'}
+          aria-label={expanded ? 'Shrink preview' : 'Expand preview'}>{expanded ? '⤡' : '⤢'}</button
+        >
+        <button
+          class="preview-view-btn mono"
+          onclick={toggleFullscreen}
+          data-tip={isFullscreen ? 'Exit fullscreen ( F11 )' : 'Fullscreen preview ( F11 )'}
+          aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+          >{isFullscreen ? '⊡' : '⊞'}</button
+        >
+      </div>
     </div>
     <div class="audio-meter" aria-label="Audio level meter" aria-hidden="true">
       <div class="meter-scale mono">

@@ -983,10 +983,15 @@ body {
   font-size: 9px;
   letter-spacing: 0.12em;
 }
-.preview-fullscreen-btn {
+.preview-view-controls {
   position: absolute;
   top: 6px;
   right: 6px;
+  display: flex;
+  gap: 4px;
+  z-index: 10;
+}
+.preview-view-btn {
   background: rgba(26, 26, 26, 0.7);
   border: 1px solid rgba(255, 255, 255, 0.2);
   color: rgba(255, 255, 255, 0.8);
@@ -997,15 +1002,31 @@ body {
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.15s;
-  z-index: 10;
   border-radius: 0;
 }
-.canvas-wrap:hover .preview-fullscreen-btn {
+.canvas-wrap:hover .preview-view-btn {
   opacity: 1;
 }
-.preview-fullscreen-btn:hover {
+.preview-view-btn:hover {
   background: rgba(26, 26, 26, 0.9);
   color: #fff;
+}
+/* In-app expanded preview — maximise over the app, no OS fullscreen needed */
+.preview--expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: var(--bg);
+  border: 0;
+}
+/* Fill the viewport — override the fixed mobile preview slice so the stage grows. */
+.preview--expanded .preview-stage {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+.preview--expanded .preview-view-btn {
+  opacity: 1;
 }
 /* When the section is fullscreen, fill the viewport and let canvas scale */
 .preview:fullscreen {
@@ -1024,7 +1045,7 @@ body {
 .preview:fullscreen .canvas-wrap {
   border: 0;
 }
-.preview:fullscreen .preview-fullscreen-btn {
+.preview:fullscreen .preview-view-btn {
   opacity: 1;
 }
 /* Firefox prefix */
@@ -1044,7 +1065,7 @@ body {
 .preview:-moz-full-screen .canvas-wrap {
   border: 0;
 }
-.preview:-moz-full-screen .preview-fullscreen-btn {
+.preview:-moz-full-screen .preview-view-btn {
   opacity: 1;
 }
 .transport {
@@ -1879,13 +1900,31 @@ body {
 }
 
 /* - ONBOARDING GUIDE - */
+.ob-backdrop {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 9000;
+  pointer-events: none;
+}
+.ob-ring {
+  animation: ob-pulse 1.4s ease-in-out infinite;
+}
+@keyframes ob-pulse {
+  0%,
+  100% {
+    stroke-opacity: 0.9;
+  }
+  50% {
+    stroke-opacity: 0.2;
+  }
+}
 .onboarding {
   position: fixed;
-  right: 16px;
-  bottom: calc(var(--tl-h, 38vh) + 16px);
-  z-index: 50;
+  z-index: 9002;
   width: min(340px, calc(100vw - 32px));
-  max-height: calc(100vh - var(--tl-h, 38vh) - 90px);
+  max-height: min(480px, 80dvh);
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -2332,11 +2371,11 @@ body {
     border-right: 2px solid var(--ink);
     color: var(--muted);
     font-family: var(--mono);
-    font-size: 13px;
+    font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.07em;
+    letter-spacing: 0.04em;
     text-transform: uppercase;
-    padding: 13px 4px;
+    padding: 10px 4px;
     cursor: pointer;
     display: flex;
     align-items: center;
@@ -2351,43 +2390,43 @@ body {
     color: var(--bg);
   }
   .mtab-label {
-    font-size: 13px;
+    font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.07em;
+    letter-spacing: 0.04em;
   }
+  /* Square count badge — matches the .rail-count design language (ink block, no pill) */
   .mtab-badge {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 16px;
-    height: 16px;
-    padding: 0 4px;
-    border-radius: 8px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 3px;
+    border-radius: 0;
     font-size: 9px;
     font-family: var(--mono);
-    background: var(--divider);
-    color: var(--muted);
+    background: var(--ink);
+    color: var(--bg);
     line-height: 1;
     position: absolute;
     top: 6px;
-    right: 8px;
+    right: 6px;
   }
   .mtab.is-active .mtab-badge {
-    background: rgba(244, 242, 238, 0.25);
-    color: var(--bg);
+    background: var(--bg);
+    color: var(--ink);
   }
+  /* Selection marker — a small square ink block (not a green dot), consistent with the badge */
   .mtab-dot {
     position: absolute;
-    top: 6px;
-    right: 10px;
+    top: 8px;
+    right: 8px;
     width: 7px;
     height: 7px;
-    border-radius: 50%;
-    background: var(--success);
-    border: 1px solid var(--surface);
+    background: var(--ink);
   }
   .mtab.is-active .mtab-dot {
-    border-color: var(--ink);
+    background: var(--bg);
   }
 
   /* preview takes a resizable top slice (JS-driven via --mobile-preview-h) */
@@ -2421,12 +2460,29 @@ body {
     opacity: 0.5;
   }
 
+  /* Audio meter hidden on mobile — reclaims the full canvas width for video */
+  .audio-meter {
+    display: none;
+  }
+
   .transport {
-    padding: 8px 12px 12px;
+    padding: 6px 10px 10px;
   }
   .transport-controls {
-    flex-wrap: wrap;
-    gap: 6px;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  /* Speed select is a desktop affordance; JKL shuttle doesn't apply on touch */
+  .speed-select {
+    display: none;
+  }
+  .transport-controls .btn--glyph {
+    padding: 4px 5px;
+    min-width: 0;
+  }
+  .transport-tc {
+    font-size: 11px;
+    letter-spacing: 0.02em;
   }
 
   /* Action rows wrap rather than squish their buttons. A shrunk button wraps its
@@ -2453,8 +2509,8 @@ body {
   .asset-remove {
     opacity: 1;
   }
-  /* Fullscreen button always visible on touch */
-  .preview-fullscreen-btn {
+  /* View controls always visible on touch */
+  .preview-view-btn {
     opacity: 0.8;
   }
 
@@ -2541,67 +2597,6 @@ body {
   }
   .timeline {
     min-height: 0;
-  }
-
-  /* onboarding guide → full-screen takeover on mobile */
-  .onboarding--mobile {
-    position: fixed;
-    inset: 0;
-    width: 100%;
-    max-height: none;
-    border: 0;
-    box-shadow: none;
-    border-radius: 0;
-    z-index: 200;
-    display: flex;
-    flex-direction: column;
-  }
-  .onboarding--mobile .onboarding-body {
-    flex: 1 1 auto;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
-    padding: 24px 28px 16px;
-    gap: 16px;
-  }
-  .onboarding--mobile .onboarding-icon {
-    font-size: 52px;
-    width: auto;
-  }
-  .onboarding--mobile .onboarding-title {
-    font-size: 15px;
-    margin-bottom: 10px;
-  }
-  .onboarding--mobile .onboarding-text {
-    font-size: 14px;
-    line-height: 1.65;
-    max-width: 420px;
-    margin: 0 auto;
-  }
-  .onboarding--mobile .onboarding-foot {
-    padding: 14px 20px;
-  }
-  .onboarding--mobile .onboarding-dots {
-    justify-content: center;
-    gap: 8px;
-  }
-  .onboarding--mobile .onboarding-dot {
-    width: 8px;
-    height: 8px;
-  }
-  .onboarding--mobile .onboarding-try,
-  .onboarding--mobile .onboarding-done {
-    text-align: center;
-    margin-top: 12px;
-  }
-  /* swipe hint: subtle left/right arrows in the foot on mobile */
-  .onboarding--mobile .onboarding-nav .btn--icon {
-    font-size: 18px;
-    padding: 6px 12px;
-  }
-  .onboarding--mobile .btn--mono {
-    padding: 10px 20px;
   }
 }
 

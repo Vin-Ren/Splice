@@ -3,18 +3,45 @@ import {
   clipDur,
   clipInterval,
   clampToGap,
+  computePaste,
   DEFAULT_EXPORT_SETTINGS,
   DEFAULT_PROJECT_NAME,
   type Doc,
   type Clip,
   type Track,
   type Asset,
-  type ExportSettings
+  type ExportSettings,
+  type PasteEntry
 } from '../utils/helpers.js';
 import { fileStore, bufferReleaser } from '../engine/mediaStore.js';
 import { releaseVisuals } from '../engine/visuals.svelte.js';
 
 export type { Doc, Clip, Track, Asset };
+
+// ── Clipboard (module-level — not in undo history, survives doc changes) ──────
+let clipboard: PasteEntry[] = [];
+
+export function copySelection(): boolean {
+  const ids = new Set(
+    hist.present.selectedClipIds.length
+      ? hist.present.selectedClipIds
+      : hist.present.selectedClipId
+        ? [hist.present.selectedClipId]
+        : []
+  );
+  if (!ids.size) return false;
+  clipboard = hist.present.clips
+    .filter((c) => ids.has(c.id))
+    .map((c) => ({
+      clip: { ...c },
+      trackKind: hist.present.tracks.find((t) => t.id === c.trackId)?.kind ?? 'video'
+    }));
+  return clipboard.length > 0;
+}
+
+export function hasClipboard(): boolean {
+  return clipboard.length > 0;
+}
 
 // Schema 4 added per-project name + render settings and namespaced storage (one
 // blob per project under `splice.proj.<id>`, with an active-project pointer and a
@@ -690,6 +717,24 @@ export function dispatch(action: Action) {
     hist.future = [];
     return;
   }
+  if (action.type === 'PASTE') {
+    if (!clipboard.length) return;
+    const newClips = computePaste(clipboard, action.playhead ?? 0, hist.present);
+    if (!newClips.length) return;
+    const newIds = newClips.map((c) => c.id);
+    const next: typeof doc = {
+      ...doc,
+      clips: [...doc.clips, ...newClips],
+      selectedClipId: newIds[newIds.length - 1],
+      selectedClipIds: newIds
+    };
+    hist.past = [...hist.past, hist.present];
+    hist.present = next;
+    hist.future = [];
+    scheduleSave();
+    return;
+  }
+
   const next = docReducer(hist.present, action);
   if (next === hist.present) return;
   if (NON_HISTORY.has(action.type)) {

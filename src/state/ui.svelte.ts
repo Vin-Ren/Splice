@@ -76,7 +76,7 @@ export const ui = $state({
   loop: false,
   railOpen: true,
   // Mobile-only: which lower panel shows under the fixed preview (ignored on desktop).
-  mobilePanel: 'timeline' as 'media' | 'props' | 'timeline',
+  mobilePanel: (doc.clips.length > 0 ? 'timeline' : 'media') as 'media' | 'props' | 'timeline',
   selectedAssetId: 'a1',
   // Which kind of item was focused most recently — drives what the settings panel
   // shows (asset properties vs. project settings).

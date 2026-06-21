@@ -26,7 +26,8 @@
     addAssetToTimeline,
     addAssetToNewTrack,
     project,
-    projectLoad
+    projectLoad,
+    copySelection
   } from './state/document.svelte.js';
   import {
     ui,
@@ -802,6 +803,12 @@
       } else if (mod && (e.key === 'y' || e.key === 'Y')) {
         e.preventDefault();
         dispatch({ type: 'REDO' });
+      } else if (mod && (e.key === 'c' || e.key === 'C')) {
+        e.preventDefault();
+        copySelection();
+      } else if (mod && (e.key === 'v' || e.key === 'V')) {
+        e.preventDefault();
+        dispatch({ type: 'PASTE', playhead: ui.playhead });
       } else if (mod && (e.key === 'd' || e.key === 'D')) {
         e.preventDefault();
         duplicateSelected();
@@ -838,7 +845,7 @@
       } else if (!mod && (e.key === 'd' || e.key === 'D')) {
         e.preventDefault();
         duplicateSelected();
-      } else if (e.key === 'b' || e.key === 'B' || e.key === 'c' || e.key === 'C') {
+      } else if (e.key === 'b' || e.key === 'B') {
         e.preventDefault();
         ui.bladeMode = !ui.bladeMode;
       } else if (e.key === 'i' || e.key === 'I') {
@@ -1033,8 +1040,8 @@
     </button>
   </nav>
 
-  <!-- Mobile clip action bar: quick actions shown when a clip is selected (hidden on desktop). -->
-  {#if doc.selectedClipId}
+  <!-- Mobile clip action bar: quick actions shown when a clip is selected (hidden on desktop, hidden on media tab). -->
+  {#if doc.selectedClipId && ui.mobilePanel !== 'media'}
     <div class="mobile-clip-bar" role="toolbar" aria-label="Clip actions">
       <button
         class="mcb-btn mcb-btn--primary"

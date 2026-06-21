@@ -136,6 +136,35 @@ export function uid(prefix: string): string {
   return `${prefix}${Date.now().toString(36)}${_uidSeq.toString(36)}`;
 }
 
+// ── Paste placement (pure, no Svelte dependency) ─────────────────────────────
+// Given a clipboard snapshot and a paste anchor (playhead), returns the new
+// Clip objects to insert. Preserves relative spacing; places on original track
+// or falls back to first compatible track. Avoids overlaps via clampToGap.
+export interface PasteEntry {
+  clip: Clip;
+  trackKind: 'video' | 'audio';
+}
+
+export function computePaste(entries: PasteEntry[], playhead: number, doc: Doc): Clip[] {
+  if (!entries.length) return [];
+  const base = Math.min(...entries.map((e) => e.clip.trackStart));
+  const newClips: Clip[] = [];
+  for (const entry of entries) {
+    const targetTrack =
+      doc.tracks.find((t) => t.id === entry.clip.trackId) ??
+      doc.tracks.find((t) => t.kind === entry.trackKind);
+    if (!targetTrack) continue;
+    const newStart = Math.max(0, playhead + (entry.clip.trackStart - base));
+    const dur = clipDur(entry.clip);
+    const others = [...doc.clips, ...newClips]
+      .filter((c) => c.trackId === targetTrack.id)
+      .map(clipInterval);
+    const placed = clampToGap(newStart, dur, others);
+    newClips.push({ ...entry.clip, id: uid('c'), trackId: targetTrack.id, trackStart: placed });
+  }
+  return newClips;
+}
+
 // deterministic muted poster colour per asset id
 const POSTER = [
   '#b9c2d0',

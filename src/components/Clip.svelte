@@ -10,6 +10,7 @@
     type Interval
   } from '../utils/helpers.js';
   import { ui, openMenu } from '../state/ui.svelte.js';
+  import { dispatch, copySelection, hasClipboard } from '../state/document.svelte.js';
   import { longpress } from '../utils/longpress.js';
   import { getWaveform, getThumbnails, isGenerating } from '../engine/visuals.svelte.js';
 
@@ -406,6 +407,14 @@
       { label: 'Split here', hint: '⌖', onClick: () => onSplit(clip.id, xToTime(x)) },
       { label: 'Split at playhead', hint: 'S', onClick: () => onSplit(clip.id, ui.playhead) },
       { label: 'Duplicate', hint: 'D', onClick: () => onDuplicate(clip.id) },
+      { divider: true },
+      { label: 'Copy', hint: '⌘C', onClick: () => copySelection() },
+      {
+        label: 'Paste at playhead',
+        hint: '⌘V',
+        disabled: !hasClipboard(),
+        onClick: () => dispatch({ type: 'PASTE', playhead: ui.playhead })
+      },
       { divider: true },
       { label: 'Delete · ripple', hint: 'Del', danger: true, onClick: () => onDelete(false) },
       { label: 'Delete · leave gap', hint: '⌥Del', danger: true, onClick: () => onDelete(true) }

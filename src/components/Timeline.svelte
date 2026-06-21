@@ -659,7 +659,7 @@
         data-tip="Blade mode — click a clip to split it ( B )">CUT</button
       >
       <button
-        class="btn btn--mono"
+        class="btn btn--mono mobile-hide"
         onclick={() => {
           if (doc.selectedClipId)
             dispatch({ type: 'SPLIT', clipId: doc.selectedClipId, t: ui.playhead });
@@ -667,7 +667,7 @@
         data-tip="Split selected clip at playhead ( S )">SPLIT</button
       >
       <button
-        class="btn btn--mono btn--danger-ghost"
+        class="btn btn--mono btn--danger-ghost mobile-hide"
         onclick={() => dispatch({ type: 'DELETE', leaveGap: false })}
         data-tip="Delete clip — ripple ( Del ) · Alt: leave gap">DELETE</button
       >

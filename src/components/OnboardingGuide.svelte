@@ -2,8 +2,19 @@
   import { ui } from '../state/ui.svelte.js';
   import { doc, assets, canRedo } from '../state/document.svelte.js';
   import type { Asset, Clip } from '../utils/helpers.js';
+  import { onMount } from 'svelte';
 
-  type Step = { icon: string; title: string; text: string; keys?: string[]; done?: () => boolean };
+  type Step = {
+    icon: string;
+    title: string;
+    text: string;
+    keys?: string[];
+    done?: () => boolean;
+    /** CSS selector of the element to spotlight. No hole when omitted or not found. */
+    target?: string;
+    /** Switch to this mobile panel before spotlighting (mobile only). */
+    panel?: 'media' | 'timeline' | 'props';
+  };
 
   const z0 = ui.zoom;
 
@@ -19,25 +30,29 @@
       icon: '📂',
       title: 'IMPORT MEDIA',
       text: 'Click + IMPORT in the asset rail, or drag video, audio & image files straight onto it.',
+      target: '.rail-head-import',
       done: () => assets.length > 0
     },
     {
       icon: '🎬',
       title: 'ADD TO THE TIMELINE',
       text: 'Drag an asset from the rail down onto a track lane. Drop it below all the lanes to auto-create a new track for it.',
+      target: '.rail-list',
       done: () => doc.clips.length > 0
     },
     {
       icon: '↔',
       title: 'MOVE CLIPS',
-      text: 'Drag a clip sideways to slide it along its track, or up/down onto another track to restack it. Edges snap to nearby clips and the playhead.',
+      text: 'Drag a clip sideways to slide it along its track, or up/down onto another track. Edges snap to nearby clips and the playhead.',
+      target: '.tl-scroll',
       done: () => ui.tour.moved
     },
     {
       icon: '✂',
       title: 'TRIM & SPLIT',
-      text: 'Drag a clip’s left or right edge to trim it. Press B for blade mode then click to cut, or move the playhead and press S to split there.',
+      text: "Drag a clip's left or right edge to trim it. Press B for blade mode then click to cut, or move the playhead and press S to split there.",
       keys: ['B', 'S'],
+      target: '.tl-scroll',
       done: () => doc.clips.some(isTrimmed)
     },
     {
@@ -45,6 +60,7 @@
       title: 'SELECT & DELETE',
       text: 'Click a clip to select it (then edit it in Properties). D duplicates it; Del removes it and closes the gap, while ⌥Del leaves the gap.',
       keys: ['D', 'Del', '⌥Del'],
+      target: '.tl-scroll',
       done: () => doc.selectedClipId != null
     },
     {
@@ -52,6 +68,7 @@
       title: 'SCRUB & PLAY',
       text: 'Click or drag the ruler (or a lane) to move the red playhead. Space plays, J K L shuttle, , and . step one frame, Home/End jump to the ends.',
       keys: ['Space', 'J', 'K', 'L'],
+      target: '.transport',
       done: () => ui.playing || ui.playhead > 0.01
     },
     {
@@ -59,12 +76,14 @@
       title: 'ZOOM & PAN',
       text: 'Ctrl/⌘+scroll (or scroll over the ruler) to zoom; Shift+scroll to pan sideways. F fits the whole sequence, + and − step the zoom.',
       keys: ['F', '+', '−'],
+      target: '.tl-zoom',
       done: () => Math.abs(ui.zoom - z0) > 0.01
     },
     {
       icon: '⠿',
       title: 'RESIZE THE LAYOUT',
-      text: 'Drag the dividers to resize panels: the asset rail’s right edge, the split between Properties and the preview, and the bar above the timeline. Collapse the rail with the ‹ button.',
+      text: "Drag the dividers to resize panels: the asset rail's right edge, the split between Properties and the preview, and the bar above the timeline.",
+      target: '.resize-handle--v',
       done: () => ui.tour.resized
     },
     {
@@ -72,6 +91,7 @@
       title: 'TRACKS',
       text: 'Add video/audio tracks, mute with M, double-click a head to rename, and right-click to reorder or remove. Upper tracks composite over lower ones.',
       keys: ['M'],
+      target: '.tl-tools',
       done: () => ui.tour.tracks
     },
     {
@@ -79,25 +99,29 @@
       title: 'CLIP PROPERTIES',
       text: 'With a clip selected, dial in speed, gain, and exact start / duration / end. Trim its edges to the playhead with I and O.',
       keys: ['I', 'O'],
+      target: '.props.panel',
       done: () =>
         doc.clips.some((c) => Math.abs(c.speed - 1) > 0.001 || Math.abs(c.gain - 1) > 0.001)
     },
     {
       icon: '⤓',
       title: 'EXPORT',
-      text: 'Render to MP4 (H.264/AAC) or WebM at any resolution & fps. Fast Remux copies compatible clips losslessly — no re-encode.',
+      text: 'Render to MP4 (H.264/AAC) or WebM at any resolution & fps. Fast Remux copies compatible clips losslessly — no re-encode. Watch the log for live progress detail.',
+      target: '.btn.btn--solid',
       done: () => ui.tour.exported
     },
     {
       icon: '🗂',
       title: 'PROJECTS',
-      text: 'Switch projects from the title menu, or open ⚙ Settings to rename, tweak export defaults, and export a portable .splice file (timeline & settings, not media).',
+      text: 'Switch projects from the title menu, or open Settings to rename, tweak export defaults, and export a portable .splice file.',
+      target: '.topbar-project',
       done: () => ui.tour.openedProjects
     },
     {
       icon: '📦',
       title: 'SHARE A PROJECT',
-      text: 'Export a .splice from Settings, then zip a folder with it alongside the asset files. The recipient imports the .splice and re-imports the folder (select all) — clips relink by filename.',
+      text: 'Export a .splice from Settings, then zip it alongside the asset files. The recipient imports the .splice and re-imports the folder — clips relink by filename.',
+      target: '.topbar-lead',
       done: () => ui.tour.sharedFile
     },
     {
@@ -105,83 +129,104 @@
       title: 'UNDO ANYTHING',
       text: 'Full undo / redo history (⌘Z / ⌘⇧Z), and your edit also survives a page reload — nothing is lost. Try an undo now.',
       keys: ['⌘Z', '⌘⇧Z'],
+      target: '.topbar-actions',
       done: () => canRedo.value
     }
   ];
 
-  // Mobile steps — touch-centric, no keyboard shortcuts, no "resize dividers"
+  // Mobile steps — touch-centric, no keyboard shortcuts
   const mobileSteps: Step[] = [
     {
       icon: '📂',
       title: 'IMPORT MEDIA',
-      text: 'Tap + IMPORT (Media tab) to pick video, audio & image files from your device.',
+      text: 'Tap + IMPORT to pick video, audio & image files from your device.',
+      target: '.rail-head-actions',
+      panel: 'media',
       done: () => assets.length > 0
     },
     {
       icon: '🎬',
       title: 'ADD TO TIMELINE',
-      text: 'Tap + ADD on any asset, or long-press it for more options. Dropping below all lanes auto-creates a new track.',
+      text: 'Tap + ADD on any asset, or long-press it for more options. The clip lands at the current playhead position.',
+      target: '.rail-list',
+      panel: 'media',
       done: () => doc.clips.length > 0
     },
     {
       icon: '↔',
       title: 'MOVE CLIPS',
-      text: 'Drag a clip left or right to reposition it along the timeline, or up/down onto another track. Edges snap to nearby clips.',
+      text: 'Drag a clip left or right to reposition it, or up/down onto another track. Edges snap to nearby clips.',
+      target: '.tl-scroll',
+      panel: 'timeline',
       done: () => ui.tour.moved
     },
     {
       icon: '✂',
       title: 'TRIM & SPLIT',
-      text: 'Drag a clip’s left or right edge to trim it. Tap a clip to select it, then tap Split in the action bar to cut at the playhead.',
+      text: "Drag a clip's left or right edge to trim it. Tap a clip to select it, then tap Split in the action bar to cut at the playhead.",
+      target: '.tl-scroll',
+      panel: 'timeline',
       done: () => doc.clips.some(isTrimmed)
     },
     {
       icon: '▢',
       title: 'SELECT & EDIT',
-      text: 'Tap a clip to select it. The action bar shows Split, Dup (duplicate), Del (delete), and Props (open Properties).',
+      text: 'Tap a clip to select it. The action bar below the tabs shows Split, Dup (duplicate), Del (delete), and Props (open Properties).',
+      target: '.tl-scroll',
+      panel: 'timeline',
       done: () => doc.selectedClipId != null
     },
     {
       icon: '⏱',
       title: 'SCRUB & PLAY',
-      text: 'Tap or drag the ruler to move the red playhead. Tap ▶ in the transport controls to play/pause.',
+      text: 'Drag the scrub bar or tap the ruler to move the playhead. Tap the play button in the transport controls to play/pause.',
+      target: '.transport',
       done: () => ui.playing || ui.playhead > 0.01
     },
     {
       icon: '🔍',
       title: 'ZOOM & PAN',
-      text: 'Pinch on the timeline to zoom in and out. Drag sideways to pan. Use + / − in the Timeline toolbar to step the zoom.',
+      text: 'Pinch on the timeline to zoom in and out. Drag sideways to pan. Tap + or − in the toolbar to step the zoom.',
+      target: '.tl-zoom',
+      panel: 'timeline',
       done: () => Math.abs(ui.zoom - z0) > 0.01
     },
     {
       icon: '🎞',
       title: 'TRACKS',
-      text: 'Tap + in the Timeline toolbar to add video or audio tracks. Tap M to mute. Long-press a track head to rename or remove it.',
+      text: 'Tap +VID or +AUD in the timeline footer to add tracks. Tap M to mute. Long-press a track header to rename or remove it.',
+      target: '.tl-tools',
+      panel: 'timeline',
       done: () => ui.tour.tracks
     },
     {
       icon: '🎚',
       title: 'CLIP PROPERTIES',
       text: 'Tap a clip, then tap Props (or the Properties tab) to adjust speed, gain, and exact start / duration / end.',
+      target: '.props.panel',
+      panel: 'props',
       done: () =>
         doc.clips.some((c) => Math.abs(c.speed - 1) > 0.001 || Math.abs(c.gain - 1) > 0.001)
     },
     {
       icon: '⤓',
       title: 'EXPORT',
-      text: 'Tap ⬇ EXPORT in the top bar to render an MP4 or WebM. Set resolution & fps in ⚙ Settings.',
+      text: 'Tap EXPORT in the top bar to render an MP4 or WebM. The log shows live progress. Set resolution & fps in Settings.',
+      target: '.btn.btn--solid',
       done: () => ui.tour.exported
     },
     {
       icon: '🗂',
       title: 'PROJECTS',
-      text: 'Tap the project name at the top to switch projects. Open ⚙ Settings to rename, tweak defaults, or save a .splice file.',
+      text: 'Tap the project name at the top to switch projects. Open Settings to rename, tweak defaults, or save a .splice file.',
+      target: '.topbar-project',
       done: () => ui.tour.openedProjects
     },
     {
       icon: '↩',
       title: 'UNDO ANYTHING',
-      text: 'Tap ↩ / ↪ in the top bar to undo or redo. Your edits survive a page reload — nothing is lost.',
+      text: 'Tap the undo / redo buttons in the top bar. Your edits survive a page reload — nothing is lost.',
+      target: '.topbar-actions',
       done: () => canRedo.value
     }
   ];
@@ -253,7 +298,100 @@
     return () => clearTimeout(t);
   });
 
-  // Swipe navigation (mobile)
+  // ── Spotlight / backdrop ─────────────────────────────────────────────────────
+  const PAD = 8;
+
+  let spotRect = $state<DOMRect | null>(null);
+  let cardEl: HTMLElement | undefined = $state();
+  let cardPos = $state<{ left: number; top: number } | null>(null);
+
+  function computeCardPos() {
+    if (!cardEl) return;
+    const cRect = cardEl.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 14;
+    const cH = cRect.height || 220;
+    const cW = cRect.width || 300;
+
+    if (!spotRect) {
+      cardPos = {
+        left: Math.max(margin, (vw - cW) / 2),
+        top: Math.max(margin, (vh - cH) / 2)
+      };
+      return;
+    }
+
+    const r = spotRect;
+    const spaceBelow = vh - r.bottom - PAD;
+    const spaceAbove = r.top - PAD;
+    const spaceRight = vw - r.right - PAD;
+    const spaceLeft = r.left - PAD;
+
+    let left: number, top: number;
+
+    if (spaceBelow >= cH + margin) {
+      top = r.bottom + PAD + margin;
+      left = r.left + r.width / 2 - cW / 2;
+    } else if (spaceAbove >= cH + margin) {
+      top = r.top - PAD - cH - margin;
+      left = r.left + r.width / 2 - cW / 2;
+    } else if (spaceRight >= cW + margin) {
+      left = r.right + PAD + margin;
+      top = r.top + r.height / 2 - cH / 2;
+    } else if (spaceLeft >= cW + margin) {
+      left = r.left - PAD - cW - margin;
+      top = r.top + r.height / 2 - cH / 2;
+    } else {
+      // No adjacent room — float near target vertically
+      left = (vw - cW) / 2;
+      top = Math.max(margin, r.top - cH - PAD - margin);
+      if (top < margin) top = Math.min(vh - cH - margin, r.bottom + PAD + margin);
+    }
+
+    left = Math.max(margin, Math.min(vw - cW - margin, left));
+    top = Math.max(margin, Math.min(vh - cH - margin, top));
+    cardPos = { left, top };
+  }
+
+  function applySpotlight() {
+    const currentStep = activeSteps[step];
+    const sel = currentStep?.target;
+    const el = sel ? document.querySelector(sel) : null;
+    spotRect = el ? el.getBoundingClientRect() : null;
+    computeCardPos();
+  }
+
+  $effect(() => {
+    if (!ui.onboardingVisible) {
+      spotRect = null;
+      cardPos = null;
+      return;
+    }
+    const currentStep = activeSteps[step];
+
+    // Switch to the right mobile panel before spotlighting
+    if (isMobile && currentStep.panel) {
+      ui.mobilePanel = currentStep.panel;
+    }
+
+    // Two rAFs: first for panel DOM switch, second for layout flush
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        applySpotlight();
+      })
+    );
+  });
+
+  onMount(() => {
+    const onResize = () => {
+      if (ui.onboardingVisible) applySpotlight();
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  });
+
+  // ── Swipe navigation (mobile) ────────────────────────────────────────────────
   let swipeStartX = 0;
   let swipeStartY = 0;
   function onSwipeStart(e: PointerEvent) {
@@ -269,7 +407,7 @@
     }
   }
 
-  // Arrow-key navigation (desktop only)
+  // ── Arrow-key navigation (desktop only) ─────────────────────────────────────
   $effect(() => {
     if (!ui.onboardingVisible || isMobile) return;
     const onKey = (e: KeyboardEvent) => {
@@ -295,10 +433,43 @@
 </script>
 
 {#if ui.onboardingVisible}
+  <!-- SVG backdrop: darkens everything with a cut-out around the target.
+       pointer-events:none so "try it" interactions still reach the highlighted area. -->
+  <svg class="ob-backdrop" xmlns="http://www.w3.org/2000/svg">
+    {#if spotRect}
+      {@const rx = spotRect.left - PAD}
+      {@const ry = spotRect.top - PAD}
+      {@const rw = spotRect.width + PAD * 2}
+      {@const rh = spotRect.height + PAD * 2}
+      <defs>
+        <mask id="ob-hole">
+          <rect width="100%" height="100%" fill="white" />
+          <rect x={rx} y={ry} width={rw} height={rh} fill="black" />
+        </mask>
+      </defs>
+      <rect width="100%" height="100%" fill="rgba(0,0,0,0.72)" mask="url(#ob-hole)" />
+      <!-- Pulsing highlight ring around the spotlighted element -->
+      <rect
+        x={rx}
+        y={ry}
+        width={rw}
+        height={rh}
+        fill="none"
+        stroke="rgba(255,255,255,0.88)"
+        stroke-width="2"
+        class="ob-ring"
+      />
+    {:else}
+      <rect width="100%" height="100%" fill="rgba(0,0,0,0.72)" />
+    {/if}
+  </svg>
+
+  <!-- Onboarding card — dynamically positioned near the spotlighted element -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="onboarding"
-    class:onboarding--mobile={isMobile}
+    style={cardPos ? `left:${cardPos.left}px;top:${cardPos.top}px` : ''}
+    bind:this={cardEl}
     onpointerdown={onSwipeStart}
     onpointerup={onSwipeEnd}
   >
@@ -310,7 +481,7 @@
         GETTING STARTED
         <span class="onboarding-pager"
           >{step + 1}/{activeSteps.length}{#if doneCount > 0}
-            · {doneCount} ✓{/if}</span
+            &middot; {doneCount} &#x2713;{/if}</span
         >
       </span>
       <button class="onboarding-close-btn mono" onclick={dismiss} data-tip="Skip the tour ( Esc )"
@@ -330,9 +501,9 @@
           </div>
         {/if}
         {#if curDone}
-          <div class="onboarding-done mono">✓ DONE{isLast ? '' : ' — NICE!'}</div>
+          <div class="onboarding-done mono">&#x2713; DONE{isLast ? '' : ' — NICE!'}</div>
         {:else if activeSteps[step].done}
-          <div class="onboarding-try mono">↳ TRY IT — this checks off automatically</div>
+          <div class="onboarding-try mono">&#x21B3; TRY IT — this checks off automatically</div>
         {/if}
       </div>
     </div>
@@ -356,7 +527,7 @@
       </div>
       <div class="onboarding-nav">
         {#if step > 0}
-          <button class="btn btn--icon" onclick={prev} data-tip="Previous ( ← )">←</button>
+          <button class="btn btn--icon" onclick={prev} data-tip="Previous ( ← )">&#x2190;</button>
         {/if}
         <button
           class="btn btn--mono btn--solid{curDone && !isLast ? ' is-ready' : ''}"
