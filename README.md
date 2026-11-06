@@ -13,7 +13,7 @@ A minimalist, in-browser video editor for **quick and dirty cuts** — import so
 
 ## Run it
 
-Requires [Node.js](https://nodejs.org) 18+ and [pnpm](https://pnpm.io).
+Requires [Node.js](https://nodejs.org) 22 or 24+ and [pnpm](https://pnpm.io).
 
 ```bash
 pnpm install      # install dependencies
@@ -36,6 +36,8 @@ pnpm check        # type-check (svelte-check)
 pnpm test         # run unit tests (vitest)
 pnpm test:audio   # run Web Audio / encoded-output checks in Chromium
 pnpm test:editor  # run timeline insertion, pitch controls and undo checks in Chromium
+pnpm test:timeline # run cutting, trimming and navigation checks in Chromium
+pnpm test:regressions # run image playback, scrub cancellation and project isolation checks
 ```
 
 For the browser checks, install Chromium with `pnpm exec playwright install chromium`, or set

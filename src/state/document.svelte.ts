@@ -1,4 +1,5 @@
 import { canSplit, resolveTrim, EDIT_EPS } from '../utils/editing.js';
+import { validProjectData } from '../utils/projectValidation.js';
 import {
   uid,
   clipDur,
@@ -373,6 +374,7 @@ function parseProjectBlob(id: string, raw: string | null): LoadedProject | null 
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw);
+    if (!validProjectData(parsed)) return null;
     if (parsed.schemaVersion !== SCHEMA_VERSION) return null;
     let { clips, tracks } = parsed;
     const { selectedClipId } = parsed;
@@ -415,7 +417,14 @@ function parseProjectBlob(id: string, raw: string | null): LoadedProject | null 
       id,
       name: typeof parsed.name === 'string' && parsed.name ? parsed.name : DEFAULT_PROJECT_NAME,
       settings: { ...DEFAULT_EXPORT_SETTINGS, ...(parsed.settings ?? {}) },
-      doc: { clips, tracks, selectedClipId: selectedClipId ?? null, selectedClipIds },
+      doc: {
+        clips,
+        tracks,
+        selectedClipId: clipIds.has(selectedClipId)
+          ? selectedClipId
+          : (selectedClipIds.at(-1) ?? null),
+        selectedClipIds
+      },
       assets: restoredAssets
     };
   } catch {
@@ -579,6 +588,7 @@ function releaseFiles(ids?: Iterable<string>) {
 // `savePrevious` is false only when the outgoing project is being deleted (so we
 // don't re-persist/resurrect it).
 export function newProject(savePrevious = true) {
+  if (trimSnapshot) dispatch({ type: 'CANCEL_TRIM' });
   if (savePrevious) persistNow();
   releaseAssetUrls();
   releaseFiles();
@@ -594,6 +604,7 @@ export function newProject(savePrevious = true) {
 
 // Make a parsed project the active one: swap in its doc/assets/settings + persist.
 function activateLoaded(loaded: LoadedProject) {
+  trimSnapshot = null;
   releaseAssetUrls();
   releaseFiles();
   assets.splice(0, assets.length, ...loaded.assets);
@@ -612,6 +623,7 @@ function activateLoaded(loaded: LoadedProject) {
 // Media must be re-imported/relinked (only the manifest is persisted).
 export function openProject(id: string, savePrevious = true) {
   if (id === project.id) return;
+  if (trimSnapshot) dispatch({ type: 'CANCEL_TRIM' });
   if (savePrevious) persistNow(); // flush current project before switching
   const loaded = parseProjectBlob(id, localStorage.getItem(projKey(id)));
   if (!loaded) return; // missing/corrupt — ignore
@@ -698,6 +710,7 @@ export function importProjectJSON(text: string): string | null {
   // Stamp the current schema so parseProjectBlob accepts it, then reuse its validation.
   const loaded = parseProjectBlob(id, JSON.stringify({ ...parsed, schemaVersion: SCHEMA_VERSION }));
   if (!loaded) return 'Project file is corrupt or incompatible.';
+  if (trimSnapshot) dispatch({ type: 'CANCEL_TRIM' });
   persistNow(); // save current project before switching into the imported one
   activateLoaded(loaded);
   return null;

@@ -319,7 +319,7 @@
     // track (the mixer skips any clip without a decoded buffer). A video's own audio
     // must play/export — it isn't limited to clips on audio tracks.
     return doc.clips
-      .filter((c) => !isClipMissing(c))
+      .filter((c) => !isClipMissing(c) && assets.find((a) => a.id === c.sourceId)?.kind !== 'image')
       .map((c) => ({
         clipId: c.id,
         assetId: c.sourceId,

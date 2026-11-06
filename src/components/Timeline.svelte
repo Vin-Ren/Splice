@@ -268,9 +268,11 @@
       ui.scrubbing = false; // release → playback re-cues from the drop point (App.svelte)
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   }
 
   function laneTargets(trackId: string, excludeId?: string): number[] {
