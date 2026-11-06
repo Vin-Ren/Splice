@@ -1,6 +1,54 @@
 <script lang="ts">
   import { ui } from '../state/ui.svelte.js';
 
+  let closeButton = $state<HTMLButtonElement | undefined>();
+  let previousFocus: HTMLElement | null = null;
+
+  $effect(() => {
+    if (!ui.shortcutsOpen) return;
+    previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const frame = requestAnimationFrame(() => closeButton?.focus());
+    return () => cancelAnimationFrame(frame);
+  });
+
+  function close() {
+    ui.shortcutsOpen = false;
+    requestAnimationFrame(() => {
+      if (previousFocus?.isConnected) previousFocus.focus();
+      previousFocus = null;
+    });
+  }
+
+  function onKeydown(e: KeyboardEvent) {
+    if (!ui.shortcutsOpen) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close();
+    } else if (e.key === 'Tab') {
+      const focusable = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '.shortcuts-dialog button:not([disabled]), .shortcuts-dialog [href], .shortcuts-dialog input:not([disabled]), .shortcuts-dialog [tabindex]:not([tabindex="-1"])'
+        )
+      );
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || !focusable.includes(active as HTMLElement))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !focusable.includes(active as HTMLElement))) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  }
+
+  function onBackdropPointerdown(e: PointerEvent) {
+    if (e.target === e.currentTarget) close();
+  }
+
   const sections = [
     {
       label: 'PLAYBACK',
@@ -69,16 +117,25 @@
   ];
 </script>
 
+<svelte:window onkeydown={onKeydown} />
+
 {#if ui.shortcutsOpen}
-  <div class="shortcuts-overlay">
-    <div class="shortcuts-dialog">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="shortcuts-overlay" role="presentation" onpointerdown={onBackdropPointerdown}>
+    <div
+      class="shortcuts-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="shortcuts-title"
+      tabindex="-1"
+    >
       <div class="shortcuts-head">
-        <span class="mono-caps">Keyboard Shortcuts</span>
+        <span id="shortcuts-title" class="mono-caps">Keyboard Shortcuts</span>
         <button
+          bind:this={closeButton}
           class="btn btn--icon"
-          onclick={() => {
-            ui.shortcutsOpen = false;
-          }}>✕</button
+          onclick={close}
+          aria-label="Close shortcuts">✕</button
         >
       </div>
       <div class="shortcuts-scroll">

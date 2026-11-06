@@ -836,6 +836,7 @@ function sameGeometry(a: Clip, b: Clip) {
   );
 }
 let trimSnapshot: Doc | null = null;
+let markerDragSnapshot: Doc | null = null;
 export function dispatch(action: Action) {
   if (action.type === 'BEGIN_TRIM') {
     trimSnapshot ??= hist.present;
@@ -851,6 +852,24 @@ export function dispatch(action: Action) {
       hist.future = [];
     }
     scheduleSave();
+    return;
+  }
+  if (action.type === 'BEGIN_MARKER_DRAG') {
+    markerDragSnapshot ??= hist.present;
+    return;
+  }
+  if (action.type === 'COMMIT_MARKER_DRAG' || action.type === 'CANCEL_MARKER_DRAG') {
+    if (!markerDragSnapshot) return;
+    const before = markerDragSnapshot;
+    markerDragSnapshot = null;
+    if (action.type === 'CANCEL_MARKER_DRAG') {
+      hist.present = before;
+      scheduleSave();
+    } else if (JSON.stringify(before.markers) !== JSON.stringify(hist.present.markers)) {
+      hist.past = [...hist.past, before];
+      hist.future = [];
+      scheduleSave();
+    }
     return;
   }
 

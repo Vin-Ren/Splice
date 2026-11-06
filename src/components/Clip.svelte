@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte';
   import { resolveCut, resolveTrim, findMarkerNear } from '../utils/editing.js';
   import {
+    uid,
     posterColor,
     clipDur,
     snapValue,
@@ -495,7 +496,7 @@
             hint: 'M',
             onClick: () => {
               const newMarker: Marker = {
-                id: `m${Date.now()}`,
+                id: uid('m'),
                 time: isNearPlayhead ? Number(ui.playhead.toFixed(3)) : targetTime,
                 label: '',
                 color: 'cyan'

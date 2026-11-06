@@ -322,6 +322,7 @@
       if (!didMove && Math.abs(ev.clientX - startX) > 2) {
         didMove = true;
         draggingMarkerId = marker.id;
+        dispatch({ type: 'BEGIN_MARKER_DRAG' });
       }
       if (!didMove) return;
 
@@ -367,12 +368,15 @@
       window.removeEventListener('pointercancel', up);
       draggingMarkerId = null;
       snapTime = null;
-      if (didMove) {
-        const current = doc.markers.find((m) => m.id === marker.id);
-        if (current && current.time !== initialTime) {
-          // Record final position in undo history
-          dispatch({ type: 'UPDATE_MARKER', id: marker.id, updates: { time: current.time } });
+      if (ev.type === 'pointercancel') {
+        if (didMove) {
+          dispatch({ type: 'CANCEL_MARKER_DRAG' });
+          seek(initialTime);
         }
+        return;
+      }
+      if (didMove) {
+        dispatch({ type: 'COMMIT_MARKER_DRAG' });
       }
     };
 
@@ -423,7 +427,7 @@
       ui.editingMarkerId = near.id;
     } else {
       const newMarker: Marker = {
-        id: `m${Date.now()}`,
+        id: uid('m'),
         time: Number(ui.playhead.toFixed(3)),
         label: '',
         color: 'cyan'
@@ -825,7 +829,7 @@
         hint: 'M',
         onClick: () => {
           const newMarker: Marker = {
-            id: `m${Date.now()}`,
+            id: uid('m'),
             time: isNearPlayhead ? Number(ui.playhead.toFixed(3)) : targetTime,
             label: '',
             color: 'cyan'
@@ -1086,7 +1090,7 @@
                       hint: 'M',
                       onClick: () => {
                         const newMarker: Marker = {
-                          id: `m${Date.now()}`,
+                          id: uid('m'),
                           time: isNearPlayhead
                             ? Number(ui.playhead.toFixed(3))
                             : Number(t.toFixed(3)),

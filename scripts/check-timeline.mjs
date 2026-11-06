@@ -25,6 +25,45 @@ try {
   });
   await page.goto(server.resolvedUrls.local[0]);
   await page.locator('.tl-scroll').waitFor();
+
+  // The shortcut dialog must be dismissible without its close button, and its
+  // modal layer must keep editor shortcuts from firing behind it.
+  await page.keyboard.press('?');
+  const shortcutsDialog = page.getByRole('dialog', { name: 'Keyboard Shortcuts' });
+  await shortcutsDialog.waitFor();
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
+    'Close shortcuts'
+  );
+  await page.keyboard.press('Tab');
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
+    'Close shortcuts'
+  );
+  await page.keyboard.press('m');
+  assert.equal(
+    await page.evaluate(
+      async () => (await import('/src/state/document.svelte.ts')).doc.markers.length
+    ),
+    0
+  );
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.shortcuts-overlay').count(), 0);
+  await page.keyboard.press('?');
+  await page.locator('.shortcuts-overlay').click({ position: { x: 1, y: 1 } });
+  assert.equal(await page.locator('.shortcuts-overlay').count(), 0);
+  console.log('✓ shortcut dialog closes with Escape/backdrop and blocks timeline shortcuts');
+
+  const scrollbarStyle = await page.locator('.tl-scroll').evaluate((el) => ({
+    width: getComputedStyle(el, '::-webkit-scrollbar').width,
+    thumbMinWidth: getComputedStyle(el, '::-webkit-scrollbar-thumb').minWidth,
+    thumbMinHeight: getComputedStyle(el, '::-webkit-scrollbar-thumb').minHeight
+  }));
+  assert.equal(scrollbarStyle.width, '14px');
+  assert.equal(scrollbarStyle.thumbMinWidth, '48px');
+  assert.equal(scrollbarStyle.thumbMinHeight, '48px');
+  console.log('✓ custom scrollbar keeps its 14px track and 48px thumb minimum');
+
   const reset = async () =>
     page.evaluate(async () => {
       const { dispatch, assets } = await import('/src/state/document.svelte.ts');
@@ -72,6 +111,24 @@ try {
         }
       });
     });
+  await reset();
+  await page.evaluate(async () => {
+    const { ui } = await import('/src/state/ui.svelte.ts');
+    const pressM = () =>
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', code: 'KeyM', bubbles: true }));
+    ui.zoom = 50;
+    ui.playhead = 15;
+    pressM();
+    ui.playhead = 20;
+    pressM();
+  });
+  const rapidMarkerIds = await page.evaluate(async () =>
+    (await import('/src/state/document.svelte.ts')).doc.markers.map((m) => m.id)
+  );
+  assert.equal(rapidMarkerIds.length, 2);
+  assert.equal(new Set(rapidMarkerIds).size, 2);
+  console.log('✓ rapid marker creation receives distinct IDs');
+
   await reset();
   await page.evaluate(async () => {
     const { ui } = await import('/src/state/ui.svelte.ts');
@@ -352,6 +409,63 @@ try {
   assert.equal(markers[0].time, 6);
   console.log('✓ dragging marker on ruler moves marker and snaps to clip cut point');
 
+  await page.evaluate(async () => {
+    const { dispatch } = await import('/src/state/document.svelte.ts');
+    dispatch({ type: 'UNDO' });
+  });
+  assert.equal(
+    await page.evaluate(
+      async () => (await import('/src/state/document.svelte.ts')).doc.markers[0].time
+    ),
+    10
+  );
+  await page.evaluate(async () => {
+    const { dispatch } = await import('/src/state/document.svelte.ts');
+    dispatch({ type: 'REDO' });
+  });
+  assert.equal(
+    await page.evaluate(
+      async () => (await import('/src/state/document.svelte.ts')).doc.markers[0].time
+    ),
+    6
+  );
+  console.log('✓ marker drag is a single undoable action');
+
+  const cancelFlag = page.locator('.tl-marker');
+  const cancelBox = await cancelFlag.boundingBox();
+  assert.ok(cancelBox);
+  await cancelFlag.dispatchEvent('pointerdown', {
+    pointerId: 79,
+    pointerType: 'pen',
+    isPrimary: true,
+    button: 0,
+    clientX: cancelBox.x + cancelBox.width / 2,
+    clientY: cancelBox.y + 8
+  });
+  await page.evaluate(
+    ({ x, y }) => {
+      window.dispatchEvent(
+        new PointerEvent('pointermove', {
+          pointerId: 79,
+          pointerType: 'pen',
+          clientX: x,
+          clientY: y
+        })
+      );
+      window.dispatchEvent(
+        new PointerEvent('pointercancel', { pointerId: 79, pointerType: 'pen' })
+      );
+    },
+    { x: cancelBox.x + 180, y: cancelBox.y + 8 }
+  );
+  assert.equal(
+    await page.evaluate(
+      async () => (await import('/src/state/document.svelte.ts')).doc.markers[0].time
+    ),
+    6
+  );
+  console.log('✓ canceled marker drag restores its original time');
+
   // Blade cut tool snaps to marker and displays marker label
   await page.evaluate(async () => {
     const { dispatch } = await import('/src/state/document.svelte.ts');
@@ -424,6 +538,29 @@ try {
   await page.screenshot({ path: '/tmp/splice-timeline-mobile.png' });
   console.log('✓ mobile viewport fits the complete timeline');
   assert.deepEqual(errors, []);
+
+  const upgradePage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const upgradeErrors = [];
+  upgradePage.on('pageerror', (error) => upgradeErrors.push(error.message));
+  await upgradePage.addInitScript(() => {
+    localStorage.setItem('splice_welcome', '1');
+    localStorage.setItem('splice_onboard', '1');
+    localStorage.setItem('splice_last_version', '0.1.3');
+  });
+  await upgradePage.goto(server.resolvedUrls.local[0]);
+  const changelog = upgradePage.locator('.cl-dialog');
+  await changelog.waitFor();
+  assert.match(await changelog.innerText(), /v0\.1\.4/);
+  assert.match(await changelog.innerText(), /Timeline markers & hotkeys/);
+  assert.equal(await changelog.locator('.cl-new').count(), 1);
+  assert.equal(
+    await upgradePage.evaluate(() => localStorage.getItem('splice_last_version')),
+    '0.1.4'
+  );
+  await changelog.getByRole('button', { name: 'GOT IT' }).click();
+  assert.equal(await upgradePage.locator('.cl-dialog').count(), 0);
+  assert.deepEqual(upgradeErrors, []);
+  console.log('✓ 0.1.3 users see the 0.1.4 changelog and its NEW badge');
 } finally {
   await browser?.close();
   await server.close();

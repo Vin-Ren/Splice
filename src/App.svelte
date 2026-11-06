@@ -1050,7 +1050,7 @@
             ui.editingMarkerId = near.id;
           } else {
             const newMarker: Marker = {
-              id: `m${Date.now()}`,
+              id: uid('m'),
               time: Number(ui.playhead.toFixed(3)),
               label: '',
               color: 'cyan'

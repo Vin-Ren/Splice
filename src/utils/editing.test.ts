@@ -11,7 +11,7 @@ import {
   snapToMarker,
   MARKER_COLORS
 } from './editing.js';
-import { docReducer, dispatch } from '../state/document.svelte.js';
+import { doc, docReducer, dispatch } from '../state/document.svelte.js';
 import { getTimelineEnd } from '../state/ui.svelte.js';
 import type { Clip, Asset, Marker, Doc } from './helpers.js';
 const c = {
@@ -308,5 +308,31 @@ describe('document marker actions', () => {
     expect(getTimelineEnd()).toBeGreaterThanOrEqual(75);
     dispatch({ type: 'DELETE_MARKER', id: 'm-far' });
     expect(getTimelineEnd()).toBe(before);
+  });
+
+  it('groups marker dragging into one undo step and restores canceled drags', () => {
+    dispatch({
+      type: 'RESET',
+      doc: {
+        ...initialDoc,
+        markers: [{ id: 'm-drag', time: 1, label: 'Drag', color: 'cyan' }]
+      }
+    });
+
+    dispatch({ type: 'BEGIN_MARKER_DRAG' });
+    dispatch({ type: 'MOVE_MARKER', id: 'm-drag', time: 2 });
+    dispatch({ type: 'MOVE_MARKER', id: 'm-drag', time: 3 });
+    dispatch({ type: 'COMMIT_MARKER_DRAG' });
+    expect(doc.markers[0].time).toBe(3);
+
+    dispatch({ type: 'UNDO' });
+    expect(doc.markers[0].time).toBe(1);
+    dispatch({ type: 'REDO' });
+    expect(doc.markers[0].time).toBe(3);
+
+    dispatch({ type: 'BEGIN_MARKER_DRAG' });
+    dispatch({ type: 'MOVE_MARKER', id: 'm-drag', time: 6 });
+    dispatch({ type: 'CANCEL_MARKER_DRAG' });
+    expect(doc.markers[0].time).toBe(3);
   });
 });
