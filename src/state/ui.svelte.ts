@@ -116,6 +116,8 @@ export const ui = $state({
   // opened manually (since = current version, so nothing is flagged).
   changelogOpen: false,
   changelogSince: APP_VERSION,
+  // marker editor modal (marker id or null when closed)
+  editingMarkerId: null as string | null,
   // Onboarding "you did it" flags for actions that can't be inferred from doc state
   // alone (this session only). Set at the relevant handlers; read by the guide.
   tour: {

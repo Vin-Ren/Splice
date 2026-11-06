@@ -40,6 +40,15 @@
       ]
     },
     {
+      label: 'MARKERS',
+      rows: [
+        { desc: 'Add marker / edit marker at playhead', keys: ['M'] },
+        { desc: 'Jump to next marker', keys: ['⇧M'] },
+        { desc: 'Jump to previous marker', keys: ['⌘⇧M', '⌥⇧M'] },
+        { desc: 'Delete marker at playhead', keys: ['⌥M'] }
+      ]
+    },
+    {
       label: 'VIEW',
       rows: [
         { desc: 'Fit to window', keys: ['F'] },

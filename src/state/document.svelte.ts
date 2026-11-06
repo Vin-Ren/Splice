@@ -120,6 +120,8 @@ export interface Action {
   time?: number;
   label?: string;
   color?: MarkerColor;
+  marker?: Marker;
+  updates?: Partial<Omit<Marker, 'id'>>;
 }
 
 export function docReducer(doc: Doc, a: Action): Doc {
@@ -361,12 +363,14 @@ export function docReducer(doc: Doc, a: Action): Doc {
     case 'TOGGLE_MUTE':
       return { ...doc, tracks: tracks.map((t) => (t.id === a.id ? { ...t, muted: !t.muted } : t)) };
     case 'ADD_MARKER': {
-      const id = a.id || uid('m');
-      const time = Math.max(0, a.time ?? a.t ?? a.playhead ?? 0);
-      const label = (a.label ?? a.name ?? '').trim();
+      const src = a.marker;
+      const id = src?.id || a.id || uid('m');
+      const time = Math.max(0, src?.time ?? a.time ?? a.t ?? a.playhead ?? 0);
+      const label = (src?.label ?? a.label ?? a.name ?? '').trim();
+      const rawColor = src?.color ?? a.color;
       const color = (
-        ['cyan', 'yellow', 'green', 'red', 'purple', 'blue'].includes(a.color as string)
-          ? a.color!
+        ['cyan', 'yellow', 'green', 'red', 'purple', 'blue'].includes(rawColor as string)
+          ? rawColor!
           : 'cyan'
       ) as MarkerColor;
       const marker: Marker = { id, time, label, color };
@@ -377,18 +381,32 @@ export function docReducer(doc: Doc, a: Action): Doc {
     case 'UPDATE_MARKER': {
       const current = doc.markers ?? [];
       if (!a.id) return doc;
+      const u = a.updates;
       const next = current
         .map((m) => {
           if (m.id !== a.id) return m;
+          const rawColor = u?.color ?? a.color;
           const nextColor =
-            a.color && ['cyan', 'yellow', 'green', 'red', 'purple', 'blue'].includes(a.color)
-              ? a.color
+            rawColor && ['cyan', 'yellow', 'green', 'red', 'purple', 'blue'].includes(rawColor)
+              ? (rawColor as MarkerColor)
               : m.color;
+          const nextLabel =
+            u?.label !== undefined
+              ? u.label.trim()
+              : a.label !== undefined
+                ? a.label.trim()
+                : m.label;
+          const nextTime =
+            u?.time !== undefined
+              ? Math.max(0, u.time)
+              : a.time !== undefined
+                ? Math.max(0, a.time)
+                : m.time;
           return {
             ...m,
-            label: a.label !== undefined ? a.label.trim() : m.label,
+            label: nextLabel,
             color: nextColor,
-            time: a.time !== undefined ? Math.max(0, a.time) : m.time
+            time: nextTime
           };
         })
         .sort((x, y) => x.time - y.time);

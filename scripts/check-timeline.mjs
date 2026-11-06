@@ -255,6 +255,103 @@ try {
   assert.ok(fitted.min < fitted.zoom);
   await page.screenshot({ path: '/tmp/splice-timeline-fit.png' });
   console.log('✓ F fits a ten-hour timeline and resets scroll');
+
+  // ── Timeline Markers & Custom Scrollbar ──
+  await reset();
+  await page.evaluate(async () => {
+    const { ui, seek } = await import('/src/state/ui.svelte.ts');
+    ui.zoom = 50;
+    seek(5);
+  });
+  await page.waitForTimeout(50);
+
+  // Press 'm' to add a marker at 5s
+  await page.keyboard.press('m');
+  await page.waitForTimeout(100);
+  let markers = await page.evaluate(async () => {
+    const { doc } = await import('/src/state/document.svelte.ts');
+    return doc.markers.map((m) => ({ time: m.time, color: m.color, label: m.label }));
+  });
+  assert.equal(markers.length, 1);
+  assert.equal(markers[0].time, 5);
+  assert.equal(await page.locator('.tl-marker').count(), 1);
+  assert.equal(await page.locator('.tl-marker-line').count(), 1);
+  console.log('✓ M drops marker at playhead and renders flag and track hairline');
+
+  // Press 'm' again at the marker position to open marker editor dialog
+  await page.keyboard.press('m');
+  await page.waitForSelector('.marker-dialog');
+  await page.fill('#marker-name-input', 'Chorus');
+  await page.click('.marker-color-btn.marker--yellow');
+  await page.click('.marker-actions .btn--solid');
+  await page.waitForTimeout(100);
+
+  markers = await page.evaluate(async () => {
+    const { doc } = await import('/src/state/document.svelte.ts');
+    return doc.markers.map((m) => ({ time: m.time, color: m.color, label: m.label }));
+  });
+  assert.equal(markers[0].label, 'Chorus');
+  assert.equal(markers[0].color, 'yellow');
+  console.log('✓ pressing M on marker opens editor and commits name and color');
+
+  // Add another marker at 10s
+  await page.evaluate(async () => {
+    const { seek } = await import('/src/state/ui.svelte.ts');
+    seek(10);
+  });
+  await page.keyboard.press('m');
+  await page.waitForTimeout(100);
+
+  // Jump back to 0s, test Shift+M (next) and Alt+Shift+M (prev)
+  await page.evaluate(async () => {
+    const { seek } = await import('/src/state/ui.svelte.ts');
+    seek(0);
+  });
+  await page.keyboard.press('Shift+KeyM');
+  await page.waitForTimeout(50);
+  let ph = await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playhead);
+  assert.equal(ph, 5);
+
+  await page.keyboard.press('Shift+KeyM');
+  await page.waitForTimeout(50);
+  ph = await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playhead);
+  assert.equal(ph, 10);
+
+  await page.keyboard.press('Alt+Shift+KeyM');
+  await page.waitForTimeout(50);
+  ph = await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playhead);
+  assert.equal(ph, 5);
+  console.log('✓ Shift+M and Alt+Shift+M navigate between markers accurately');
+
+  // Alt+M deletes marker at playhead (5s)
+  await page.keyboard.press('Alt+KeyM');
+  await page.waitForTimeout(100);
+  markers = await page.evaluate(
+    async () => (await import('/src/state/document.svelte.ts')).doc.markers
+  );
+  assert.equal(markers.length, 1);
+  assert.equal(markers[0].time, 10);
+  console.log('✓ Alt+M deletes marker at playhead');
+
+  // Drag marker on ruler to test movement and snapping to cut point (clip 'right' at 6s)
+  const markerFlag = page.locator('.tl-marker');
+  const box = await markerFlag.boundingBox();
+  assert.ok(box);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  const rulerBox = await page.locator('.tl-ruler').boundingBox();
+  assert.ok(rulerBox);
+  // Move to ~6.05s (near 6.00s cut point at zoom 50) -> snaps to exactly 6.000s
+  await page.mouse.move(rulerBox.x + 6.05 * 50, rulerBox.y + 10);
+  await page.waitForTimeout(50);
+  await page.mouse.up();
+  await page.waitForTimeout(50);
+  markers = await page.evaluate(
+    async () => (await import('/src/state/document.svelte.ts')).doc.markers
+  );
+  assert.equal(markers[0].time, 6);
+  console.log('✓ dragging marker on ruler moves marker and snaps to clip cut point');
+
   await page.evaluate(async () => {
     (await import('/src/state/ui.svelte.ts')).ui.mobilePanel = 'timeline';
   });

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { canSplit, rulerInterval } from '../utils/editing.js';
+  import { canSplit, rulerInterval, MARKER_COLORS } from '../utils/editing.js';
   import { onMount, untrack } from 'svelte';
   import { doc, dispatch, assets, project } from '../state/document.svelte.js';
   import {
@@ -15,7 +15,14 @@
     getTimelineEnd,
     getDuration
   } from '../state/ui.svelte.js';
-  import { uid, clipInterval, formatRuler, type Clip, type Asset } from '../utils/helpers.js';
+  import {
+    uid,
+    clipInterval,
+    formatRuler,
+    type Clip,
+    type Asset,
+    type Marker
+  } from '../utils/helpers.js';
   import { longpress } from '../utils/longpress.js';
   import ClipComponent from './Clip.svelte';
 
@@ -275,8 +282,98 @@
     window.addEventListener('pointercancel', up);
   }
 
+  let draggingMarkerId = $state<string | null>(null);
+
+  function startMarkerDrag(e: PointerEvent, marker: Marker) {
+    if (e.button !== 0) return;
+    if (!e.isPrimary) return;
+    e.stopPropagation();
+    const pid = e.pointerId;
+    const startX = e.clientX;
+    const initialTime = marker.time;
+    let didMove = false;
+    seek(marker.time);
+
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      if (!didMove && Math.abs(ev.clientX - startX) > 2) {
+        didMove = true;
+        draggingMarkerId = marker.id;
+      }
+      if (!didMove) return;
+
+      let targetTime = xToTime(ev.clientX);
+      // Snap to zero, playhead, and cut boundaries unless Alt is held
+      if (!ev.altKey) {
+        const snapTargets = [0, ui.playhead];
+        for (const c of doc.clips) {
+          const iv = clipInterval(c);
+          snapTargets.push(iv.start, iv.end);
+        }
+        const snapThresholdSec = 8 / ui.zoom;
+        let closest: number | null = null;
+        let minDiff = snapThresholdSec;
+        for (const t of snapTargets) {
+          const diff = Math.abs(t - targetTime);
+          if (diff <= minDiff) {
+            minDiff = diff;
+            closest = t;
+          }
+        }
+        if (closest !== null) targetTime = closest;
+      }
+      targetTime = Math.max(0, Math.min(getTimelineEnd(), Number(targetTime.toFixed(3))));
+      dispatch({ type: 'MOVE_MARKER', id: marker.id, time: targetTime });
+      seek(targetTime);
+    };
+
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      draggingMarkerId = null;
+      if (didMove) {
+        const current = doc.markers.find((m) => m.id === marker.id);
+        if (current && current.time !== initialTime) {
+          // Record final position in undo history
+          dispatch({ type: 'UPDATE_MARKER', id: marker.id, updates: { time: current.time } });
+        }
+      }
+    };
+
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  }
+
+  function openMarkerMenu(x: number, y: number, marker: Marker) {
+    openMenu(x, y, [
+      {
+        label: 'Edit Marker…',
+        onClick: () => {
+          ui.editingMarkerId = marker.id;
+        }
+      },
+      { divider: true },
+      ...MARKER_COLORS.map((c) => ({
+        label: `Color: ${c.charAt(0).toUpperCase() + c.slice(1)}`,
+        onClick: () => dispatch({ type: 'UPDATE_MARKER', id: marker.id, updates: { color: c } })
+      })),
+      { divider: true },
+      {
+        label: 'Delete Marker',
+        danger: true,
+        onClick: () => dispatch({ type: 'DELETE_MARKER', id: marker.id })
+      }
+    ]);
+  }
+
   function laneTargets(trackId: string, excludeId?: string): number[] {
     const targets = [0, ui.playhead];
+    for (const m of doc.markers) {
+      targets.push(m.time);
+    }
     doc.clips
       .filter((c: Clip) => c.trackId === trackId && c.id !== excludeId)
       .forEach((c: Clip) => {
@@ -589,6 +686,29 @@
 
   function openBgMenu(x: number, y: number) {
     openMenu(x, y, [
+      {
+        label: 'Add marker at playhead',
+        hint: 'M',
+        onClick: () => {
+          const newMarker: Marker = {
+            id: `m${Date.now()}`,
+            time: Number(ui.playhead.toFixed(3)),
+            label: '',
+            color: 'cyan'
+          };
+          dispatch({ type: 'ADD_MARKER', marker: newMarker });
+        }
+      },
+      ...(doc.markers.length
+        ? [
+            {
+              label: 'Clear all markers',
+              danger: true,
+              onClick: () => dispatch({ type: 'CLEAR_MARKERS' })
+            }
+          ]
+        : []),
+      { divider: true },
       { label: 'Add video track', onClick: () => addTrack('video') },
       { label: 'Add audio track', onClick: () => addTrack('audio') },
       { divider: true },
@@ -781,6 +901,35 @@
                 <span class="tick-label mono">{formatRuler(t)}</span>
               </div>
             {/each}
+
+            {#each doc.markers as marker (marker.id)}
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div
+                class="tl-marker{draggingMarkerId === marker.id ? ' is-dragging' : ''}"
+                style="left:{marker.time * ui.zoom}px;{inGutter(marker.time)
+                  ? 'visibility:hidden;'
+                  : ''}"
+                data-tip="{marker.label
+                  ? marker.label + ' · '
+                  : ''}Double-click to edit · drag to move"
+                onpointerdown={(e) => startMarkerDrag(e, marker)}
+                ondblclick={(e) => {
+                  e.stopPropagation();
+                  ui.editingMarkerId = marker.id;
+                }}
+                oncontextmenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openMarkerMenu(e.clientX, e.clientY, marker);
+                }}
+                use:longpress={(x, y) => openMarkerMenu(x, y, marker)}
+              >
+                <div class="tl-marker-flag marker--{marker.color ?? 'cyan'}"></div>
+                {#if marker.label}
+                  <span class="tl-marker-label mono">{marker.label}</span>
+                {/if}
+              </div>
+            {/each}
           </div>
         </div>
 
@@ -969,6 +1118,15 @@
             data-tip="Sequence end — export stops here"
           ></div>
         {/if}
+
+        {#each doc.markers as marker (marker.id)}
+          {#if !inGutter(marker.time)}
+            <div
+              class="tl-marker-line marker--{marker.color ?? 'cyan'}"
+              style="left:{GUTTER_W + marker.time * ui.zoom}px"
+            ></div>
+          {/if}
+        {/each}
       </div>
     </div>
   </div>

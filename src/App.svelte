@@ -17,6 +17,7 @@
   import NewProjectDialog from './components/NewProjectDialog.svelte';
   import RelinkPrompt from './components/RelinkPrompt.svelte';
   import ChangelogDialog from './components/ChangelogDialog.svelte';
+  import MarkerDialog from './components/MarkerDialog.svelte';
 
   import {
     dispatch,
@@ -41,7 +42,8 @@
   } from './state/ui.svelte.js';
   import { APP_VERSION, LAST_VERSION_KEY, isNewerVersion } from './version.js';
   import { uid, FRAME, detectKind } from './utils/helpers.js';
-  import type { Asset, ExportSettings } from './utils/helpers.js';
+  import type { Asset, ExportSettings, Marker } from './utils/helpers.js';
+  import { findMarkerNear, nextMarker, prevMarker } from './utils/editing.js';
   import { setWorker, engineSend } from './engine/bridge.js';
   import { AudioMixer, type AudioClipDesc } from './engine/AudioMixer.js';
   import { audibleClips } from './engine/audioTimeline.js';
@@ -1022,6 +1024,41 @@
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         dispatch({ type: 'DELETE', leaveGap: e.altKey || e.shiftKey });
+      } else if (e.code === 'KeyM' || e.key === 'm' || e.key === 'M' || e.key === 'µ') {
+        if (e.altKey && !e.shiftKey) {
+          e.preventDefault();
+          const near = findMarkerNear(doc.markers, ui.playhead, 8 / ui.zoom);
+          if (near) dispatch({ type: 'DELETE_MARKER', id: near.id });
+        } else if (e.shiftKey && (mod || e.altKey)) {
+          e.preventDefault();
+          const prev = prevMarker(doc.markers, ui.playhead);
+          if (prev) {
+            seek(prev.time);
+            flash(prev.id);
+          }
+        } else if (e.shiftKey && !mod && !e.altKey) {
+          e.preventDefault();
+          const next = nextMarker(doc.markers, ui.playhead);
+          if (next) {
+            seek(next.time);
+            flash(next.id);
+          }
+        } else if (!e.shiftKey && !e.altKey && !mod) {
+          e.preventDefault();
+          const near = findMarkerNear(doc.markers, ui.playhead, 8 / ui.zoom);
+          if (near) {
+            ui.editingMarkerId = near.id;
+          } else {
+            const newMarker: Marker = {
+              id: `m${Date.now()}`,
+              time: Number(ui.playhead.toFixed(3)),
+              label: '',
+              color: 'cyan'
+            };
+            dispatch({ type: 'ADD_MARKER', marker: newMarker });
+            flash(newMarker.id);
+          }
+        }
       } else if (e.key === 'F11') {
         e.preventDefault();
         const el = document.querySelector('.preview') as HTMLElement | null;
@@ -1237,6 +1274,7 @@
   <ShortcutsModal />
   <OnboardingGuide />
   <ConfirmDialog />
+  <MarkerDialog />
   <ExportDialog
     onStart={startExport}
     onCancel={cancelExport}
