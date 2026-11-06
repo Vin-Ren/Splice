@@ -1,3 +1,4 @@
+import { canSplit, resolveTrim, EDIT_EPS } from '../utils/editing.js';
 import {
   uid,
   clipDur,
@@ -159,8 +160,7 @@ function docReducer(doc: Doc, a: Action): Doc {
       if (i < 0) return doc;
       const c = clips[i];
       const offset = a.t! - c.trackStart;
-      const dur = clipDur(c);
-      if (offset <= 0.001 || offset >= dur - 0.001) return doc;
+      if (!canSplit(c, a.t!)) return doc;
       const srcCut = c.in + offset * c.speed;
       const left: Clip = { ...c, out: srcCut };
       const right: Clip = { ...c, id: uid('c'), in: srcCut, trackStart: c.trackStart + offset };
@@ -252,13 +252,24 @@ function docReducer(doc: Doc, a: Action): Doc {
       const clone: Clip = { ...c, id: a.id || uid('c'), trackStart: start };
       return { ...doc, clips: ripplePlaceClips(clips, [clone]), ...selOne(clone.id) };
     }
-    case 'TRIM':
-      return {
-        ...doc,
-        clips: clips.map((c) =>
-          c.id === a.clipId ? { ...c, in: a.in!, out: a.out!, trackStart: a.trackStart! } : c
-        )
-      };
+    case 'TRIM': {
+      const c = clips.find((c) => c.id === a.clipId);
+      if (!c) return doc;
+      const edge =
+        Math.abs(a.trackStart! - c.trackStart) > EDIT_EPS || Math.abs(a.in! - c.in) > EDIT_EPS
+          ? 'l'
+          : 'r';
+      const time = edge === 'l' ? a.trackStart! : c.trackStart + (a.out! - c.in) / c.speed;
+      const result = resolveTrim(
+        c,
+        assets.find((x) => x.id === c.sourceId) ?? null,
+        clips,
+        edge,
+        time
+      );
+      if (!result || sameGeometry(c, result.clip)) return doc;
+      return { ...doc, clips: clips.map((x) => (x.id === c.id ? result.clip : x)) };
+    }
     case 'SPEED': {
       if (!Number.isFinite(a.v)) return doc;
       const base = a.baseClips ?? clips;
@@ -287,25 +298,24 @@ function docReducer(doc: Doc, a: Action): Doc {
         )
       };
     case 'SET_IN':
-      return {
-        ...doc,
-        clips: clips.map((c) => {
-          if (c.id !== doc.selectedClipId) return c;
-          const srcAt = c.in + (a.playhead! - c.trackStart) * c.speed;
-          const ni = Math.max(0, Math.min(c.out - c.speed * 0.1, srcAt));
-          return { ...c, in: ni, trackStart: Math.max(0, a.playhead!) };
-        })
-      };
-    case 'SET_OUT':
-      return {
-        ...doc,
-        clips: clips.map((c) => {
-          if (c.id !== doc.selectedClipId) return c;
-          const srcAt = c.in + (a.playhead! - c.trackStart) * c.speed;
-          const no = Math.max(c.in + c.speed * 0.1, srcAt);
-          return { ...c, out: no };
-        })
-      };
+    case 'SET_OUT': {
+      const c = clips.find((c) => c.id === doc.selectedClipId);
+      if (!c) return doc;
+      const result = resolveTrim(
+        c,
+        assets.find((x) => x.id === c.sourceId) ?? null,
+        clips,
+        a.type === 'SET_IN' ? 'l' : 'r',
+        a.playhead!
+      );
+      if (
+        !result ||
+        Math.abs(result.value - a.playhead!) > EDIT_EPS ||
+        sameGeometry(c, result.clip)
+      )
+        return doc;
+      return { ...doc, clips: clips.map((x) => (x.id === c.id ? result.clip : x)) };
+    }
     case 'ADD_TRACK': {
       const kind = a.kind || 'video';
       const kindLabel = kind === 'audio' ? 'Audio' : 'Video';
@@ -699,7 +709,36 @@ export function listProjects(): ProjectRegistryEntry[] {
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+let onValidEdit = () => {};
+export function setValidEditHandler(handler: () => void) {
+  onValidEdit = handler;
+}
+function sameGeometry(a: Clip, b: Clip) {
+  return (
+    Math.abs(a.in - b.in) < EDIT_EPS &&
+    Math.abs(a.out - b.out) < EDIT_EPS &&
+    Math.abs(a.trackStart - b.trackStart) < EDIT_EPS
+  );
+}
+let trimSnapshot: Doc | null = null;
 export function dispatch(action: Action) {
+  if (action.type === 'BEGIN_TRIM') {
+    trimSnapshot ??= hist.present;
+    return;
+  }
+  if (action.type === 'COMMIT_TRIM' || action.type === 'CANCEL_TRIM') {
+    if (!trimSnapshot) return;
+    const before = trimSnapshot;
+    trimSnapshot = null;
+    if (action.type === 'CANCEL_TRIM') hist.present = before;
+    else if (JSON.stringify(before.clips) !== JSON.stringify(hist.present.clips)) {
+      hist.past = [...hist.past, before];
+      hist.future = [];
+    }
+    scheduleSave();
+    return;
+  }
+
   if (action.type === 'UNDO') {
     if (!hist.past.length) return;
     const past = hist.past.slice();
@@ -743,6 +782,7 @@ export function dispatch(action: Action) {
   }
 
   const next = docReducer(hist.present, action);
+  if (next !== hist.present && ['SPLIT', 'SET_IN', 'SET_OUT'].includes(action.type)) onValidEdit();
   if (next === hist.present) return;
   if (
     NON_HISTORY.has(action.type) ||

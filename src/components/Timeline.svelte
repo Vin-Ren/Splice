@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { canSplit, rulerInterval } from '../utils/editing.js';
   import { onMount, untrack } from 'svelte';
   import { doc, dispatch, assets, project } from '../state/document.svelte.js';
   import {
@@ -10,7 +11,7 @@
     flash,
     getFitZoom,
     zoomMax,
-    zoomMin,
+    getZoomMin,
     getTimelineEnd,
     getDuration
   } from '../state/ui.svelte.js';
@@ -24,14 +25,6 @@
   const RULER_H = 24;
   const LANE_GAP = 8;
   const LANES_PAD = 10;
-
-  function tickInterval(z: number): number {
-    const target = 84 / z;
-    // Subsecond steps kick in when zoomed in far enough (short clips / fine trims).
-    const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 3600];
-    for (const s of steps) if (s >= target) return s;
-    return 7200;
-  }
 
   let contentRef: HTMLDivElement;
   let scrollRef: HTMLDivElement;
@@ -80,22 +73,28 @@
 
   const assetMap = $derived(Object.fromEntries(assets.map((a: Asset) => [a.id, a])));
 
-  const contentW = $derived(Math.max(getTimelineEnd() * ui.zoom + 28, 400));
+  const contentW = $derived(Math.max(getTimelineEnd() * ui.zoom + 28, ui.viewportW));
   const totalW = $derived(GUTTER_W + contentW);
 
   const ticks = $derived(() => {
-    const interval = tickInterval(ui.zoom);
+    const interval = rulerInterval(ui.zoom);
     const maxT = (Math.ceil(getTimelineEnd() / interval) + 1) * interval;
     const arr: number[] = [];
-    for (let t = 0; t <= maxT; t += interval) arr.push(t);
+    for (
+      let t = Math.max(0, Math.floor(scrollX / ui.zoom / interval) - 1) * interval;
+      t <= Math.min(maxT, (scrollX + ui.viewportW) / ui.zoom + interval);
+      t += interval
+    )
+      arr.push(t);
     return arr;
   });
 
   // FIT button is "active" when the current zoom already shows the whole timeline.
-  const atFit = $derived(Math.abs(ui.zoom - getFitZoom()) < 0.5);
+  const atFit = $derived(Math.abs(ui.zoom / getFitZoom() - 1) < 0.01);
 
   function xToTime(clientX: number): number {
     if (!scrollRef) return 0;
+    void scrollX;
     const r = scrollRef.getBoundingClientRect();
     return Math.max(0, (clientX - r.left - GUTTER_W + scrollRef.scrollLeft) / ui.zoom);
   }
@@ -123,7 +122,8 @@
     const el = scrollRef;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver((ents) => {
-      ui.viewportW = ents[0].contentRect.width - GUTTER_W;
+      const width = ents[0].contentRect.width - GUTTER_W;
+      if (width > 0) ui.viewportW = width;
     });
     ro.observe(el);
     ui.viewportW = el.clientWidth - GUTTER_W;
@@ -205,7 +205,7 @@
     untrack(() => {
       const el = scrollRef;
       const viewW = el.clientWidth - GUTTER_W; // visible lane width (px)
-      if (viewW <= 0) return;
+      if (viewW <= 0 || getTimelineEnd() * ui.zoom + 28 <= viewW) return;
       const x = ph * ui.zoom; // playhead x in lane content space
       const pad = 24;
       const left = el.scrollLeft;
@@ -226,6 +226,22 @@
     scrollRef.scrollLeft = pa.time * z - (pa.clientX - rect.left - GUTTER_W);
     anchorRef = null;
   });
+
+  onMount(() => {
+    const listener = (e: Event) => navigation(e as CustomEvent<{ kind: string; zoom?: number }>);
+    window.addEventListener('splice-navigation', listener);
+    return () => window.removeEventListener('splice-navigation', listener);
+  });
+  function navigation(e: CustomEvent<{ kind: string; zoom?: number }>) {
+    if (e.detail.kind === 'fit') fitTimeline();
+    else zoomAtPlayhead(e.detail.zoom!);
+  }
+
+  function fitTimeline() {
+    anchorRef = null;
+    fit();
+    if (scrollRef) scrollRef.scrollLeft = 0;
+  }
 
   function zoomAtPlayhead(newZoom: number) {
     if (scrollRef) {
@@ -482,17 +498,13 @@
   }
 
   function handleTrimStart() {
-    dispatch({ type: 'BEGIN' });
+    dispatch({ type: 'BEGIN_TRIM' });
   }
 
-  function handleTrimEnd() {
-    // Intentionally a no-op for zoom. Previously this force-fitted the view
-    // (zoomTo(getFitZoom())) whenever trimming changed the timeline length,
-    // which made the whole view "snap to full timeline" after every resize.
-    // History was already snapshotted in handleTrimStart, so nothing to do here.
+  function handleTrimEnd(canceled = false) {
+    dispatch({ type: canceled ? 'CANCEL_TRIM' : 'COMMIT_TRIM' });
     snapTime = null;
   }
-
   function handleSnapHint(t: number | null) {
     snapTime = t;
   }
@@ -668,11 +680,12 @@
   <div class="tl-toolbar">
     <div class="tl-tools">
       <button
+        aria-pressed={ui.bladeMode}
         class="btn btn--mono{ui.bladeMode ? ' is-active' : ''}"
         onclick={() => {
           ui.bladeMode = !ui.bladeMode;
         }}
-        data-tip="Blade mode — click a clip to split it ( B )">CUT</button
+        data-tip="Blade mode — click to cut; snaps near playhead; Alt bypasses ( B )">CUT</button
       >
       <button
         class="btn btn--mono mobile-hide"
@@ -680,6 +693,7 @@
           if (doc.selectedClipId)
             dispatch({ type: 'SPLIT', clipId: doc.selectedClipId, t: ui.playhead });
         }}
+        disabled={!doc.clips.some((c) => c.id === doc.selectedClipId && canSplit(c, ui.playhead))}
         data-tip="Split selected clip at playhead ( S )">SPLIT</button
       >
       <button
@@ -703,7 +717,7 @@
       <button
         class="btn btn--icon"
         onclick={() => zoomAtPlayhead(ui.zoom / 1.3)}
-        disabled={ui.zoom <= zoomMin}
+        disabled={ui.zoom <= getZoomMin()}
         data-tip="Zoom out ( − )">−</button
       >
       <span class="zoom-meter mono mobile-hide">▭▭▭</span>
@@ -715,7 +729,7 @@
       >
       <button
         class="btn btn--icon{atFit ? ' is-active' : ''}"
-        onclick={fit}
+        onclick={fitTimeline}
         data-tip="Fit whole timeline ( F )">FIT</button
       >
     </div>

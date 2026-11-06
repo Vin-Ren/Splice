@@ -21,6 +21,8 @@
       label: 'TIMELINE',
       rows: [
         { desc: 'Split at playhead', keys: ['S'] },
+        { desc: 'Bypass cut / trim snapping', keys: ['Alt'] },
+        { desc: 'Cancel active trim', keys: ['Esc'] },
         { desc: 'Blade mode toggle', keys: ['B'] },
         { desc: 'Set In point', keys: ['I'] },
         { desc: 'Set Out point', keys: ['O'] },

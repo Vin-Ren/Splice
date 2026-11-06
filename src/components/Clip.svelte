@@ -1,12 +1,7 @@
 <script lang="ts">
-  import {
-    posterColor,
-    clipDur,
-    clipInterval,
-    snapValue,
-    type Clip,
-    type Asset
-  } from '../utils/helpers.js';
+  import { onDestroy } from 'svelte';
+  import { resolveCut, resolveTrim } from '../utils/editing.js';
+  import { posterColor, clipDur, snapValue, type Clip, type Asset } from '../utils/helpers.js';
   import { ui, openMenu } from '../state/ui.svelte.js';
   import { dispatch, copySelection, hasClipboard } from '../state/document.svelte.js';
   import { longpress } from '../utils/longpress.js';
@@ -25,7 +20,7 @@
     onMoveToTrack: (clipId: string, newTrackId: string, newStart: number) => void;
     onTrim: (id: string, inS: number, outS: number, ts: number) => void;
     onTrimStart: () => void;
-    onTrimEnd: () => void;
+    onTrimEnd: (canceled?: boolean) => void;
     onBeginDrag: () => void;
     onEndDrag: (canceled?: boolean) => void;
     onSplit: (clipId: string, t: number) => void;
@@ -68,7 +63,6 @@
 
   // Minimum timeline length a clip may ever occupy (seconds). Guards against
   // 0-width slivers that can't be grabbed again.
-  const MIN_DUR = 0.1;
 
   // A clip is "missing" when its source asset is absent or offline (media not loaded
   // — e.g. after a page reload before re-import). Derived from the asset, NOT a stored
@@ -157,25 +151,37 @@
     }));
   });
 
-  // ── Snap helper ─────────────────────────────────────────────────────────────
-  // Returns the snapped time and reports the guide line. Hold Alt to bypass snapping.
-  function applySnap(time: number, bypass: boolean): number {
-    if (bypass) {
-      onSnapHint(null);
-      return time;
-    }
-    const s = snapValue(time, targets, ui.zoom);
-    onSnapHint(s.snapped ? s.value : null);
-    return s.value;
+  let cutHover = $state<number | null>(null);
+  let cutAlt = $state(false);
+  let scrollRevision = $state(0);
+  const cut = $derived.by(() => {
+    void scrollRevision;
+    void ui.zoom;
+    return cutHover == null
+      ? null
+      : resolveCut(clip, xToTime(cutHover), ui.playhead, ui.zoom, cutAlt);
+  });
+  $effect(() => {
+    if (!ui.bladeMode) cutHover = null;
+  });
+  $effect(() => {
+    if (ui.bladeMode && cleanupTrim) cleanupTrim(true);
+  });
+  let cleanupTrim: ((cancel: boolean) => void) | null = null;
+  let activeEdge = $state<'l' | 'r' | null>(null);
+  let trimLabel = $state('');
+  onDestroy(() => cleanupTrim?.(true));
+  function updateAlt(e: KeyboardEvent) {
+    cutAlt = e.altKey;
   }
-
   // ── Move (and cross-track drag) ───────────────────────────────────────────────
   function onClipDown(e: PointerEvent) {
     if (e.button !== 0) return;
     if (!e.isPrimary) return; // ignore non-primary touch points (multi-touch)
     e.stopPropagation();
     if (ui.bladeMode) {
-      onSplit(clip.id, xToTime(e.clientX));
+      const result = resolveCut(clip, xToTime(e.clientX), ui.playhead, ui.zoom, e.altKey);
+      if (result.valid) onSplit(clip.id, result.value);
       return;
     }
     // Shift/Ctrl/Cmd-click toggles this clip in the multi-selection (no drag).
@@ -343,72 +349,87 @@
     e.stopPropagation();
     onSelect(clip.id);
 
-    const speed = clip.speed;
-    const origIn = clip.in,
-      origOut = clip.out,
-      origStart = clip.trackStart;
-    const origDur = clipDur(clip);
-    const rightEdge = origStart + origDur;
+    const original = { ...clip };
     const pid = e.pointerId;
-
-    // Neighbor bounds on this lane: can't trim past an adjacent clip.
-    let leftBound = 0,
-      rightBound = Infinity;
-    for (const c of otherClips) {
-      if (c.id === clip.id) continue;
-      const iv = clipInterval(c);
-      if (iv.end <= origStart + 1e-4) leftBound = Math.max(leftBound, iv.end);
-      if (iv.start >= rightEdge - 1e-4) rightBound = Math.min(rightBound, iv.start);
-    }
-
+    const target = e.currentTarget as HTMLElement;
     onTrimStart();
-
+    ui.playing = false;
+    activeEdge = edge;
+    try {
+      target.setPointerCapture?.(pid);
+    } catch {
+      /* Pointer may have ended before capture; window listeners still handle cleanup. */
+    }
     const move = (ev: PointerEvent) => {
       if (ev.pointerId !== pid) return;
-      const t = applySnap(xToTime(ev.clientX), ev.altKey);
-
-      if (edge === 'l') {
-        // Left edge moves; right edge is pinned at rightEdge.
-        // Video: exposing earlier source is bounded by source start (in >= 0).
-        // Image: source has no head — in stays 0, only the length changes.
-        let lo = leftBound;
-        if (!isImg) lo = Math.max(lo, origStart - origIn / speed);
-        const newStart = Math.min(Math.max(t, lo), rightEdge - MIN_DUR);
-        const newIn = isImg ? origIn : Math.max(0, origIn + (newStart - origStart) * speed);
-        const newOut = isImg ? newIn + (rightEdge - newStart) * speed : origOut;
-        onTrim(clip.id, newIn, newOut, newStart);
-      } else {
-        // Right edge moves; left edge (trackStart) is pinned.
-        // Video: tail bounded by source length (out <= asset.duration).
-        // Image: unbounded except by a neighbor on the right.
-        let hi = rightBound;
-        if (!isImg && asset) hi = Math.min(hi, origStart + (asset.duration - origIn) / speed);
-        const newEnd = Math.max(Math.min(t, hi), origStart + MIN_DUR);
-        const rawOut = origIn + (newEnd - origStart) * speed;
-        const newOut = isImg
-          ? rawOut
-          : Math.min(asset ? asset.duration : rawOut, Math.max(origIn + MIN_DUR * speed, rawOut));
-        onTrim(clip.id, origIn, newOut, origStart);
-      }
+      const result = resolveTrim(
+        original,
+        asset,
+        otherClips,
+        edge,
+        xToTime(ev.clientX),
+        [ui.playhead, ...targets],
+        ui.zoom,
+        ev.altKey
+      );
+      if (!result) return;
+      onSnapHint(result.snap);
+      const c = result.clip;
+      trimLabel = `${result.value.toFixed(3)}s · ${clipDur(c).toFixed(3)}s duration`;
+      onTrim(clip.id, c.in, c.out, c.trackStart);
     };
-
-    const up = (ev: PointerEvent) => {
-      if (ev.pointerId !== pid) return;
-      onSnapHint(null);
-      onTrimEnd();
+    const finish = (cancel: boolean) => {
+      cleanupTrim = null;
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancelPointer);
+      window.removeEventListener('keydown', key, true);
+      window.removeEventListener('blur', blur);
+      if (target.hasPointerCapture?.(pid)) target.releasePointerCapture(pid);
+      activeEdge = null;
+      trimLabel = '';
+      onSnapHint(null);
+      onTrimEnd(cancel);
     };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId === pid) finish(false);
+    };
+    const cancelPointer = (ev: PointerEvent) => {
+      if (ev.pointerId === pid) finish(true);
+    };
+    const blur = () => finish(true);
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        finish(true);
+      }
+    };
+    cleanupTrim = finish;
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancelPointer);
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('blur', blur);
   }
 
   // Coordinate-based opener shared by right-click (desktop) and long-press (touch).
-  function openClipMenu(x: number, y: number) {
+  function openClipMenu(x: number, y: number, bypass = cutAlt) {
+    const here = resolveCut(clip, xToTime(x), ui.playhead, ui.zoom, bypass);
     onSelect(clip.id);
     openMenu(x, y, [
-      { label: 'Split here', hint: '⌖', onClick: () => onSplit(clip.id, xToTime(x)) },
-      { label: 'Split at playhead', hint: 'S', onClick: () => onSplit(clip.id, ui.playhead) },
+      {
+        label: 'Split here',
+        hint: '⌖',
+        disabled: !here.valid,
+        onClick: () => onSplit(clip.id, here.value)
+      },
+      {
+        label: 'Split at playhead',
+        hint: 'S',
+        disabled: !resolveCut(clip, ui.playhead, ui.playhead, ui.zoom).valid,
+        onClick: () => onSplit(clip.id, ui.playhead)
+      },
       { label: 'Duplicate', hint: 'D', onClick: () => onDuplicate(clip.id) },
       { divider: true },
       { label: 'Copy', hint: '⌘C', onClick: () => copySelection() },
@@ -427,9 +448,21 @@
   function onClipCtx(e: MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
-    openClipMenu(e.clientX, e.clientY);
+    openClipMenu(e.clientX, e.clientY, e.altKey);
   }
 </script>
+
+<svelte:window
+  onkeydown={updateAlt}
+  onkeyup={updateAlt}
+  onscrollcapture={() => {
+    scrollRevision++;
+  }}
+  onblur={() => {
+    cutHover = null;
+    cutAlt = false;
+  }}
+/>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
@@ -437,11 +470,30 @@
     ? ' is-selected'
     : ''}{clip.id === ui.flashId ? ' clip--enter' : ''}{isMissing ? ' clip--missing' : ''}"
   style="left:{left}px; width:{w}px; {isAud ? '' : `background:${posterColor(clip.sourceId)}`}"
+  onpointermove={(e) => {
+    cutHover = e.clientX;
+    cutAlt = e.altKey;
+  }}
+  onpointerleave={() => {
+    cutHover = null;
+  }}
   onpointerdown={onClipDown}
   oncontextmenu={onClipCtx}
-  use:longpress={openClipMenu}
+  use:longpress={(x, y, target) => {
+    if (!(target instanceof Element) || !target.closest('.clip-trim')) openClipMenu(x, y);
+  }}
   title={asset ? asset.name : clip.sourceId}
 >
+  {#if ui.bladeMode && cut != null}
+    <div
+      class="cut-preview"
+      class:invalid={!cut.valid}
+      class:snapped={cut.snapped}
+      style="left:{(cut.value - clip.trackStart) * ui.zoom}px"
+    >
+      <span>{cut.value.toFixed(3)}s{cut.snapped ? ' · Playhead' : ''}</span>
+    </div>
+  {/if}
   {#if isAud}
     <svg class="clip-wave-svg" viewBox={waveViewBox} preserveAspectRatio="none" aria-hidden="true">
       <path d={wavePath} />
@@ -485,10 +537,12 @@
   {#if clip.speed !== 1}
     <div class="clip-badge mono">{clip.speed.toFixed(2)}×</div>
   {/if}
+  {#if trimLabel}<div class="trim-feedback">{trimLabel}</div>{/if}
   {#if !ui.bladeMode && !isMissing}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="clip-trim clip-trim--l"
+      class:is-trimming={activeEdge === 'l'}
       onpointerdown={(e) => onTrimDown(e, 'l')}
       data-tip={isImg ? 'Drag to change duration' : 'Drag to trim the head'}
     >
@@ -497,6 +551,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="clip-trim clip-trim--r"
+      class:is-trimming={activeEdge === 'r'}
       onpointerdown={(e) => onTrimDown(e, 'r')}
       data-tip={isImg ? 'Drag to change duration' : 'Drag to trim the tail'}
     >

@@ -1,0 +1,85 @@
+import { clipDur, clipInterval, type Clip, type Asset } from './helpers.js';
+export const MIN_CLIP_DURATION = 0.1;
+export const EDIT_EPS = 1e-9;
+export function canSplit(c: Clip, time: number) {
+  const offset = time - c.trackStart;
+  return (
+    Number.isFinite(time) &&
+    offset >= MIN_CLIP_DURATION - EDIT_EPS &&
+    offset <= clipDur(c) - MIN_CLIP_DURATION + EDIT_EPS
+  );
+}
+export function resolveCut(c: Clip, time: number, playhead: number, zoom: number, bypass = false) {
+  const snapped = !bypass && canSplit(c, playhead) && Math.abs(time - playhead) * zoom <= 10;
+  const value = snapped ? playhead : time;
+  return { value, snapped, valid: canSplit(c, value) };
+}
+export function trimBounds(c: Clip, asset: Asset | null, clips: Clip[], edge: 'l' | 'r') {
+  const end = c.trackStart + clipDur(c);
+  let lo = edge === 'l' ? 0 : c.trackStart + MIN_CLIP_DURATION;
+  let hi = edge === 'l' ? end - MIN_CLIP_DURATION : Infinity;
+  for (const other of clips) {
+    if (other.id === c.id || other.trackId !== c.trackId) continue;
+    const iv = clipInterval(other);
+    if (edge === 'l' && iv.end <= c.trackStart + EDIT_EPS) lo = Math.max(lo, iv.end);
+    if (edge === 'r' && iv.start >= end - EDIT_EPS) hi = Math.min(hi, iv.start);
+  }
+  if (asset?.kind !== 'image') {
+    if (edge === 'l') lo = Math.max(lo, c.trackStart - c.in / c.speed);
+    else hi = Math.min(hi, c.trackStart + ((asset?.duration ?? c.out) - c.in) / c.speed);
+  }
+  return { lo, hi };
+}
+export function resolveTrim(
+  c: Clip,
+  asset: Asset | null,
+  clips: Clip[],
+  edge: 'l' | 'r',
+  time: number,
+  targets: number[] = [],
+  zoom = 1,
+  bypass = true
+) {
+  const { lo, hi } = trimBounds(c, asset, clips, edge);
+  if (!Number.isFinite(time) || lo > hi + EDIT_EPS) return null;
+  let value = Math.max(lo, Math.min(hi, time));
+  let snap: number | null = null;
+  let distance = 10 / zoom;
+  if (!bypass)
+    for (const target of targets) {
+      const d = Math.abs(time - target);
+      if (
+        target >= lo - EDIT_EPS &&
+        target <= hi + EDIT_EPS &&
+        d <= distance &&
+        (snap == null || d < distance)
+      ) {
+        value = target;
+        snap = target;
+        distance = d;
+      }
+    }
+  const end = c.trackStart + clipDur(c);
+  const image = asset?.kind === 'image';
+  const next =
+    edge === 'r'
+      ? { ...c, out: c.in + (value - c.trackStart) * c.speed }
+      : {
+          ...c,
+          trackStart: value,
+          in: image ? c.in : c.in + (value - c.trackStart) * c.speed,
+          out: image ? c.in + (end - value) * c.speed : c.out
+        };
+  return { clip: next, value, snap };
+}
+export function fitZoom(width: number, duration: number) {
+  return Math.min(320, Math.max(1, width - 28) / Math.max(duration, 0.5));
+}
+
+export function rulerInterval(zoom: number) {
+  const target = 84 / zoom;
+  const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 3600];
+  for (const step of steps) if (step >= target) return step;
+  const base = 10 ** Math.floor(Math.log10(target));
+  return [1, 2, 5, 10].map((n) => n * base).find((n) => n >= target) ?? base * 10;
+}

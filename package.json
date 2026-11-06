@@ -12,7 +12,8 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "test:audio": "node scripts/check-audio.mjs",
-    "test:editor": "node scripts/check-editor.mjs"
+    "test:editor": "node scripts/check-editor.mjs",
+    "test:timeline": "node scripts/check-timeline.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.13.0",

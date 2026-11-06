@@ -1,5 +1,6 @@
+import { fitZoom } from '../utils/editing.js';
 import { clipDur, type Asset, type Clip } from '../utils/helpers.js';
-import { doc, assets, project } from './document.svelte.js';
+import { doc, assets, project, setValidEditHandler } from './document.svelte.js';
 import { APP_VERSION } from '../version.js';
 
 // Re-export the shared render-settings types/consts (defined in helpers so the
@@ -39,11 +40,8 @@ export interface ExportJob {
   sizeBytes?: number; // size of the finished file
 }
 
-// Zoom is pixels-per-second. Bounds are CONSTANTS — deliberately NOT tied to the
-// timeline length. Tying the minimum zoom to "fit the whole timeline" was the cause
-// of the view snapping to full length after every trim: shortening a clip raised the
-// fit-zoom floor and yanked the view. Fit is now a one-shot target (the FIT button /
-// 'f' key), never an enforced floor.
+// Zoom is pixels per second. Explicit navigation uses duration-aware bounds;
+// editing the timeline never forces a zoom change. FIT remains a one-shot action.
 const ZMIN = 2;
 const ZMAX = 320;
 
@@ -176,12 +174,13 @@ export function getTimelineEnd(): number {
 }
 
 export function getFitZoom(): number {
-  const w = Math.max(120, ui.viewportW - 34);
-  return Math.max(ZMIN, Math.min(ZMAX, w / Math.max(getTimelineEnd(), 0.5)));
+  return fitZoom(ui.viewportW, getTimelineEnd());
 }
 
 export const zoomMax = ZMAX;
-export const zoomMin = ZMIN;
+export function getZoomMin(): number {
+  return Math.min(ZMIN, getFitZoom() / 4);
+}
 
 export function getSelectedClip(): Clip | null {
   return doc.clips.find((c: Clip) => c.id === doc.selectedClipId) ?? null;
@@ -218,10 +217,10 @@ export function seek(t: number) {
 }
 
 export function zoomTo(z: number) {
-  // Clamp to constant bounds only — NOT to fit-zoom. Users can zoom out past the
+  // Clamp only on explicit navigation — never after timeline edits. Users can zoom out past the
   // point where the whole timeline fills the viewport (leaving empty space to the
   // right), which is normal NLE behavior and keeps trims from disturbing the view.
-  ui.zoom = Math.max(ZMIN, Math.min(ZMAX, z));
+  ui.zoom = Math.max(getZoomMin(), Math.min(ZMAX, z));
 }
 
 export function fit() {
@@ -249,3 +248,7 @@ export function openMenu(x: number, y: number, items: MenuItem[]) {
 export function closeMenu() {
   ui.menu = null;
 }
+
+setValidEditHandler(() => {
+  ui.playing = false;
+});

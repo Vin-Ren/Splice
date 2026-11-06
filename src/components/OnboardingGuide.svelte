@@ -50,7 +50,7 @@
     {
       icon: '✂',
       title: 'TRIM & SPLIT',
-      text: "Drag a clip's left or right edge to trim it. Press B for blade mode then click to cut, or move the playhead and press S to split there.",
+      text: "Drag a clip's left or right edge to trim it. Press B for blade mode then click to cut, or move the playhead and press S to split there. Cuts and trim edges snap nearby; hold Alt to bypass. Escape cancels a trim.",
       keys: ['B', 'S'],
       target: '.tl-scroll',
       done: () => doc.clips.some(isTrimmed)

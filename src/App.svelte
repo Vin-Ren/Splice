@@ -32,8 +32,6 @@
   import {
     ui,
     seek,
-    zoomTo,
-    getFitZoom,
     getTimelineEnd,
     getDuration,
     flash,
@@ -864,6 +862,11 @@
     const onKey = (e: KeyboardEvent) => {
       const tag = ((e.target as HTMLElement)?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (
+        (e.target as HTMLElement)?.isContentEditable ||
+        document.querySelector('[role="dialog"], .shortcuts-overlay')
+      )
+        return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault();
@@ -925,13 +928,17 @@
         dispatch({ type: 'SET_OUT', playhead: ui.playhead });
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
-        zoomTo(getFitZoom());
+        window.dispatchEvent(new CustomEvent('splice-navigation', { detail: { kind: 'fit' } }));
       } else if (e.key === '+' || e.key === '=') {
         e.preventDefault();
-        zoomTo(ui.zoom * 1.3);
+        window.dispatchEvent(
+          new CustomEvent('splice-navigation', { detail: { kind: 'zoom', zoom: ui.zoom * 1.3 } })
+        );
       } else if (e.key === '-' || e.key === '_') {
         e.preventDefault();
-        zoomTo(ui.zoom / 1.3);
+        window.dispatchEvent(
+          new CustomEvent('splice-navigation', { detail: { kind: 'zoom', zoom: ui.zoom / 1.3 } })
+        );
       } else if (e.key === 'Escape') {
         e.preventDefault();
         ui.bladeMode = false;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveTrim, EDIT_EPS } from '../utils/editing.js';
   import { dispatch, doc, assets, setAssetDuration } from '../state/document.svelte.js';
   import { ui, getSelectedClip } from '../state/ui.svelte.js';
   import { clipDur, formatTC } from '../utils/helpers.js';
@@ -21,6 +22,15 @@
   const startT = $derived(clip ? clip!.trackStart : 0);
   const endT = $derived(startT + timelineDur);
 
+  function canTrim(edge: 'l' | 'r') {
+    if (!clip) return false;
+    const result = resolveTrim(clip, asset, doc.clips, edge, ui.playhead);
+    return (
+      result != null &&
+      Math.abs(result.value - ui.playhead) < EDIT_EPS &&
+      Math.abs((edge === 'l' ? clip.trackStart : endT) - ui.playhead) > EDIT_EPS
+    );
+  }
   function num(e: Event): number {
     return parseFloat((e.target as HTMLInputElement).value);
   }
@@ -95,11 +105,10 @@
   // Resize the clip to a given timeline duration, keeping its in-point + start fixed.
   function setClipDuration(durSec: number) {
     if (!clip) return;
-    let out = clip.in + Math.max(0.02, durSec) * clip.speed;
-    if (asset && asset.kind !== 'image') out = Math.min(out, asset.duration); // can't exceed source
-    out = Math.max(clip.in + 0.02, out);
-    dispatch({ type: 'BEGIN' });
+    const out = clip.in + durSec * clip.speed;
+    dispatch({ type: 'BEGIN_TRIM' });
     dispatch({ type: 'TRIM', clipId: clip.id, in: clip.in, out, trackStart: clip.trackStart });
+    dispatch({ type: 'COMMIT_TRIM' });
   }
   function onStart(sec: number) {
     if (!clip) return;
@@ -149,7 +158,7 @@
           <TimecodeInput
             value={focusedAsset.duration}
             onCommit={onAssetDuration}
-            min={0.05}
+            min={0.1}
             tip="Default length for new clips made from this image (existing clips keep their length)"
           />
         {:else}
@@ -290,7 +299,7 @@
         <TimecodeInput
           value={timelineDur}
           onCommit={onDuration}
-          min={0.05}
+          min={0.1}
           tip="Timeline duration — resizes from the left edge"
         />
       </div>
@@ -301,7 +310,7 @@
         <TimecodeInput
           value={endT}
           onCommit={onEnd}
-          min={0.05}
+          min={0.1}
           tip="Clip end on the timeline (hh:mm:ss.ms)"
         />
       </div>
@@ -313,11 +322,13 @@
         <button
           class="btn btn--icon"
           onclick={() => dispatch({ type: 'SET_IN', playhead: ui.playhead })}
+          disabled={!canTrim('l')}
           data-tip="Trim Start: move clip's start edge to the playhead ( I )">TRIM START</button
         >
         <button
           class="btn btn--icon"
           onclick={() => dispatch({ type: 'SET_OUT', playhead: ui.playhead })}
+          disabled={!canTrim('r')}
           data-tip="Trim End: move clip's end edge to the playhead ( O )">TRIM END</button
         >
       </div>

@@ -1,0 +1,275 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { createServer } from 'vite';
+
+const server = await createServer({
+  server: { host: '127.0.0.1', port: 0 },
+  optimizeDeps: { include: ['mediabunny', '@soundtouchjs/core'] }
+});
+let browser;
+try {
+  await server.listen();
+  browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    localStorage.setItem('splice_welcome', '1');
+    localStorage.setItem('splice_onboard', '1');
+    localStorage.setItem('splice_last_version', '999.0.0');
+  });
+  await page.goto(server.resolvedUrls.local[0]);
+  await page.locator('.tl-scroll').waitFor();
+  const reset = async () =>
+    page.evaluate(async () => {
+      const { dispatch, assets } = await import('/src/state/document.svelte.ts');
+      const { ui } = await import('/src/state/ui.svelte.ts');
+      ui.playing = false;
+      ui.zoom = 40;
+      ui.playhead = 0;
+      ui.lastFocused = 'clip';
+      assets.splice(
+        0,
+        assets.length,
+        ...[
+          ['left', 'Left', 4],
+          ['right', 'Right', 2],
+          ['moving', 'Moving', 3],
+          ['insert', 'Insert', 3]
+        ].map(([id, name, duration]) => ({
+          id,
+          name,
+          duration,
+          width: 0,
+          height: 0,
+          kind: 'audio',
+          missing: false
+        }))
+      );
+      const make = (id, trackStart, duration) => ({
+        id,
+        sourceId: id,
+        trackStart,
+        in: 0,
+        out: duration,
+        speed: 1,
+        gain: 1,
+        trackId: 'audio',
+        pitchSemitones: 0
+      });
+      dispatch({
+        type: 'RESET',
+        doc: {
+          clips: [make('left', 0, 4), make('right', 6, 2), make('moving', 12, 3)],
+          tracks: [{ id: 'audio', kind: 'audio', name: 'Audio', muted: false }],
+          selectedClipId: 'moving',
+          selectedClipIds: ['moving']
+        }
+      });
+    });
+  await reset();
+  await page.evaluate(async () => {
+    const { ui } = await import('/src/state/ui.svelte.ts');
+    ui.bladeMode = true;
+    ui.playhead = 2;
+  });
+  const lane = await page.locator('.tl-lane').boundingBox();
+  await page.mouse.move(lane.x + 2 * 40 + 5, lane.y + 30);
+  await page.waitForTimeout(100);
+  assert.match(await page.locator('.cut-preview').innerText(), /Playhead/);
+  await page.keyboard.down('Alt');
+  await page.waitForTimeout(50);
+  assert.doesNotMatch(await page.locator('.cut-preview').innerText(), /Playhead/);
+  await page.keyboard.up('Alt');
+  await page.waitForTimeout(50);
+  assert.match(await page.locator('.cut-preview').innerText(), /Playhead/);
+  await page.mouse.click(lane.x + 85, lane.y + 30);
+  const split = await page.evaluate(async () => {
+    const { doc, dispatch } = await import('/src/state/document.svelte.ts');
+    const pieces = doc.clips
+      .filter((c) => c.sourceId === 'left')
+      .map((c) => [c.trackStart, c.in, c.out]);
+    dispatch({ type: 'UNDO' });
+    return { pieces, count: doc.clips.length };
+  });
+  assert.deepEqual(split, {
+    pieces: [
+      [0, 0, 2],
+      [2, 2, 4]
+    ],
+    count: 3
+  });
+  console.log('✓ stationary Alt preview and snapped blade split, one-step undo');
+  await page.evaluate(async () => {
+    const { ui } = await import('/src/state/ui.svelte.ts');
+    ui.bladeMode = false;
+  });
+  const left = await page.locator('.clip[title="Left"]').boundingBox();
+  await page.mouse.move(left.x + left.width - 3, left.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(left.x + 100, left.y + 30);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  const restored = await page.evaluate(
+    async () =>
+      (await import('/src/state/document.svelte.ts')).doc.clips.find((c) => c.id === 'left').out
+  );
+  assert.equal(restored, 4);
+  await page.mouse.move(left.x + left.width - 3, left.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(left.x + 100, left.y + 30);
+  await page.mouse.up();
+  const trimmed = await page.evaluate(async () => {
+    const { doc, dispatch } = await import('/src/state/document.svelte.ts');
+    const out = doc.clips.find((c) => c.id === 'left').out;
+    dispatch({ type: 'UNDO' });
+    return { out, restored: doc.clips.find((c) => c.id === 'left').out };
+  });
+  assert.equal(trimmed.out, 2.5);
+  assert.equal(trimmed.restored, 4);
+  console.log('✓ trim Escape cancellation and single-step undo');
+  await reset();
+  const noOp = await page.evaluate(async () => {
+    const { doc, dispatch } = await import('/src/state/document.svelte.ts');
+    dispatch({ type: 'SELECT', id: 'left' });
+    dispatch({ type: 'SPLIT', clipId: 'left', t: 2 });
+    dispatch({ type: 'BEGIN_TRIM' });
+    dispatch({ type: 'COMMIT_TRIM' });
+    dispatch({ type: 'UNDO' });
+    return doc.clips.length;
+  });
+  assert.equal(noOp, 3);
+  await reset();
+  const edge = await page.locator('.clip[title="Left"] .clip-trim--r').boundingBox();
+  await page.dispatchEvent('.clip[title="Left"] .clip-trim--r', 'pointerdown', {
+    pointerId: 21,
+    pointerType: 'pen',
+    isPrimary: true,
+    button: 0,
+    clientX: edge.x + 2,
+    clientY: edge.y + 20
+  });
+  await page.evaluate(
+    ({ x, y }) => {
+      window.dispatchEvent(
+        new PointerEvent('pointermove', {
+          pointerId: 21,
+          pointerType: 'pen',
+          clientX: x - 50,
+          clientY: y
+        })
+      );
+      window.dispatchEvent(
+        new PointerEvent('pointercancel', { pointerId: 21, pointerType: 'pen' })
+      );
+    },
+    { x: edge.x, y: edge.y + 20 }
+  );
+  assert.equal(
+    await page.evaluate(
+      async () => (await import('/src/state/document.svelte.ts')).doc.clips[0].out
+    ),
+    4
+  );
+  console.log('✓ unchanged trim does not consume undo; pen pointer cancellation restores geometry');
+  await page.evaluate(async () => {
+    const { doc, dispatch, assets } = await import('/src/state/document.svelte.ts');
+    const { ui } = await import('/src/state/ui.svelte.ts');
+    assets[0].duration = 200;
+    dispatch({
+      type: 'RESET',
+      doc: {
+        clips: [{ ...doc.clips[0], out: 200 }],
+        tracks: doc.tracks,
+        selectedClipId: 'left',
+        selectedClipIds: ['left']
+      }
+    });
+    ui.bladeMode = true;
+    ui.playhead = 0;
+    ui.zoom = 40;
+  });
+  await page.waitForTimeout(50);
+  const scrollLane = await page.locator('.tl-lane').boundingBox();
+  await page.mouse.move(scrollLane.x + 200, scrollLane.y + 30);
+  await page.waitForTimeout(50);
+  assert.match(await page.locator('.cut-preview').innerText(), /5.000s/);
+  await page.evaluate(() => {
+    document.querySelector('.tl-scroll').scrollLeft = 400;
+  });
+  await page.waitForTimeout(100);
+  assert.match(await page.locator('.cut-preview').innerText(), /15.000s/);
+  await page.screenshot({ path: '/tmp/splice-cut-preview.png' });
+  console.log('✓ scrolling updates the cut preview without pointer movement');
+  await page.mouse.click(scrollLane.x + 200, scrollLane.y + 30, { button: 'right' });
+  await page.evaluate(() => {
+    document.querySelector('.tl-scroll').scrollLeft = 800;
+  });
+  await page.getByRole('button', { name: 'Split here', exact: false }).click();
+  assert.equal(
+    await page.evaluate(
+      async () => (await import('/src/state/document.svelte.ts')).doc.clips[0].out
+    ),
+    15
+  );
+  console.log('✓ context-menu cut retains captured time after scrolling');
+  await page.evaluate(async () => {
+    const { dispatch } = await import('/src/state/document.svelte.ts');
+    const { ui } = await import('/src/state/ui.svelte.ts');
+    dispatch({ type: 'UNDO' });
+    ui.playing = true;
+    dispatch({ type: 'SPLIT', clipId: 'left', t: 0 });
+    if (!ui.playing) throw new Error('Invalid cut paused playback');
+    dispatch({ type: 'SPLIT', clipId: 'left', t: 10 });
+    if (ui.playing) throw new Error('Valid split did not pause playback');
+    dispatch({ type: 'UNDO' });
+  });
+  console.log('✓ only valid split commands pause playback');
+
+  await page.evaluate(async () => {
+    const { project } = await import('/src/state/document.svelte.ts');
+    const { ui } = await import('/src/state/ui.svelte.ts');
+    project.settings.duration = 36000;
+    ui.zoom = 40;
+    ui.playhead = 18000;
+  });
+  await page.keyboard.press('f');
+  await page.waitForTimeout(100);
+  const fitted = await page.evaluate(async () => {
+    const { ui, getTimelineEnd, getZoomMin } = await import('/src/state/ui.svelte.ts');
+    const el = document.querySelector('.tl-scroll');
+    return {
+      fits: getTimelineEnd() * ui.zoom + 28 <= ui.viewportW + 1,
+      scroll: el.scrollLeft,
+      zoom: ui.zoom,
+      min: getZoomMin()
+    };
+  });
+  assert.ok(fitted.fits);
+  assert.equal(fitted.scroll, 0);
+  assert.ok(fitted.min < fitted.zoom);
+  await page.screenshot({ path: '/tmp/splice-timeline-fit.png' });
+  console.log('✓ F fits a ten-hour timeline and resets scroll');
+  await page.evaluate(async () => {
+    (await import('/src/state/ui.svelte.ts')).ui.mobilePanel = 'timeline';
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(100);
+  await page.keyboard.press('f');
+  await page.waitForTimeout(100);
+  assert.ok(
+    await page.evaluate(async () => {
+      const { ui, getTimelineEnd } = await import('/src/state/ui.svelte.ts');
+      return getTimelineEnd() * ui.zoom + 28 <= ui.viewportW + 1;
+    })
+  );
+  await page.screenshot({ path: '/tmp/splice-timeline-mobile.png' });
+  console.log('✓ mobile viewport fits the complete timeline');
+  assert.deepEqual(errors, []);
+} finally {
+  await browser?.close();
+  await server.close();
+}
