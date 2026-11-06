@@ -3,7 +3,7 @@
   import { resolveCut, resolveTrim } from '../utils/editing.js';
   import { posterColor, clipDur, snapValue, type Clip, type Asset } from '../utils/helpers.js';
   import { ui, openMenu } from '../state/ui.svelte.js';
-  import { dispatch, copySelection, hasClipboard } from '../state/document.svelte.js';
+  import { doc, dispatch, copySelection, hasClipboard } from '../state/document.svelte.js';
   import { longpress } from '../utils/longpress.js';
   import { getWaveform, getThumbnails, isGenerating } from '../engine/visuals.svelte.js';
 
@@ -159,7 +159,7 @@
     void ui.zoom;
     return cutHover == null
       ? null
-      : resolveCut(clip, xToTime(cutHover), ui.playhead, ui.zoom, cutAlt);
+      : resolveCut(clip, xToTime(cutHover), ui.playhead, ui.zoom, cutAlt, doc.markers);
   });
   $effect(() => {
     if (!ui.bladeMode) cutHover = null;
@@ -210,7 +210,14 @@
       return;
     }
     if (ui.bladeMode) {
-      const result = resolveCut(clip, xToTime(e.clientX), ui.playhead, ui.zoom, e.altKey);
+      const result = resolveCut(
+        clip,
+        xToTime(e.clientX),
+        ui.playhead,
+        ui.zoom,
+        e.altKey,
+        doc.markers
+      );
       if (result.valid) onSplit(clip.id, result.value);
       return;
     }
@@ -446,7 +453,7 @@
   // Coordinate-based opener shared by right-click (desktop) and long-press (touch).
   function openClipMenu(x: number, y: number, bypass = cutAlt) {
     deletePress = null;
-    const here = resolveCut(clip, xToTime(x), ui.playhead, ui.zoom, bypass);
+    const here = resolveCut(clip, xToTime(x), ui.playhead, ui.zoom, bypass, doc.markers);
     onSelect(clip.id);
     openMenu(x, y, [
       {
@@ -535,7 +542,15 @@
       class:snapped={cut.snapped}
       style="left:{(cut.value - clip.trackStart) * ui.zoom}px"
     >
-      <span>{cut.value.toFixed(3)}s{cut.snapped ? ' · Playhead' : ''}</span>
+      <span
+        >{cut.value.toFixed(3)}s{cut.snapped
+          ? cut.marker
+            ? cut.marker.label
+              ? ` · Marker: ${cut.marker.label}`
+              : ' · Marker'
+            : ' · Playhead'
+          : ''}</span
+      >
     </div>
   {/if}
   {#if isAud}

@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { canSplit, rulerInterval, MARKER_COLORS, findMarkerNear } from '../utils/editing.js';
+  import {
+    canSplit,
+    rulerInterval,
+    MARKER_COLORS,
+    findMarkerNear,
+    snapToMarker
+  } from '../utils/editing.js';
   import { onMount, untrack } from 'svelte';
   import { doc, dispatch, assets, project } from '../state/document.svelte.js';
   import {
@@ -104,11 +110,6 @@
     void scrollX;
     const r = scrollRef.getBoundingClientRect();
     return Math.max(0, (clientX - r.left - GUTTER_W + scrollRef.scrollLeft) / ui.zoom);
-  }
-  function xToPx(clientX: number): number {
-    if (!scrollRef) return 0;
-    const r = scrollRef.getBoundingClientRect();
-    return Math.max(0, clientX - r.left - GUTTER_W + scrollRef.scrollLeft);
   }
 
   // Map clientY to track id, accounting for variable row heights (video = 2×)
@@ -265,14 +266,36 @@
     if (e.button !== 0) return;
     if (!e.isPrimary) return;
     ui.scrubbing = true; // suspend the playback clock so the drag isn't overwritten
-    seek(xToTime(e.clientX));
+    let t0 = xToTime(e.clientX);
+    if (!e.altKey) {
+      const snap = snapToMarker(t0, doc.markers, ui.zoom, 8);
+      if (snap.snapped) {
+        t0 = snap.value;
+        snapTime = snap.value;
+      }
+    }
+    seek(t0);
     const pid = e.pointerId;
     const move = (ev: PointerEvent) => {
-      if (ev.pointerId === pid) seek(xToTime(ev.clientX));
+      if (ev.pointerId !== pid) return;
+      let t = xToTime(ev.clientX);
+      if (!ev.altKey) {
+        const snap = snapToMarker(t, doc.markers, ui.zoom, 8);
+        if (snap.snapped) {
+          t = snap.value;
+          snapTime = snap.value;
+        } else {
+          snapTime = null;
+        }
+      } else {
+        snapTime = null;
+      }
+      seek(t);
     };
     const up = (ev: PointerEvent) => {
       if (ev.pointerId !== pid) return;
       ui.scrubbing = false; // release → playback re-cues from the drop point (App.svelte)
+      snapTime = null;
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
@@ -303,9 +326,12 @@
       if (!didMove) return;
 
       let targetTime = xToTime(ev.clientX);
-      // Snap to zero, playhead, and cut boundaries unless Alt is held
+      // Snap to zero, playhead, other markers, and cut boundaries unless Alt is held
       if (!ev.altKey) {
         const snapTargets = [0, ui.playhead];
+        for (const other of doc.markers) {
+          if (other.id !== marker.id) snapTargets.push(other.time);
+        }
         for (const c of doc.clips) {
           const iv = clipInterval(c);
           snapTargets.push(iv.start, iv.end);
@@ -320,7 +346,14 @@
             closest = t;
           }
         }
-        if (closest !== null) targetTime = closest;
+        if (closest !== null) {
+          targetTime = closest;
+          snapTime = closest;
+        } else {
+          snapTime = null;
+        }
+      } else {
+        snapTime = null;
       }
       targetTime = Math.max(0, Math.min(getTimelineEnd(), Number(targetTime.toFixed(3))));
       dispatch({ type: 'MOVE_MARKER', id: marker.id, time: targetTime });
@@ -333,6 +366,7 @@
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
       draggingMarkerId = null;
+      snapTime = null;
       if (didMove) {
         const current = doc.markers.find((m) => m.id === marker.id);
         if (current && current.time !== initialTime) {
@@ -579,7 +613,12 @@
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       if (!dragged || isTouch) {
-        seek(xToTime(startX));
+        let t = xToTime(startX);
+        if (!e.altKey) {
+          const snap = snapToMarker(t, doc.markers, ui.zoom, 8);
+          if (snap.snapped) t = snap.value;
+        }
+        seek(t);
         if (!additive) dispatch({ type: 'SELECT', id: null });
       }
       marquee = null;
@@ -743,7 +782,12 @@
     const da = (window as any)._dragAsset as Asset | undefined;
     const compatible = isCompatible(trackKind, da?.kind);
     const suggestKind = da ? (da.kind === 'audio' ? 'audio' : 'video') : null;
-    dropHint = { trackId, px: xToPx(e.clientX), compatible, suggestKind };
+    let t = xToTime(e.clientX);
+    if (!e.altKey) {
+      const snap = snapToMarker(t, doc.markers, ui.zoom, 8);
+      if (snap.snapped) t = snap.value;
+    }
+    dropHint = { trackId, px: t * ui.zoom, compatible, suggestKind };
   }
 
   function onLaneDragLeave(e: DragEvent) {
@@ -760,9 +804,14 @@
     const da = (window as any)._dragAsset as Asset | undefined;
     const assetObj = assets.find((a: Asset) => a.id === id);
     if (!assetObj || assetObj.missing) return;
+    let t = xToTime(e.clientX);
+    if (!e.altKey) {
+      const snap = snapToMarker(t, doc.markers, ui.zoom, 8);
+      if (snap.snapped) t = snap.value;
+    }
     if (!da || isCompatible(trackKind, da.kind)) {
       const newId = uid('c');
-      dispatch({ type: 'DROP', id: newId, asset: assetObj, t: xToTime(e.clientX), trackId });
+      dispatch({ type: 'DROP', id: newId, asset: assetObj, t, trackId });
       flash(newId);
     } else {
       const newId = uid('c');
@@ -771,7 +820,7 @@
         type: 'CREATE_TRACK_AND_DROP',
         id: newId,
         asset: assetObj,
-        t: xToTime(e.clientX),
+        t,
         kind
       });
       flash(newId);
@@ -799,11 +848,16 @@
     if (!assetObj || assetObj.missing) return;
     const kind = da ? (da.kind === 'audio' ? 'audio' : 'video') : 'video';
     const newId = uid('c');
+    let t = xToTime(e.clientX);
+    if (!e.altKey) {
+      const snap = snapToMarker(t, doc.markers, ui.zoom, 8);
+      if (snap.snapped) t = snap.value;
+    }
     dispatch({
       type: 'CREATE_TRACK_AND_DROP',
       id: newId,
       asset: assetObj,
-      t: xToTime(e.clientX),
+      t,
       kind
     });
     flash(newId);

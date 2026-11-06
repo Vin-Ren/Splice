@@ -352,6 +352,42 @@ try {
   assert.equal(markers[0].time, 6);
   console.log('✓ dragging marker on ruler moves marker and snaps to clip cut point');
 
+  // Blade cut tool snaps to marker and displays marker label
+  await page.evaluate(async () => {
+    const { dispatch } = await import('/src/state/document.svelte.ts');
+    const { ui } = await import('/src/state/ui.svelte.ts');
+    ui.bladeMode = true;
+    ui.playhead = 0;
+    ui.zoom = 50;
+    dispatch({
+      type: 'ADD_MARKER',
+      marker: { id: 'm-cut', time: 2, label: 'CutHere', color: 'yellow' }
+    });
+  });
+  const currentLane = await page.locator('.tl-lane').boundingBox();
+  // Hover blade near 2s marker (within 10px snap radius at zoom 50: 2.05s = +2.5px)
+  await page.mouse.move(currentLane.x + 2.05 * 50, currentLane.y + 30);
+  await page.waitForTimeout(100);
+  const cutPreviewText = await page.locator('.cut-preview').innerText();
+  assert.match(cutPreviewText, /Marker: CutHere/);
+  console.log('✓ blade cut tool snaps to marker and displays marker label');
+
+  // Playhead scrubbing snaps to marker
+  const rulerZone = await page.locator('.tl-ruler').boundingBox();
+  await page.mouse.move(rulerZone.x + 2.08 * 50, rulerZone.y + 10);
+  await page.mouse.down();
+  await page.waitForTimeout(50);
+  const scrubbedPlayhead = await page.evaluate(
+    async () => (await import('/src/state/ui.svelte.ts')).ui.playhead
+  );
+  assert.equal(scrubbedPlayhead, 2);
+  await page.mouse.up();
+  await page.evaluate(async () => {
+    const { ui } = await import('/src/state/ui.svelte.ts');
+    ui.bladeMode = false;
+  });
+  console.log('✓ playhead scrubbing snaps to marker');
+
   await page.evaluate(async () => {
     (await import('/src/state/ui.svelte.ts')).ui.mobilePanel = 'timeline';
   });

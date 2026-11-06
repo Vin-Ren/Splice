@@ -39,6 +39,37 @@ describe('editing rules', () => {
     expect(resolveCut(c, 4 + 5 / zoom, 4, zoom, true).snapped).toBe(false);
     expect(resolveCut(c, 4, 2, zoom).snapped).toBe(false);
   });
+  it('snaps blade cut to markers within screen threshold', () => {
+    const markers: Marker[] = [
+      { id: 'm1', time: 5, label: 'Chorus', color: 'cyan' },
+      { id: 'm2', time: 6, label: 'Solo', color: 'yellow' }
+    ];
+    // Zoom 20 -> 10px is 0.5s
+    // Cut near m1 (5.2s -> distance 0.2s = 4px <= 10px)
+    const res1 = resolveCut(c, 5.2, 0, 20, false, markers);
+    expect(res1.snapped).toBe(true);
+    expect(res1.value).toBe(5);
+    expect(res1.snapTarget).toBe('marker');
+    expect(res1.marker?.label).toBe('Chorus');
+
+    // Bypass with Alt
+    const resBypass = resolveCut(c, 5.2, 0, 20, true, markers);
+    expect(resBypass.snapped).toBe(false);
+    expect(resBypass.value).toBe(5.2);
+
+    // Closer to marker than playhead
+    const markers2: Marker[] = [{ id: 'm3', time: 4.8, label: 'Beat', color: 'purple' }];
+    const resCloser = resolveCut(c, 4.9, 4.6, 20, false, markers2);
+    expect(resCloser.snapped).toBe(true);
+    expect(resCloser.value).toBe(4.8);
+    expect(resCloser.snapTarget).toBe('marker');
+
+    // Closer to playhead than marker
+    const resPlayhead = resolveCut(c, 4.65, 4.6, 20, false, markers2);
+    expect(resPlayhead.snapped).toBe(true);
+    expect(resPlayhead.value).toBe(4.6);
+    expect(resPlayhead.snapTarget).toBe('playhead');
+  });
   it('converts left trim into source time and pins the right edge', () => {
     const r = resolveTrim(c, asset, [], 'l', 3)!;
     expect(r.clip.in).toBe(4);

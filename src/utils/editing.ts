@@ -24,10 +24,63 @@ export function canSplit(c: Clip, time: number) {
     offset <= clipDur(c) - MIN_CLIP_DURATION + EDIT_EPS
   );
 }
-export function resolveCut(c: Clip, time: number, playhead: number, zoom: number, bypass = false) {
-  const snapped = !bypass && canSplit(c, playhead) && Math.abs(time - playhead) * zoom <= 10;
-  const value = snapped ? playhead : time;
-  return { value, snapped, valid: canSplit(c, value) };
+export function resolveCut(
+  c: Clip,
+  time: number,
+  playhead: number,
+  zoom: number,
+  bypass = false,
+  markers: Marker[] = []
+): {
+  value: number;
+  snapped: boolean;
+  valid: boolean;
+  marker?: Marker | null;
+  snapTarget?: 'playhead' | 'marker';
+} {
+  if (bypass) {
+    return { value: time, snapped: false, valid: canSplit(c, time) };
+  }
+  const maxDiff = 10 / zoom;
+  let bestTime = time;
+  let hit = false;
+  let bestDiff = maxDiff;
+  let snappedMarker: Marker | null = null;
+  let snapTarget: 'playhead' | 'marker' | undefined;
+
+  // Check playhead
+  if (canSplit(c, playhead)) {
+    const d = Math.abs(time - playhead);
+    if (d <= bestDiff) {
+      bestDiff = d;
+      bestTime = playhead;
+      hit = true;
+      snapTarget = 'playhead';
+    }
+  }
+
+  // Check markers
+  for (const m of markers) {
+    if (canSplit(c, m.time)) {
+      const d = Math.abs(time - m.time);
+      if (d <= bestDiff) {
+        bestDiff = d;
+        bestTime = m.time;
+        hit = true;
+        snappedMarker = m;
+        snapTarget = 'marker';
+      }
+    }
+  }
+
+  const value = hit ? bestTime : time;
+  return {
+    value,
+    snapped: hit,
+    valid: canSplit(c, value),
+    marker: snappedMarker,
+    snapTarget
+  };
 }
 export function trimBounds(c: Clip, asset: Asset | null, clips: Clip[], edge: 'l' | 'r') {
   const end = c.trackStart + clipDur(c);
