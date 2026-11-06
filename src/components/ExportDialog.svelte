@@ -35,6 +35,7 @@
     onStart,
     onCancel,
     onClose,
+    onRefine,
     dimensions,
     totalDuration,
     clips
@@ -42,43 +43,52 @@
     onStart: () => void;
     onCancel: () => void;
     onClose: () => void;
+    onRefine: (
+      settings: typeof project.settings,
+      dimensions: { width: number; height: number },
+      duration: number,
+      clips: ExportClip[]
+    ) => Promise<ExportEstimate | null>;
     dimensions: { width: number; height: number };
     totalDuration: number;
     clips: ExportClip[];
   } = $props();
 
   let estimate = $state<ExportEstimate | null>(null);
+  let settingsRevision = 0;
   let estimating = $state(false);
   $effect(() => {
     if (ui.exportJob?.status !== 'setup') return;
+    settingsRevision++;
     const settings = { ...project.settings };
     const size = { ...dimensions };
     const duration = totalDuration;
     const plan = clips.map((c) => ({ ...c }));
     const files = new Map(fileStore);
-    let stale = false;
     estimate = null;
-    estimating = true;
-    // Debounce edits and ignore results from superseded settings or closed dialogs.
-    const timer = setTimeout(() => {
-      estimateExport(settings, size, plan, duration, files)
-        .then((result) => {
-          if (!stale) {
-            estimate = result;
-            estimating = false;
-          }
-        })
-        .catch(() => {
-          if (!stale) {
-            estimate = null;
-            estimating = false;
-          }
-        });
-    }, 150);
-    return () => {
-      stale = true;
-      clearTimeout(timer);
-    };
+    estimating = false;
+    // Remux can be estimated from source rates without encoding. Re-encode sizes are
+    // sampled on demand with the selected encoder, to avoid surprising work on open.
+    if (settings.fastConcat) {
+      let stale = false;
+      estimating = true;
+      const timer = setTimeout(() => {
+        estimateExport(settings, size, plan, duration, files)
+          .then((result) => {
+            if (!stale) {
+              estimate = result;
+              estimating = false;
+            }
+          })
+          .catch(() => {
+            if (!stale) estimating = false;
+          });
+      }, 150);
+      return () => {
+        stale = true;
+        clearTimeout(timer);
+      };
+    }
   });
 
   // Keep the log scrolled to the newest line as it grows.
@@ -117,6 +127,26 @@
     const m = Math.floor(s / 60),
       r = s % 60;
     return `~${m}m ${String(r).padStart(2, '0')}s remaining`;
+  }
+
+  async function refineEstimate() {
+    estimating = true;
+    estimate = null;
+    const revision = settingsRevision;
+    try {
+      const result = await onRefine(
+        { ...project.settings },
+        { ...dimensions },
+        totalDuration,
+        clips.map((c) => ({ ...c }))
+      );
+      if (revision === settingsRevision) estimate = result;
+    } catch (error) {
+      if (revision === settingsRevision) estimate = null;
+      console.warn('[Export] sample size estimate failed', error);
+    } finally {
+      estimating = false;
+    }
   }
 
   function download() {
@@ -224,7 +254,9 @@
               automatically.
             </div>
             <div class="export-field" aria-live="polite">
-              <span class="export-label mono">ESTIMATED SIZE</span>
+              <span class="export-label mono"
+                >{estimate?.note.startsWith('Sampled') ? 'SAMPLED SIZE' : 'SIZE ESTIMATE'}</span
+              >
               <span class="mono"
                 >{estimating
                   ? 'Calculating…'
@@ -233,9 +265,20 @@
                     : 'Unavailable'}</span
               >
             </div>
+            {#if !project.settings.fastConcat}
+              <button
+                class="btn btn--mono"
+                onclick={refineEstimate}
+                disabled={estimating || !clips.length}
+              >
+                {estimating ? 'ENCODING SAMPLE…' : 'REFINE WITH SAMPLE ENCODE'}
+              </button>
+            {/if}
             <div class="export-note mono">
               {estimate?.note ??
-                'Estimate includes video, audio and approximate container overhead.'}
+                (project.settings.fastConcat
+                  ? ''
+                  : 'The bitrate-based figure is rough. Encode a few seconds of your actual edit for a content-aware estimate.')}
             </div>
             {#if mp4Cap === false}
               <div class="export-cap mono">

@@ -89,12 +89,10 @@ describe('source export bitrate', () => {
 describe('export size estimate', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('estimates eligible remuxes from copied source streams regardless of quality', async () => {
-    vi.spyOn(bitrateModule, 'loadSourceRates').mockResolvedValue(rates);
-    vi.mocked(analyzeFastConcat).mockResolvedValueOnce({
-      eligible: true,
-      audioCodec: 'aac'
-    } as Awaited<ReturnType<typeof analyzeFastConcat>>);
+  it('returns no remux estimate when packet metadata is unavailable', async () => {
+    vi.mocked(analyzeFastConcat).mockResolvedValueOnce({ eligible: true } as Awaited<
+      ReturnType<typeof analyzeFastConcat>
+    >);
     const result = await estimateExport(
       { ...DEFAULT_EXPORT_SETTINGS, quality: 'high' },
       { width: 1920, height: 1080 },
@@ -102,8 +100,7 @@ describe('export size estimate', () => {
       10,
       new Map()
     );
-    expect(result?.bytes).toBe((((2_000_000 + 128_000) * 10) / 8) * 1.01);
-    expect(result?.note).toContain('Fast Remux');
+    expect(result).toBeNull();
   });
 
   it('includes whole output duration and overhead; responds to quality, fps and resolution', async () => {

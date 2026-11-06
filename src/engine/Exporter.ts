@@ -490,9 +490,12 @@ interface Encoder {
  * MP4. MP4 output is passed through fixAvcMp4IfNeeded to repair Firefox's malformed avcC.
  */
 class CanvasEncoder implements Encoder {
-  constructor(private readonly container: Container) {}
+  constructor(
+    private readonly container: Container,
+    private readonly preferHardware = false
+  ) {}
   get label() {
-    return `native ${this.container}`;
+    return `native ${this.container}${this.preferHardware ? ' (prefer hardware)' : ''}`;
   }
 
   async encode(ctx: EncodeContext): Promise<Blob> {
@@ -515,7 +518,8 @@ class CanvasEncoder implements Encoder {
     const c2d = canvas.getContext('2d')!;
     const video = new CanvasSource(canvas, {
       codec: videoCodec,
-      bitrate: ctx.videoBitrate
+      bitrate: ctx.videoBitrate,
+      hardwareAcceleration: this.preferHardware ? 'prefer-hardware' : undefined
     });
     output.addVideoTrack(video);
 
@@ -675,19 +679,21 @@ class SoftwareMp4Encoder implements Encoder {
   }
 }
 
+const webmHardware = new CanvasEncoder('webm', true);
 const webm = new CanvasEncoder('webm');
+const nativeMp4Hardware = new CanvasEncoder('mp4', true);
 const nativeMp4 = new CanvasEncoder('mp4');
 const softwareMp4 = new SoftwareMp4Encoder();
 
 /** Ordered encoder chain for the requested format; later entries are graceful fallbacks. */
 async function selectChain(opts: ExportOptions): Promise<Encoder[]> {
-  if (opts.format === 'webm') return [webm];
+  if (opts.format === 'webm') return [webmHardware, webm];
   const nativeAvc =
     !opts.forceSoftwareH264 &&
     (await canEncodeVideo('avc', { width: opts.width, height: opts.height }).catch(() => false));
-  if (nativeAvc) return [nativeMp4, softwareMp4, webm];
+  if (nativeAvc) return [nativeMp4Hardware, nativeMp4, softwareMp4, webmHardware, webm];
   // No usable native H.264: explicit MP4 uses software; 'auto' stays WebM for speed.
-  return opts.format === 'mp4' ? [softwareMp4, webm] : [webm];
+  return opts.format === 'mp4' ? [softwareMp4, webmHardware, webm] : [webmHardware, webm];
 }
 
 // ── Entry point ─────────────────────────────────────────────────────────────────

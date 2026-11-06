@@ -1,4 +1,5 @@
 import type { ExportClip } from './Exporter.js';
+import { Input, BlobSource, ALL_FORMATS, EncodedPacketSink } from 'mediabunny';
 import { analyzeFastConcat } from './FastConcat.js';
 import { audibleClips } from './audioTimeline.js';
 import {
@@ -37,7 +38,6 @@ export async function estimateExport(
     height: Math.max(2, dimensions.height & ~1)
   };
   const activeClips = clips.filter((c) => clipExportDuration(c, totalDuration) > 0);
-  const rates = await loadSourceRates(activeClips, files);
   if (settings.fastConcat) {
     try {
       const analysis = await analyzeFastConcat({
@@ -49,28 +49,55 @@ export async function estimateExport(
         onProgress: () => {},
         shouldCancel: () => false
       });
-      if (analysis.eligible) {
-        let bits = 0;
-        let known = true;
-        for (const clip of clips) {
-          const rate = rates.get(clip.assetId);
-          if (!rate?.video || (analysis.audioCodec && !rate.audio)) {
-            known = false;
-            break;
+      if (analysis.eligible && analysis.segments) {
+        let copiedBytes = 0;
+        for (const segment of analysis.segments) {
+          const input = new Input({ source: new BlobSource(segment.file), formats: ALL_FORMATS });
+          try {
+            const videoTrack = await input.getPrimaryVideoTrack();
+            if (!videoTrack) return null;
+            const videoSink = new EncodedPacketSink(videoTrack);
+            const firstVideo =
+              segment.in > 0
+                ? await videoSink.getKeyPacket(segment.in)
+                : await videoSink.getFirstPacket();
+            if (firstVideo) {
+              for await (const packet of videoSink.packets(firstVideo)) {
+                if (packet.timestamp >= segment.out - 1e-6) break;
+                copiedBytes += packet.byteLength;
+              }
+            }
+            if (analysis.audioCodec) {
+              const audioTrack = await input.getPrimaryAudioTrack();
+              if (!audioTrack) return null;
+              const audioSink = new EncodedPacketSink(audioTrack);
+              const firstAudio =
+                segment.in > 0
+                  ? ((await audioSink.getPacket(segment.in)) ?? (await audioSink.getFirstPacket()))
+                  : await audioSink.getFirstPacket();
+              if (firstAudio) {
+                for await (const packet of audioSink.packets(firstAudio)) {
+                  if (packet.timestamp >= segment.out - 1e-6) break;
+                  if (packet.timestamp + packet.duration <= segment.in - 1e-6) continue;
+                  copiedBytes += packet.byteLength;
+                }
+              }
+            }
+          } finally {
+            input.dispose();
           }
-          bits += (rate.video + (rate.audio ?? 0)) * clipExportDuration(clip, totalDuration);
         }
-        if (known)
-          return {
-            bytes: (bits / 8) * 1.01,
-            note: 'Fast Remux estimate · original streams copied; quality and frame rate settings do not change their size.'
-          };
-        return null;
+        return {
+          bytes: copiedBytes * 1.01,
+          note: 'Fast Remux estimate · counts the source audio/video packets that will be copied, plus approximate container overhead.'
+        };
       }
+      if (analysis.eligible) return null;
     } catch {
       // Export also falls back to re-encoding if remux analysis fails.
     }
   }
+  const rates = await loadSourceRates(activeClips, files);
   const video = resolveVideoBitrate(
     dimensions.width,
     dimensions.height,

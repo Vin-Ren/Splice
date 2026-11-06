@@ -41,7 +41,7 @@
   } from './state/ui.svelte.js';
   import { APP_VERSION, LAST_VERSION_KEY, isNewerVersion } from './version.js';
   import { uid, FRAME, detectKind } from './utils/helpers.js';
-  import type { Asset } from './utils/helpers.js';
+  import type { Asset, ExportSettings } from './utils/helpers.js';
   import { setWorker, engineSend } from './engine/bridge.js';
   import { AudioMixer, type AudioClipDesc } from './engine/AudioMixer.js';
   import { audibleClips } from './engine/audioTimeline.js';
@@ -604,6 +604,65 @@
           muted: track?.muted ?? false
         };
       });
+  }
+
+  async function refineExportEstimate(
+    settings: ExportSettings,
+    dimensions: { width: number; height: number },
+    totalDuration: number,
+    clips: ExportClip[]
+  ): Promise<{ bytes: number; note: string } | null> {
+    if (!mixer || !clips.length || totalDuration <= 0) return null;
+    // Short edits are cheap enough to encode in full for an exact estimate.
+    const sampleDuration = totalDuration <= 4.5 ? totalDuration : 1.5;
+    const starts =
+      totalDuration <= 4.5 ? [0] : [0.1, 0.5, 0.9].map((p) => p * (totalDuration - sampleDuration));
+    const sampledClips: ExportClip[] = [];
+    starts.forEach((start, sampleIndex) => {
+      const end = Math.min(totalDuration, start + sampleDuration);
+      const offset = sampleIndex * sampleDuration;
+      for (const clip of clips) {
+        const clipStart = Math.max(0, clip.trackStart);
+        const clipEnd = clip.trackStart + (clip.out - clip.in) / clip.speed;
+        const from = Math.max(start, clipStart);
+        const to = Math.min(end, totalDuration, clipEnd);
+        if (to <= from) continue;
+        const inPoint = clip.in + (from - clip.trackStart) * clip.speed;
+        sampledClips.push({
+          ...clip,
+          clipId: `${clip.clipId}-sample-${sampleIndex}`,
+          in: inPoint,
+          out: Math.min(clip.out, inPoint + (to - from) * clip.speed),
+          trackStart: offset + from - start
+        });
+      }
+    });
+    const sampledDuration = sampleDuration * starts.length;
+    const audioIds = [
+      ...new Set(
+        audibleClips(sampledClips, 0, sampledDuration)
+          .filter((c) => c.kind !== 'image')
+          .map((c) => c.assetId)
+      )
+    ];
+    const audioBuffers = await mixer.getExportBuffers(audioIds);
+    const blob = await exportTimeline({
+      width: dimensions.width,
+      height: dimensions.height,
+      frameRate: settings.fps,
+      quality: settings.quality,
+      format: settings.format,
+      totalDuration: sampledDuration,
+      clips: sampledClips,
+      files: new Map(fileStore),
+      audioBuffers,
+      onProgress: () => {},
+      shouldCancel: () => false
+    });
+    return {
+      bytes: Math.round((blob.size / sampledDuration) * totalDuration),
+      note: `Sampled estimate · encoded ${sampledDuration.toFixed(1)}s from ${starts.length} timeline position(s) using the selected settings. Actual size can vary with scene complexity.`
+    };
   }
 
   async function startExport() {
@@ -1177,6 +1236,7 @@
     onStart={startExport}
     onCancel={cancelExport}
     onClose={closeExport}
+    onRefine={refineExportEstimate}
     dimensions={projectDimensions()}
     totalDuration={getDuration()}
     clips={buildExportClips()}
