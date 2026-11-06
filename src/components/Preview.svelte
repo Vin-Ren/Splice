@@ -396,7 +396,8 @@
         onclick={() => {
           ui.loop = !ui.loop;
         }}
-        data-tip="Loop playback">↻</button
+        data-tip={ui.loopMarkerIds ? 'Loop selected marker section' : 'Loop whole timeline'}
+        >↻</button
       >
       <div class="monitor-volume">
         <span class="monitor-volume-label mono">VOL</span>

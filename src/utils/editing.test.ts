@@ -12,7 +12,7 @@ import {
   MARKER_COLORS
 } from './editing.js';
 import { doc, docReducer, dispatch } from '../state/document.svelte.js';
-import { getTimelineEnd } from '../state/ui.svelte.js';
+import { getTimelineEnd, getLoopRange, loopBetweenMarkers, ui } from '../state/ui.svelte.js';
 import type { Clip, Asset, Marker, Doc } from './helpers.js';
 const c = {
   id: 'c',
@@ -219,6 +219,17 @@ describe('document marker actions', () => {
     expect(d.markers[0].id).toBe('m-zero');
   });
 
+  it('automatically distributes colors and reuses deleted colors without changing explicit choices', () => {
+    let d = initialDoc;
+    for (let i = 0; i < 7; i++) d = docReducer(d, { type: 'ADD_MARKER', id: `auto-${i}`, time: i });
+    expect(d.markers.map((m) => m.color)).toEqual([...MARKER_COLORS, 'cyan']);
+    d = docReducer(d, { type: 'DELETE_MARKER', id: 'auto-1' });
+    d = docReducer(d, { type: 'ADD_MARKER', id: 'replacement', time: 8 });
+    expect(d.markers.find((m) => m.id === 'replacement')?.color).toBe('yellow');
+    d = docReducer(d, { type: 'ADD_MARKER', id: 'explicit', time: 9, color: 'red' });
+    expect(d.markers.find((m) => m.id === 'explicit')?.color).toBe('red');
+  });
+
   it('updates marker label, color, and position with chronological sorting', () => {
     let d = docReducer(initialDoc, {
       type: 'ADD_MARKER',
@@ -308,6 +319,27 @@ describe('document marker actions', () => {
     expect(getTimelineEnd()).toBeGreaterThanOrEqual(75);
     dispatch({ type: 'DELETE_MARKER', id: 'm-far' });
     expect(getTimelineEnd()).toBe(before);
+  });
+
+  it('resolves reversed loop endpoints and safely ignores collapsed or deleted ranges', () => {
+    dispatch({ type: 'RESET', doc: initialDoc });
+    dispatch({ type: 'ADD_MARKER', id: 'a', time: 2 });
+    dispatch({ type: 'ADD_MARKER', id: 'b', time: 8 });
+    loopBetweenMarkers(doc.markers[1], doc.markers[0]);
+    expect(ui.playhead).toBe(2);
+    expect(ui.loop).toBe(true);
+    expect(getLoopRange()).toEqual({ start: 2, end: 8 });
+    dispatch({ type: 'MOVE_MARKER', id: 'a', time: 10 });
+    expect(getLoopRange()).toEqual({ start: 8, end: 10 });
+    dispatch({ type: 'MOVE_MARKER', id: 'a', time: 8 });
+    expect(getLoopRange()).toBeNull();
+    dispatch({ type: 'DELETE_MARKER', id: 'b' });
+    expect(getLoopRange()).toBeNull();
+    dispatch({ type: 'UNDO' });
+    dispatch({ type: 'MOVE_MARKER', id: 'a', time: 2 });
+    expect(getLoopRange()).toEqual({ start: 2, end: 8 });
+    ui.loopMarkerIds = null;
+    ui.loop = false;
   });
 
   it('groups marker dragging into one undo step and restores canceled drags', () => {

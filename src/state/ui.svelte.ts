@@ -89,6 +89,7 @@ export const ui = $state({
   // re-cued from the drop point on release (see App.svelte).
   scrubbing: false,
   loop: false,
+  loopMarkerIds: null as [string, string] | null,
   railOpen: true,
   // Mobile-only: which lower panel shows under the fixed preview (ignored on desktop).
   mobilePanel: (doc.clips.length > 0 ? 'timeline' : 'media') as 'media' | 'props' | 'timeline',
@@ -284,3 +285,18 @@ export function closeMenu() {
 setValidEditHandler(() => {
   ui.playing = false;
 });
+
+// Resolve by id so a loop follows marker moves and safely disappears on deletion.
+export function getLoopRange() {
+  if (!ui.loopMarkerIds) return null;
+  const [a, b] = ui.loopMarkerIds.map((id) => doc.markers.find((m) => m.id === id));
+  if (!a || !b || a.time === b.time) return null;
+  return { start: Math.min(a.time, b.time), end: Math.max(a.time, b.time) };
+}
+
+export function loopBetweenMarkers(a: Marker, b: Marker) {
+  if (a.time === b.time) return;
+  ui.loopMarkerIds = [a.id, b.id];
+  ui.loop = true;
+  seek(Math.min(a.time, b.time));
+}

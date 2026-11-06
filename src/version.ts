@@ -4,7 +4,7 @@
 // time a user loads a version newer than the one they last saw (tracked in
 // localStorage under LAST_VERSION_KEY), then records the new version.
 
-export const APP_VERSION = '0.1.4';
+export const APP_VERSION = '0.1.5';
 
 // localStorage key holding the last version the user has been shown the changelog for.
 export const LAST_VERSION_KEY = 'splice_last_version';
@@ -19,6 +19,18 @@ export interface ChangelogEntry {
 // Most recent first — the dialog renders them in this order. Add a new entry (and bump
 // APP_VERSION) on each release; the changelog pops up for users on an older version.
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.1.5',
+    date: '2026-11-07',
+    title: 'Marker section loops & cross-browser timeline scrollbars',
+    changes: [
+      'Marker navigation & section loops: Use the previous/next marker buttons and LOOP SECTION to preview the section between markers. The highlighted loop follows marker moves; CLEAR RANGE returns to whole-timeline playback.',
+      'Automatic marker colors: New markers use different colors from the palette, preferring unused colors while preserving your manual choices.',
+      'Multi-clip marker snapping: Drag selected clips together and snap their edges to markers, the playhead, and clip boundaries while preserving their spacing. Hold Alt to bypass snapping.',
+      'Cross-browser timeline scrollbars: Custom horizontal and vertical controls now work in Firefox and Chromium, with draggable thumbs, track clicks, and keyboard navigation.',
+      'Reopen release notes: Choose What’s new from the top-right ⋯ menu at any time.'
+    ]
+  },
   {
     version: '0.1.4',
     date: '2026-11-06',

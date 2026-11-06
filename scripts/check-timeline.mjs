@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
+import { chromium, firefox } from 'playwright';
 import { createServer } from 'vite';
 
 const server = await createServer({
@@ -9,11 +9,13 @@ const server = await createServer({
 let browser;
 try {
   await server.listen();
-  browser = await chromium.launch({
+  const useFirefox = process.env.SPLICE_TEST_BROWSER === 'firefox';
+  browser = await (useFirefox ? firefox : chromium).launch({
     headless: true,
-    executablePath:
-      process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
-      '/home/ren/.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'
+    executablePath: useFirefox
+      ? undefined
+      : process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
+        '/home/ren/.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'
   });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const errors = [];
@@ -54,15 +56,12 @@ try {
   assert.equal(await page.locator('.shortcuts-overlay').count(), 0);
   console.log('✓ shortcut dialog closes with Escape/backdrop and blocks timeline shortcuts');
 
-  const scrollbarStyle = await page.locator('.tl-scroll').evaluate((el) => ({
-    width: getComputedStyle(el, '::-webkit-scrollbar').width,
-    thumbMinWidth: getComputedStyle(el, '::-webkit-scrollbar-thumb').minWidth,
-    thumbMinHeight: getComputedStyle(el, '::-webkit-scrollbar-thumb').minHeight
-  }));
-  assert.equal(scrollbarStyle.width, '14px');
-  assert.equal(scrollbarStyle.thumbMinWidth, '48px');
-  assert.equal(scrollbarStyle.thumbMinHeight, '48px');
-  console.log('✓ custom scrollbar keeps its 14px track and 48px thumb minimum');
+  assert.equal(await page.getByRole('scrollbar').count(), 2);
+  assert.equal(
+    await page.locator('.tl-scroll').evaluate((el) => getComputedStyle(el).scrollbarWidth),
+    'none'
+  );
+  console.log('✓ timeline uses browser-independent horizontal and vertical scrollbars');
 
   const reset = async () =>
     page.evaluate(async () => {
@@ -113,6 +112,65 @@ try {
     });
   await reset();
   await page.evaluate(async () => {
+    const { doc } = await import('/src/state/document.svelte.ts');
+    const { ui } = await import('/src/state/ui.svelte.ts');
+    ui.zoom = 200;
+    for (let i = 0; i < 10; i++)
+      doc.tracks.push({ id: `extra-${i}`, name: 'Extra', kind: 'audio', muted: false });
+  });
+  for (const label of ['Timeline horizontal scroll', 'Timeline vertical scroll']) {
+    const bar = page.getByRole('scrollbar', { name: label });
+    await bar.focus();
+    await page.keyboard.press('End');
+    await page.waitForTimeout(50);
+    assert.ok(Number(await bar.getAttribute('aria-valuenow')) > 0);
+    await page.keyboard.press('Home');
+    await bar.dispatchEvent('wheel', { deltaY: 80, deltaMode: 0 });
+    await page.waitForTimeout(50);
+    assert.ok(Number(await bar.getAttribute('aria-valuenow')) > 0);
+    await page.keyboard.press('Home');
+    const thumb = await bar.locator('.thumb').boundingBox();
+    const bounds = await bar.boundingBox();
+    await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(
+      label.includes('horizontal') ? bounds.x + bounds.width - 10 : thumb.x + thumb.width / 2,
+      label.includes('vertical') ? bounds.y + bounds.height - 10 : thumb.y + thumb.height / 2,
+      { steps: 5 }
+    );
+    await page.mouse.up();
+    await page.waitForTimeout(50);
+    assert.ok(Number(await bar.getAttribute('aria-valuenow')) > 0);
+  }
+  await page.locator('.topbar [aria-haspopup="menu"]').click();
+  await page.getByRole('menuitem', { name: "What's new" }).click();
+  await page.locator('.cl-dialog').waitFor();
+  await page.getByRole('button', { name: 'GOT IT' }).click();
+  console.log('✓ both custom scrollbars support drag/keyboard and More reopens changelog');
+  await reset();
+  await page.evaluate(async () => {
+    const { dispatch } = await import('/src/state/document.svelte.ts');
+    dispatch({ type: 'SELECT', ids: ['left', 'right'] });
+    dispatch({ type: 'ADD_MARKER', marker: { id: 'group-snap', time: 2, color: 'cyan' } });
+  });
+  const groupClip = (await page.locator('.clip[data-id="left"]').count())
+    ? page.locator('.clip[data-id="left"]')
+    : page.locator('.clip').first();
+  const groupBox = await groupClip.boundingBox();
+  await page.mouse.move(groupBox.x + 30, groupBox.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(groupBox.x + 113, groupBox.y + 30, { steps: 6 });
+  await page.mouse.up();
+  assert.deepEqual(
+    await page.evaluate(async () => {
+      const { doc } = await import('/src/state/document.svelte.ts');
+      return doc.clips.filter((c) => ['left', 'right'].includes(c.id)).map((c) => c.trackStart);
+    }),
+    [2, 8]
+  );
+  console.log('✓ multi-clip drag snaps to markers while preserving clip spacing');
+  await reset();
+  await page.evaluate(async () => {
     const { ui } = await import('/src/state/ui.svelte.ts');
     const pressM = () =>
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', code: 'KeyM', bubbles: true }));
@@ -127,6 +185,12 @@ try {
   );
   assert.equal(rapidMarkerIds.length, 2);
   assert.equal(new Set(rapidMarkerIds).size, 2);
+  assert.deepEqual(
+    await page.evaluate(async () =>
+      (await import('/src/state/document.svelte.ts')).doc.markers.map((m) => m.color)
+    ),
+    ['cyan', 'yellow']
+  );
   console.log('✓ rapid marker creation receives distinct IDs');
 
   await reset();
@@ -380,6 +444,58 @@ try {
   assert.equal(ph, 5);
   console.log('✓ Shift+M and Alt+Shift+M navigate between markers accurately');
 
+  await page.getByRole('button', { name: 'LOOP SECTION', exact: true }).click();
+  assert.deepEqual(
+    await page.evaluate(async () => {
+      const { getLoopRange, ui } = await import('/src/state/ui.svelte.ts');
+      return { range: getLoopRange(), loop: ui.loop, playhead: ui.playhead };
+    }),
+    { range: { start: 5, end: 10 }, loop: true, playhead: 5 }
+  );
+  assert.equal(await page.locator('.tl-loop-range').count(), 1);
+  await page.evaluate(async () => {
+    const { seek, ui } = await import('/src/state/ui.svelte.ts');
+    const { doc } = await import('/src/state/document.svelte.ts');
+    doc.tracks.forEach((t) => {
+      t.muted = true;
+    });
+    seek(9.95);
+    ui.playing = true;
+  });
+  await page.waitForFunction(async () => {
+    const { ui } = await import('/src/state/ui.svelte.ts');
+    return ui.playhead >= 5 && ui.playhead < 7;
+  });
+  await page.evaluate(async () => {
+    const { ui, seek } = await import('/src/state/ui.svelte.ts');
+    ui.playing = false;
+    seek(5);
+  });
+  const markerRangeState = await page.evaluate(async () => {
+    const { doc, dispatch } = await import('/src/state/document.svelte.ts');
+    const { getLoopRange } = await import('/src/state/ui.svelte.ts');
+    const end = doc.markers.find((m) => m.time === 10);
+    dispatch({ type: 'MOVE_MARKER', id: end.id, time: 11 });
+    const moved = getLoopRange();
+    dispatch({ type: 'DELETE_MARKER', id: end.id });
+    const deleted = getLoopRange();
+    dispatch({ type: 'UNDO' });
+    return { moved, deleted, restored: getLoopRange() };
+  });
+  assert.deepEqual(markerRangeState, {
+    moved: { start: 5, end: 11 },
+    deleted: null,
+    restored: { start: 5, end: 11 }
+  });
+  await page.evaluate(async () => {
+    const { doc, dispatch } = await import('/src/state/document.svelte.ts');
+    const marker = doc.markers.find((m) => m.time === 11);
+    dispatch({ type: 'MOVE_MARKER', id: marker.id, time: 10 });
+  });
+  await page.getByRole('button', { name: 'CLEAR RANGE', exact: true }).click();
+  assert.equal(await page.locator('.tl-loop-range').count(), 0);
+  console.log('✓ marker section loops, follows moved markers, and handles deletion/undo');
+
   // Alt+M deletes marker at playhead (5s)
   await page.keyboard.press('Alt+KeyM');
   await page.waitForTimeout(100);
@@ -488,8 +604,9 @@ try {
 
   // Playhead scrubbing snaps to marker
   const rulerZone = await page.locator('.tl-ruler').boundingBox();
-  await page.mouse.move(rulerZone.x + 2.08 * 50, rulerZone.y + 10);
+  await page.mouse.move(rulerZone.x + 50, rulerZone.y + 10);
   await page.mouse.down();
+  await page.mouse.move(rulerZone.x + 2.08 * 50, rulerZone.y + 10);
   await page.waitForTimeout(50);
   const scrubbedPlayhead = await page.evaluate(
     async () => (await import('/src/state/ui.svelte.ts')).ui.playhead
@@ -545,22 +662,22 @@ try {
   await upgradePage.addInitScript(() => {
     localStorage.setItem('splice_welcome', '1');
     localStorage.setItem('splice_onboard', '1');
-    localStorage.setItem('splice_last_version', '0.1.3');
+    localStorage.setItem('splice_last_version', '0.1.4');
   });
   await upgradePage.goto(server.resolvedUrls.local[0]);
   const changelog = upgradePage.locator('.cl-dialog');
   await changelog.waitFor();
-  assert.match(await changelog.innerText(), /v0\.1\.4/);
-  assert.match(await changelog.innerText(), /Timeline markers & hotkeys/);
+  assert.match(await changelog.innerText(), /v0\.1\.5/);
+  assert.match(await changelog.innerText(), /Marker section loops/);
   assert.equal(await changelog.locator('.cl-new').count(), 1);
   assert.equal(
     await upgradePage.evaluate(() => localStorage.getItem('splice_last_version')),
-    '0.1.4'
+    '0.1.5'
   );
   await changelog.getByRole('button', { name: 'GOT IT' }).click();
   assert.equal(await upgradePage.locator('.cl-dialog').count(), 0);
   assert.deepEqual(upgradeErrors, []);
-  console.log('✓ 0.1.3 users see the 0.1.4 changelog and its NEW badge');
+  console.log('✓ 0.1.4 users see the 0.1.5 changelog and its NEW badge');
 } finally {
   await browser?.close();
   await server.close();

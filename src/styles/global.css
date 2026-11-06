@@ -1327,6 +1327,8 @@ body {
   min-height: 0;
 }
 .tl-toolbar {
+  flex-wrap: wrap;
+  gap: 8px;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -1335,6 +1337,7 @@ body {
   border-bottom: 2px solid var(--ink);
 }
 .tl-tools {
+  flex-wrap: wrap;
   display: flex;
   gap: 7px;
   align-items: center;
@@ -1357,6 +1360,9 @@ body {
 }
 
 .tl-body {
+  position: relative;
+  padding-right: 14px;
+  padding-bottom: 14px;
   flex: 1 1 auto;
   overflow: hidden;
   min-height: 0;
@@ -1365,34 +1371,10 @@ body {
   width: 100%;
   height: 100%;
   overflow: auto;
-  scrollbar-width: auto;
-  scrollbar-color: var(--muted) var(--surface);
+  scrollbar-width: none;
 }
 .tl-scroll::-webkit-scrollbar {
-  width: 14px;
-  height: 14px;
-}
-.tl-scroll::-webkit-scrollbar-track {
-  background: var(--surface);
-  border-top: 1px solid var(--divider);
-  border-left: 1px solid var(--divider);
-}
-.tl-scroll::-webkit-scrollbar-thumb {
-  background: var(--muted);
-  border: 3px solid var(--surface);
-  border-radius: 0;
-  min-width: 48px;
-  min-height: 48px;
-}
-.tl-scroll::-webkit-scrollbar-thumb:hover {
-  background: var(--ink);
-}
-.tl-scroll::-webkit-scrollbar-thumb:active {
-  background: var(--danger);
-}
-.tl-scroll::-webkit-scrollbar-corner {
-  background: var(--surface);
-  border: 1px solid var(--divider);
+  display: none;
 }
 /* min-width:100% so the track grid always spans the full viewport even when the
    timeline is shorter than the screen (otherwise the lanes stop mid-screen). */
@@ -3018,4 +3000,13 @@ body {
     font-size: 10px;
     text-align: right;
   }
+}
+
+.tl-loop-range {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--marker-cyan) 20%, transparent);
+  border-inline: 2px solid var(--marker-cyan);
 }

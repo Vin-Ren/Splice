@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { resolveCut, resolveTrim, findMarkerNear } from '../utils/editing.js';
+  import { resolveCut, resolveTrim, findMarkerNear, nextMarkerColor } from '../utils/editing.js';
   import {
     uid,
     posterColor,
@@ -499,7 +499,7 @@
                 id: uid('m'),
                 time: isNearPlayhead ? Number(ui.playhead.toFixed(3)) : targetTime,
                 label: '',
-                color: 'cyan'
+                color: nextMarkerColor(doc.markers)
               };
               dispatch({ type: 'ADD_MARKER', marker: newMarker });
             }

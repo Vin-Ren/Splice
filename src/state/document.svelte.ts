@@ -1,4 +1,4 @@
-import { canSplit, resolveTrim, EDIT_EPS } from '../utils/editing.js';
+import { canSplit, resolveTrim, EDIT_EPS, nextMarkerColor } from '../utils/editing.js';
 import { validProjectData } from '../utils/projectValidation.js';
 import {
   uid,
@@ -371,7 +371,7 @@ export function docReducer(doc: Doc, a: Action): Doc {
       const color = (
         ['cyan', 'yellow', 'green', 'red', 'purple', 'blue'].includes(rawColor as string)
           ? rawColor!
-          : 'cyan'
+          : nextMarkerColor((doc.markers ?? []).filter((m) => m.id !== id))
       ) as MarkerColor;
       const marker: Marker = { id, time, label, color };
       const current = (doc.markers ?? []).filter((m) => m.id !== id);

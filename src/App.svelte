@@ -34,6 +34,7 @@
     ui,
     seek,
     getTimelineEnd,
+    getLoopRange,
     getDuration,
     flash,
     askConfirm,
@@ -43,7 +44,7 @@
   import { APP_VERSION, LAST_VERSION_KEY, isNewerVersion } from './version.js';
   import { uid, FRAME, detectKind } from './utils/helpers.js';
   import type { Asset, ExportSettings, Marker } from './utils/helpers.js';
-  import { findMarkerNear, nextMarker, prevMarker } from './utils/editing.js';
+  import { findMarkerNear, nextMarker, prevMarker, nextMarkerColor } from './utils/editing.js';
   import { setWorker, engineSend } from './engine/bridge.js';
   import { AudioMixer, type AudioClipDesc } from './engine/AudioMixer.js';
   import { audibleClips } from './engine/audioTimeline.js';
@@ -231,13 +232,15 @@
       // overwrite it (the drag would be erased every frame). Audio resumes on release.
       if (ui.playing && mixer && !ui.scrubbing) {
         const t = mixer.currentTime;
-        const total = getTimelineEnd() || 0;
-        if (t >= total && total > 0) {
+        const range = ui.loop ? getLoopRange() : null;
+        const total = range?.end ?? (getTimelineEnd() || 0);
+        if ((t >= total || (range && t < range.start)) && total > 0) {
           if (ui.loop) {
-            // Restart from the top without dropping playback (re-cue audio from 0).
-            ui.playhead = 0;
-            mixer.play(buildAudioClips(), 0, ui.playbackRate);
-            engineSend({ type: 'seek', time: 0 });
+            // Re-cue at the selected range start, or at the timeline start.
+            const start = range?.start ?? 0;
+            ui.playhead = start;
+            mixer.play(buildAudioClips(), start, ui.playbackRate);
+            engineSend({ type: 'seek', time: start });
           } else {
             ui.playing = false;
             ui.playhead = total;
@@ -313,6 +316,7 @@
     // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- read registers the dep
     projectLoad.epoch;
     untrack(() => {
+      ui.loopMarkerIds = null;
       if (assets.some((a: Asset) => a.missing && !a.unsupported)) ui.relinkPromptOpen = true;
     });
   });
@@ -1059,7 +1063,7 @@
               id: uid('m'),
               time: Number(ui.playhead.toFixed(3)),
               label: '',
-              color: 'cyan'
+              color: nextMarkerColor(doc.markers)
             };
             dispatch({ type: 'ADD_MARKER', marker: newMarker });
             flash(newMarker.id);

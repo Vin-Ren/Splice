@@ -3,8 +3,11 @@
     canSplit,
     rulerInterval,
     MARKER_COLORS,
+    nextMarkerColor,
     findMarkerNear,
-    snapToMarker
+    snapToMarker,
+    nextMarker,
+    prevMarker
   } from '../utils/editing.js';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { doc, dispatch, assets, project, hasClipboard } from '../state/document.svelte.js';
@@ -19,7 +22,9 @@
     zoomMax,
     getZoomMin,
     getTimelineEnd,
-    getDuration
+    getDuration,
+    getLoopRange,
+    loopBetweenMarkers
   } from '../state/ui.svelte.js';
   import {
     uid,
@@ -30,7 +35,23 @@
     type Marker
   } from '../utils/helpers.js';
   import { longpress } from '../utils/longpress.js';
+  import TimelineScrollbars from './TimelineScrollbars.svelte';
   import ClipComponent from './Clip.svelte';
+
+  const loopRange = $derived(ui.loop ? getLoopRange() : null);
+  const sectionStart = $derived(
+    findMarkerNear(doc.markers, ui.playhead, 1e-9) ?? prevMarker(doc.markers, ui.playhead)
+  );
+  const sectionEnd = $derived(sectionStart ? nextMarker(doc.markers, sectionStart.time) : null);
+
+  function jumpMarker(direction: -1 | 1) {
+    const marker =
+      direction < 0 ? prevMarker(doc.markers, ui.playhead) : nextMarker(doc.markers, ui.playhead);
+    if (marker) {
+      seek(marker.time);
+      flash(marker.id);
+    }
+  }
 
   const GUTTER_W = 98;
   const LANE_H = 60;
@@ -40,7 +61,7 @@
   const LANES_PAD = 10;
 
   let contentRef: HTMLDivElement;
-  let scrollRef: HTMLDivElement;
+  let scrollRef = $state<HTMLDivElement>();
   let rulerRowRef: HTMLDivElement;
   let anchorRef: { time: number; clientX: number } | null = null;
 
@@ -136,7 +157,7 @@
   }
 
   onMount(() => {
-    const el = scrollRef;
+    const el = scrollRef!;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver((ents) => {
       const width = ents[0].contentRect.width - GUTTER_W;
@@ -149,7 +170,7 @@
 
   // ── Pinch-to-zoom on touch ──────────────────────────────────────────────────
   onMount(() => {
-    const el = scrollRef;
+    const el = scrollRef!;
     if (!el) return;
     let pinchRef: { dist: number; zoom: number } | null = null;
 
@@ -183,7 +204,7 @@
   });
 
   onMount(() => {
-    const el = scrollRef;
+    const el = scrollRef!;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       const overRuler = rulerRowRef?.contains(e.target as Node);
@@ -220,7 +241,7 @@
     const ph = ui.playhead;
     if (!scrollRef) return;
     untrack(() => {
-      const el = scrollRef;
+      const el = scrollRef!;
       const viewW = el.clientWidth - GUTTER_W; // visible lane width (px)
       if (viewW <= 0 || getTimelineEnd() * ui.zoom + 28 <= viewW) return;
       const x = ph * ui.zoom; // playhead x in lane content space
@@ -417,6 +438,14 @@
         }
       },
       { divider: true },
+      {
+        label: 'Loop to next marker',
+        disabled: !nextMarker(doc.markers, marker.time),
+        onClick: () => {
+          const next = nextMarker(doc.markers, marker.time);
+          if (next) loopBetweenMarkers(marker, next);
+        }
+      },
       ...MARKER_COLORS.map((c) => ({
         label: `Color: ${c.charAt(0).toUpperCase() + c.slice(1)}`,
         onClick: () => dispatch({ type: 'UPDATE_MARKER', id: marker.id, updates: { color: c } })
@@ -453,7 +482,7 @@
         id: uid('m'),
         time: Number(ui.playhead.toFixed(3)),
         label: '',
-        color: 'cyan'
+        color: nextMarkerColor(doc.markers)
       };
       dispatch({ type: 'ADD_MARKER', marker: newMarker });
       flash(newMarker.id);
@@ -526,7 +555,7 @@
         ui.tour.moved = true;
       }
       if (!begun || !groupDrag) return;
-      groupMove(ev.clientX - clientX, ev.clientY, baseClips);
+      groupMove(ev.clientX - clientX, ev.clientY, baseClips, ev.altKey);
     };
     const up = (ev: PointerEvent) => {
       window.removeEventListener('pointermove', move);
@@ -536,16 +565,43 @@
       // A click without a drag collapses the multi-selection to just this clip.
       if (!begun) dispatch({ type: 'SELECT', id: clipId });
       groupDrag = null;
+      snapTime = null;
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);
   }
 
-  function groupMove(dx: number, clientY: number, baseClips: Clip[]) {
+  function groupMove(dx: number, clientY: number, baseClips: Clip[], bypass = false) {
     if (!groupDrag) return;
     const snap = groupDrag.snap;
     let dt = dx / ui.zoom;
+    snapTime = null;
+    if (!bypass) {
+      let best = 10 / ui.zoom;
+      let correction = 0;
+      const selected = new Set(snap.map((s) => s.id));
+      const targets = [0, ui.playhead, ...doc.markers.map((m) => m.time)];
+      for (const c of baseClips) {
+        if (!selected.has(c.id)) {
+          const iv = clipInterval(c);
+          targets.push(iv.start, iv.end);
+        }
+      }
+      for (const c of baseClips.filter((c) => selected.has(c.id))) {
+        const iv = clipInterval(c);
+        for (const edge of [iv.start, iv.end])
+          for (const target of targets) {
+            const delta = target - (edge + dt);
+            if (Math.abs(delta) <= best && snap.every((s) => s.trackStart + dt + delta >= 0)) {
+              best = Math.abs(delta);
+              correction = delta;
+              snapTime = target;
+            }
+          }
+      }
+      dt += correction;
+    }
     const minStart = Math.min(...snap.map((s) => s.trackStart));
     if (minStart + dt < 0) dt = -minStart; // keep the earliest clip at >= 0
 
@@ -855,7 +911,7 @@
             id: uid('m'),
             time: isNearPlayhead ? Number(ui.playhead.toFixed(3)) : targetTime,
             label: '',
-            color: 'cyan'
+            color: nextMarkerColor(doc.markers)
           };
           dispatch({ type: 'ADD_MARKER', marker: newMarker });
           flash(newMarker.id);
@@ -1026,6 +1082,36 @@
         onclick={addMarkerAtPlayhead}
         data-tip="Add marker at playhead ( M )">+ MARKER</button
       >
+      <button
+        class="btn btn--mono"
+        onclick={() => jumpMarker(-1)}
+        disabled={!prevMarker(doc.markers, ui.playhead)}
+        data-tip="Previous marker ( Alt+Shift+M )">‹ M</button
+      >
+      <button
+        class="btn btn--mono"
+        onclick={() => jumpMarker(1)}
+        disabled={!nextMarker(doc.markers, ui.playhead)}
+        data-tip="Next marker ( Shift+M )">M ›</button
+      >
+      <button
+        class="btn btn--mono"
+        disabled={!sectionStart || !sectionEnd}
+        onclick={() => {
+          if (sectionStart && sectionEnd) loopBetweenMarkers(sectionStart, sectionEnd);
+        }}
+        data-tip="Select the section around the playhead between two markers for loop playback"
+        >LOOP SECTION</button
+      >
+      {#if ui.loopMarkerIds}
+        <button
+          class="btn btn--mono"
+          onclick={() => {
+            ui.loopMarkerIds = null;
+          }}
+          data-tip="Clear marker range and return to whole timeline playback">CLEAR RANGE</button
+        >
+      {/if}
       <span class="tl-div mobile-hide"></span>
       <button
         class="btn btn--mono mobile-hide"
@@ -1061,12 +1147,14 @@
   </div>
 
   <div class="tl-body">
+    <TimelineScrollbars viewport={scrollRef} />
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
+      id="timeline-viewport"
       class="tl-scroll"
       bind:this={scrollRef}
       onscroll={() => {
-        scrollX = scrollRef.scrollLeft;
+        scrollX = scrollRef!.scrollLeft;
       }}
     >
       <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -1118,7 +1206,7 @@
                             ? Number(ui.playhead.toFixed(3))
                             : Number(t.toFixed(3)),
                           label: '',
-                          color: 'cyan'
+                          color: nextMarkerColor(doc.markers)
                         };
                         dispatch({ type: 'ADD_MARKER', marker: newMarker });
                         flash(newMarker.id);
@@ -1146,6 +1234,14 @@
               ]);
             }}
           >
+            {#if loopRange}
+              <div
+                class="tl-loop-range"
+                style="left:{loopRange.start * ui.zoom}px;width:{(loopRange.end - loopRange.start) *
+                  ui.zoom}px"
+                aria-label="Loop range"
+              ></div>
+            {/if}
             {#each ticks() as t (t)}
               <div class="tick" style="left:{t * ui.zoom}px">
                 <span class="tick-label mono">{formatRuler(t)}</span>

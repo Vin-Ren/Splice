@@ -1,6 +1,6 @@
 <script lang="ts">
   import { dispatch, canUndo, canRedo, project } from '../state/document.svelte.js';
-  import { ui } from '../state/ui.svelte.js';
+  import { ui, openChangelog } from '../state/ui.svelte.js';
 
   let {
     onExport,
@@ -88,6 +88,14 @@
         <div class="tb-more-menu" role="menu">
           <button class="tb-more-item" role="menuitem" onclick={openShortcuts}
             >Keyboard shortcuts <span class="tb-more-key mono">?</span></button
+          >
+          <button
+            class="tb-more-item"
+            role="menuitem"
+            onclick={() => {
+              moreOpen = false;
+              openChangelog();
+            }}>What's new</button
           >
           <button class="tb-more-item" role="menuitem" onclick={openGuide}
             >Getting started guide</button

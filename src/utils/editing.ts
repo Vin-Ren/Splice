@@ -16,6 +16,12 @@ export const MARKER_COLORS: readonly MarkerColor[] = [
   'purple',
   'blue'
 ] as const;
+// Prefer unused colors, then the least-used color in palette order.
+export function nextMarkerColor(markers: Marker[]): MarkerColor {
+  const counts = MARKER_COLORS.map((color) => markers.filter((m) => m.color === color).length);
+  return MARKER_COLORS[counts.indexOf(Math.min(...counts))];
+}
+
 export function canSplit(c: Clip, time: number) {
   const offset = time - c.trackStart;
   return (
