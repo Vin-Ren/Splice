@@ -13,7 +13,7 @@ try {
     headless: true,
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
   });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, hasTouch: true });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => {
@@ -176,6 +176,205 @@ try {
   assert.deepEqual(await positions(), { left: 0, right: 8, moving: 14 });
   await reset();
   console.log('✓ slowing a clip makes room on its track; slider updates do not accumulate shifts');
+
+  // The delete cursor targets the clicked clip, even with a different multi-selection.
+  const deleteTool = page.getByRole('button', { name: 'DELETE', exact: true });
+  const cutTool = page.getByRole('button', { name: 'CUT', exact: true });
+  await page.evaluate(async () =>
+    (await import('/src/state/document.svelte.ts')).dispatch({
+      type: 'SELECT',
+      ids: ['right', 'moving']
+    })
+  );
+  await deleteTool.click();
+  await page.locator('.clip[title="Left"]').click();
+  assert.deepEqual(await positions(), { right: 2, moving: 8 });
+  await page.evaluate(async () =>
+    (await import('/src/state/document.svelte.ts')).dispatch({ type: 'UNDO' })
+  );
+  assert.deepEqual(await positions(), { left: 0, right: 6, moving: 12 });
+  await page.evaluate(async () =>
+    (await import('/src/state/document.svelte.ts')).dispatch({ type: 'REDO' })
+  );
+  assert.deepEqual(await positions(), { right: 2, moving: 8 });
+  await reset();
+  await page.locator('.clip[title="Left"]').click({ modifiers: ['Shift'] });
+  assert.deepEqual(await positions(), { right: 6, moving: 12 });
+  await reset();
+  await cutTool.click();
+  assert.equal(await deleteTool.getAttribute('aria-pressed'), 'false');
+  assert.equal(await cutTool.getAttribute('aria-pressed'), 'true');
+  await deleteTool.click();
+  assert.equal(await cutTool.getAttribute('aria-pressed'), 'false');
+  await page.keyboard.press('Escape');
+  assert.equal(await deleteTool.getAttribute('aria-pressed'), 'false');
+  await reset();
+  const selectLeft = () =>
+    page.evaluate(async () =>
+      (await import('/src/state/document.svelte.ts')).dispatch({ type: 'SELECT', id: 'left' })
+    );
+  await selectLeft();
+  await deleteTool.click({ modifiers: ['Alt'] });
+  assert.deepEqual(await positions(), { right: 6, moving: 12 });
+  await reset();
+  await selectLeft();
+  await page.keyboard.press('Alt+Delete');
+  assert.deepEqual(await positions(), { right: 6, moving: 12 });
+  await reset();
+  await selectLeft();
+  await page.keyboard.press('Shift+Delete');
+  assert.deepEqual(await positions(), { right: 6, moving: 12 });
+  await reset();
+  await selectLeft();
+  await page.keyboard.press('Delete');
+  assert.deepEqual(await positions(), { right: 2, moving: 8 });
+  await reset();
+  console.log(
+    '✓ delete cursor: clicked clip only, ripple / Shift gap, undo/redo, exclusive tools, Escape and Alt toolbar shortcut'
+  );
+
+  await deleteTool.click();
+  const leftClip = page.locator('.clip[title="Left"]');
+  await leftClip.dispatchEvent('pointerdown', {
+    pointerId: 71,
+    pointerType: 'touch',
+    isPrimary: true,
+    button: 0,
+    clientX: 200,
+    clientY: 500
+  });
+  assert.deepEqual(
+    await positions(),
+    { left: 0, right: 6, moving: 12 },
+    'Touch-down must not delete before a tap completes'
+  );
+  await leftClip.dispatchEvent('pointercancel', {
+    pointerId: 71,
+    pointerType: 'touch',
+    isPrimary: true
+  });
+  await leftClip.dispatchEvent('click');
+  assert.deepEqual(
+    await positions(),
+    { left: 0, right: 6, moving: 12 },
+    'Canceled touch must not delete'
+  );
+  await leftClip.dispatchEvent('pointerdown', {
+    pointerId: 73,
+    pointerType: 'touch',
+    isPrimary: true,
+    button: 0,
+    clientX: 200,
+    clientY: 500
+  });
+  await leftClip.dispatchEvent('pointermove', {
+    pointerId: 73,
+    pointerType: 'touch',
+    isPrimary: true,
+    clientX: 230,
+    clientY: 500
+  });
+  await leftClip.dispatchEvent('pointerup', {
+    pointerId: 73,
+    pointerType: 'touch',
+    isPrimary: true
+  });
+  await leftClip.dispatchEvent('click');
+  assert.deepEqual(
+    await positions(),
+    { left: 0, right: 6, moving: 12 },
+    'Dragging in delete mode must not delete'
+  );
+  await leftClip.dispatchEvent('pointerdown', {
+    pointerId: 74,
+    pointerType: 'touch',
+    isPrimary: false,
+    button: 0
+  });
+  await leftClip.dispatchEvent('click');
+  assert.deepEqual(
+    await positions(),
+    { left: 0, right: 6, moving: 12 },
+    'Secondary touch must not delete'
+  );
+  await leftClip.dispatchEvent('pointerdown', {
+    pointerId: 72,
+    pointerType: 'touch',
+    isPrimary: true,
+    button: 0,
+    clientX: 200,
+    clientY: 500
+  });
+  await page.locator('.ctxmenu').waitFor();
+  assert.deepEqual(
+    await positions(),
+    { left: 0, right: 6, moving: 12 },
+    'Long-press must open the menu without deleting'
+  );
+  await leftClip.dispatchEvent('pointerup', {
+    pointerId: 72,
+    pointerType: 'touch',
+    isPrimary: true
+  });
+  await leftClip.dispatchEvent('click');
+  assert.deepEqual(await positions(), { left: 0, right: 6, moving: 12 });
+  await page.getByRole('button', { name: /Delete · keep space/ }).click();
+  assert.deepEqual(await positions(), { right: 6, moving: 12 });
+  await reset();
+  await leftClip.tap();
+  assert.deepEqual(await positions(), { right: 2, moving: 8 }, 'Completed touch tap deletes once');
+  await reset();
+  await leftClip.click({ button: 'right' });
+  assert.deepEqual(
+    await positions(),
+    { left: 0, right: 6, moving: 12 },
+    'Right-click opens menu without deleting'
+  );
+  await page.getByRole('button', { name: /Delete · keep space/ }).click();
+  assert.deepEqual(await positions(), { right: 6, moving: 12 });
+  await reset();
+  await deleteTool.click();
+
+  console.log(
+    '✓ delete touch gestures: wait for release, cancel drags and pointer cancellation, ignore secondary touch, preserve long-press menu'
+  );
+
+  const rippleCases = await page.evaluate(async () => {
+    const { dispatch, doc } = await import('/src/state/document.svelte.ts');
+    const initial = JSON.parse(JSON.stringify(doc));
+    initial.clips[0].speed = 2;
+    initial.tracks.push({ id: 'other', kind: 'audio', name: 'Other', muted: false });
+    initial.clips.push({ ...initial.clips[1], id: 'other', trackId: 'other', trackStart: 4 });
+    initial.selectedClipId = 'right';
+    initial.selectedClipIds = ['left', 'right'];
+    dispatch({ type: 'RESET', doc: initial });
+    const snapshot = () => Object.fromEntries(doc.clips.map((c) => [c.id, c.trackStart]));
+    dispatch({ type: 'DELETE' });
+    const ripple = snapshot();
+    dispatch({ type: 'DELETE', clipId: 'already-removed' });
+    dispatch({ type: 'UNDO' });
+    const restored = snapshot();
+    dispatch({ type: 'DELETE', leaveGap: true });
+    const gap = snapshot();
+    dispatch({ type: 'UNDO' });
+    dispatch({ type: 'DELETE', clipId: 'left' });
+    const target = snapshot();
+    dispatch({ type: 'SELECT', id: null });
+    dispatch({ type: 'DELETE' });
+    dispatch({ type: 'UNDO' });
+    return { ripple, restored, gap, target, emptyUndo: snapshot() };
+  });
+  assert.deepEqual(rippleCases, {
+    ripple: { moving: 8, other: 4 },
+    restored: { left: 0, right: 6, moving: 12, other: 4 },
+    gap: { moving: 12, other: 4 },
+    target: { right: 4, moving: 10, other: 4 },
+    emptyUndo: { left: 0, right: 6, moving: 12, other: 4 }
+  });
+  await reset();
+  console.log(
+    '✓ delete ripple: speed-adjusted duration, existing gaps, isolated tracks, multi-selection, stale targets and empty selection undo'
+  );
 
   const pitch = page.getByRole('spinbutton', { name: 'Pitch in semitones' });
   await pitch.fill('7');

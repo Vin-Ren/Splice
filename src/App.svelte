@@ -920,6 +920,7 @@
       } else if (e.key === 'b' || e.key === 'B') {
         e.preventDefault();
         ui.bladeMode = !ui.bladeMode;
+        ui.deleteMode = false;
       } else if (e.key === 'i' || e.key === 'I') {
         e.preventDefault();
         dispatch({ type: 'SET_IN', playhead: ui.playhead });
@@ -942,13 +943,14 @@
       } else if (e.key === 'Escape') {
         e.preventDefault();
         ui.bladeMode = false;
+        ui.deleteMode = false;
         dispatch({ type: 'SELECT', id: null });
       } else if (e.key === '?') {
         e.preventDefault();
         ui.shortcutsOpen = !ui.shortcutsOpen;
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
-        dispatch({ type: 'DELETE', leaveGap: e.altKey });
+        dispatch({ type: 'DELETE', leaveGap: e.altKey || e.shiftKey });
       } else if (e.key === 'F11') {
         e.preventDefault();
         const el = document.querySelector('.preview') as HTMLElement | null;
@@ -1137,7 +1139,9 @@
       >
       <button
         class="mcb-btn mcb-btn--danger"
-        onclick={() => dispatch({ type: 'DELETE', leaveGap: false })}>Del</button
+        aria-label="Delete selected clips and close gaps"
+        data-tip="Delete selection and close gaps. To keep the space, long-press a clip and choose Delete · keep space."
+        onclick={(e) => dispatch({ type: 'DELETE', leaveGap: e.altKey || e.shiftKey })}>Del</button
       >
       <button
         class="mcb-btn"

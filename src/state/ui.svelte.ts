@@ -68,6 +68,7 @@ export const ui = $state({
   zoom: 8,
   viewportW: 800,
   bladeMode: false,
+  deleteMode: false,
   playing: false,
   // True while the user is dragging the playhead/ruler/scrub bar. Lets playback continue:
   // the rAF clock stops overwriting the playhead, and audio is muted during the drag then

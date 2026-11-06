@@ -57,11 +57,18 @@
     },
     {
       icon: '▢',
-      title: 'SELECT & DELETE',
-      text: 'Click a clip to select it (then edit it in Properties). D duplicates it; Del removes it and closes the gap, while ⌥Del leaves the gap.',
-      keys: ['D', 'Del', '⌥Del'],
+      title: 'SELECT & DUPLICATE',
+      text: 'With CUT and DELETE off, click a clip to select it and edit it in Properties. Shift-click adds or removes clips from the selection. D duplicates the selected clip.',
+      keys: ['D', 'Shift-click'],
       target: '.tl-scroll',
       done: () => doc.selectedClipId != null
+    },
+    {
+      icon: '⌫',
+      title: 'DELETE CLIPS',
+      text: 'Click DELETE in the toolbar to turn on the delete tool. Left-click a clip to remove it and close the gap; Shift-click removes it and keeps the space. Only the clicked clip is deleted. Click DELETE again or press Esc to exit. For selected clips, Del closes the gap; Alt+Del or Shift+Del keeps it. Alt-click DELETE to remove the selection and keep the space.',
+      keys: ['Shift-click', 'Esc', 'Del', 'Alt+Del'],
+      target: '.tl-tools'
     },
     {
       icon: '⏱',
@@ -171,7 +178,7 @@
     {
       icon: '▢',
       title: 'SELECT & EDIT',
-      text: 'Tap a clip to select it. The action bar below the tabs shows Split, Dup (duplicate), Del (delete), and Props (open Properties).',
+      text: 'With CUT and DELETE off, tap a clip to select it. The action bar shows Split, Dup (duplicate), Del (delete and close the gap), and Props (open Properties). To keep the space when deleting, long-press the clip and choose Delete · keep space. You can also tap DELETE in the timeline toolbar, then tap clips to delete and close their gaps. Tap DELETE again to exit.',
       target: '.tl-scroll',
       panel: 'timeline',
       done: () => doc.selectedClipId != null

@@ -170,17 +170,20 @@ function docReducer(doc: Doc, a: Action): Doc {
       return { ...doc, clips: next, ...selOne(right.id) };
     }
     case 'DELETE': {
-      // Delete the whole multi-selection (falling back to the primary), rippling
-      // each track left by the total duration removed before each surviving clip.
+      // The delete tool targets one clip; keyboard/menu actions use the selection.
+      // Ripple each track by the duration removed before each surviving clip.
       const ids = new Set(
-        doc.selectedClipIds.length
-          ? doc.selectedClipIds
-          : doc.selectedClipId
-            ? [doc.selectedClipId]
-            : []
+        a.clipId
+          ? [a.clipId]
+          : doc.selectedClipIds.length
+            ? doc.selectedClipIds
+            : doc.selectedClipId
+              ? [doc.selectedClipId]
+              : []
       );
       if (!ids.size) return doc;
       const removed = clips.filter((c) => ids.has(c.id));
+      if (!removed.length) return doc;
       let next = clips.filter((c) => !ids.has(c.id));
       if (!a.leaveGap) {
         next = next.map((c) => {

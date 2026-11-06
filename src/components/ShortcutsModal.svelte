@@ -23,16 +23,20 @@
         { desc: 'Split at playhead', keys: ['S'] },
         { desc: 'Bypass cut / trim snapping', keys: ['Alt'] },
         { desc: 'Cancel active trim', keys: ['Esc'] },
-        { desc: 'Blade mode toggle', keys: ['B'] },
+        { desc: 'Toggle cut tool (also toolbar CUT)', keys: ['B'] },
         { desc: 'Set In point', keys: ['I'] },
         { desc: 'Set Out point', keys: ['O'] },
         { desc: 'Duplicate clip', keys: ['D'] },
-        { desc: 'Delete (ripple)', keys: ['Del'] },
-        { desc: 'Delete (leave gap)', keys: ['⌥Del'] },
-        { desc: 'Add / remove from selection', keys: ['⇧click'] },
+        { desc: 'Delete selection and close gaps', keys: ['Del'] },
+        { desc: 'Delete selection and keep space', keys: ['Alt/Shift + Del'] },
+        { desc: 'Toggle delete tool', keys: ['toolbar DELETE'] },
+        { desc: 'Delete tool: delete clicked clip and close gap', keys: ['left-click'] },
+        { desc: 'Delete tool: delete clicked clip and keep space', keys: ['Shift-click'] },
+        { desc: 'Delete selection and keep space', keys: ['Alt-click DELETE'] },
+        { desc: 'Add / remove selection (CUT and DELETE off)', keys: ['Shift-click'] },
         { desc: 'Marquee-select clips', keys: ['drag'] },
         { desc: 'Move selected clips together', keys: ['drag'] },
-        { desc: 'Select none / exit blade', keys: ['Esc'] }
+        { desc: 'Select none / exit cut or delete tool', keys: ['Esc'] }
       ]
     },
     {

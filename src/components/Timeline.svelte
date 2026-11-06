@@ -686,8 +686,10 @@
         class="btn btn--mono{ui.bladeMode ? ' is-active' : ''}"
         onclick={() => {
           ui.bladeMode = !ui.bladeMode;
+          ui.deleteMode = false;
         }}
-        data-tip="Blade mode — click to cut; snaps near playhead; Alt bypasses ( B )">CUT</button
+        data-tip="Cut tool ( B ) — click to turn on, then click a clip to cut. Alt bypasses snapping. Click CUT again or press Esc to exit."
+        >CUT</button
       >
       <button
         class="btn btn--mono mobile-hide"
@@ -699,9 +701,18 @@
         data-tip="Split selected clip at playhead ( S )">SPLIT</button
       >
       <button
-        class="btn btn--mono btn--danger-ghost mobile-hide"
-        onclick={() => dispatch({ type: 'DELETE', leaveGap: false })}
-        data-tip="Delete clip — ripple ( Del ) · Alt: leave gap">DELETE</button
+        aria-pressed={ui.deleteMode}
+        class="btn btn--mono btn--danger-ghost{ui.deleteMode ? ' is-active' : ''}"
+        onclick={(e) => {
+          if (e.altKey) {
+            dispatch({ type: 'DELETE', leaveGap: true });
+            return;
+          }
+          ui.deleteMode = !ui.deleteMode;
+          ui.bladeMode = false;
+        }}
+        data-tip="Delete tool — click to turn on, then left-click a clip to delete and close the gap. Shift-click keeps the space. Click DELETE again or press Esc to exit. Alt-click this button deletes the selection and keeps the space."
+        >DELETE</button
       >
       <span class="tl-div mobile-hide"></span>
       <button
@@ -748,7 +759,7 @@
     >
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
-        class="tl-content{ui.bladeMode ? ' is-blade' : ''}"
+        class="tl-content{ui.bladeMode ? ' is-blade' : ''}{ui.deleteMode ? ' is-delete' : ''}"
         style="width:{totalW}px"
         bind:this={contentRef}
         oncontextmenu={bgMenu}

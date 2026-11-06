@@ -165,7 +165,7 @@
     if (!ui.bladeMode) cutHover = null;
   });
   $effect(() => {
-    if (ui.bladeMode && cleanupTrim) cleanupTrim(true);
+    if ((ui.bladeMode || ui.deleteMode) && cleanupTrim) cleanupTrim(true);
   });
   let cleanupTrim: ((cancel: boolean) => void) | null = null;
   let activeEdge = $state<'l' | 'r' | null>(null);
@@ -174,11 +174,41 @@
   function updateAlt(e: KeyboardEvent) {
     cutAlt = e.altKey;
   }
+  let deletePress: { pointerId: number; x: number; y: number; threshold: number } | null = null;
+  $effect(() => {
+    if (!ui.deleteMode) deletePress = null;
+  });
+  function trackDeleteMove(e: PointerEvent) {
+    if (
+      deletePress?.pointerId === e.pointerId &&
+      Math.hypot(e.clientX - deletePress.x, e.clientY - deletePress.y) > deletePress.threshold
+    )
+      deletePress = null;
+  }
+  function onClipClick(e: MouseEvent) {
+    if (!ui.deleteMode) return;
+    e.stopPropagation();
+    const pressed = deletePress;
+    deletePress = null;
+    if (pressed && !e.defaultPrevented)
+      dispatch({ type: 'DELETE', clipId: clip.id, leaveGap: e.shiftKey });
+  }
   // ── Move (and cross-track drag) ───────────────────────────────────────────────
   function onClipDown(e: PointerEvent) {
     if (e.button !== 0) return;
     if (!e.isPrimary) return; // ignore non-primary touch points (multi-touch)
     e.stopPropagation();
+    if (ui.deleteMode) {
+      // Wait for a completed click: a touch can become a drag, cancellation,
+      // or long-press menu instead of a delete.
+      deletePress = {
+        pointerId: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        threshold: e.pointerType === 'touch' ? 10 : 3
+      };
+      return;
+    }
     if (ui.bladeMode) {
       const result = resolveCut(clip, xToTime(e.clientX), ui.playhead, ui.zoom, e.altKey);
       if (result.valid) onSplit(clip.id, result.value);
@@ -344,7 +374,7 @@
 
   // ── Trim (drag a clip edge) ───────────────────────────────────────────────────
   function onTrimDown(e: PointerEvent, edge: 'l' | 'r') {
-    if (e.button !== 0 || ui.bladeMode) return;
+    if (e.button !== 0 || ui.bladeMode || ui.deleteMode) return;
     if (!e.isPrimary) return;
     e.stopPropagation();
     onSelect(clip.id);
@@ -415,6 +445,7 @@
 
   // Coordinate-based opener shared by right-click (desktop) and long-press (touch).
   function openClipMenu(x: number, y: number, bypass = cutAlt) {
+    deletePress = null;
     const here = resolveCut(clip, xToTime(x), ui.playhead, ui.zoom, bypass);
     onSelect(clip.id);
     openMenu(x, y, [
@@ -440,8 +471,13 @@
         onClick: () => dispatch({ type: 'PASTE', playhead: ui.playhead })
       },
       { divider: true },
-      { label: 'Delete · ripple', hint: 'Del', danger: true, onClick: () => onDelete(false) },
-      { label: 'Delete · leave gap', hint: '⌥Del', danger: true, onClick: () => onDelete(true) }
+      { label: 'Delete · close gap', hint: 'Del', danger: true, onClick: () => onDelete(false) },
+      {
+        label: 'Delete · keep space',
+        hint: 'Alt/Shift+Del',
+        danger: true,
+        onClick: () => onDelete(true)
+      }
     ]);
   }
 
@@ -455,16 +491,23 @@
 <svelte:window
   onkeydown={updateAlt}
   onkeyup={updateAlt}
+  onpointermove={trackDeleteMove}
+  onpointercancel={() => {
+    deletePress = null;
+  }}
   onscrollcapture={() => {
     scrollRevision++;
   }}
   onblur={() => {
+    deletePress = null;
     cutHover = null;
     cutAlt = false;
   }}
 />
 
+<!-- Keyboard deletion uses the selected clips and the global Delete shortcuts. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
   class="clip{isAud ? ' clip--audio' : ''}{isVid ? ' clip--vid-double' : ''}{selected
     ? ' is-selected'
@@ -478,6 +521,7 @@
     cutHover = null;
   }}
   onpointerdown={onClipDown}
+  onclick={onClipClick}
   oncontextmenu={onClipCtx}
   use:longpress={(x, y, target) => {
     if (!(target instanceof Element) || !target.closest('.clip-trim')) openClipMenu(x, y);
@@ -538,7 +582,7 @@
     <div class="clip-badge mono">{clip.speed.toFixed(2)}×</div>
   {/if}
   {#if trimLabel}<div class="trim-feedback">{trimLabel}</div>{/if}
-  {#if !ui.bladeMode && !isMissing}
+  {#if !ui.bladeMode && !ui.deleteMode && !isMissing}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="clip-trim clip-trim--l"

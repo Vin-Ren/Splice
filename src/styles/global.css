@@ -2757,3 +2757,11 @@ body {
       5 5,
     crosshair;
 }
+
+.tl-content.is-delete .clip {
+  cursor: not-allowed;
+}
+.tl-content.is-delete .clip:hover {
+  outline: 2px solid var(--danger);
+  outline-offset: -2px;
+}
