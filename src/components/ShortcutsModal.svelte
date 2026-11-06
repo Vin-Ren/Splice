@@ -43,9 +43,11 @@
       label: 'MARKERS',
       rows: [
         { desc: 'Add marker / edit marker at playhead', keys: ['M'] },
-        { desc: 'Jump to next marker', keys: ['⇧M'] },
-        { desc: 'Jump to previous marker', keys: ['⌘⇧M', '⌥⇧M'] },
-        { desc: 'Delete marker at playhead', keys: ['⌥M'] }
+        { desc: 'Jump to next marker', keys: ['Shift + M'] },
+        { desc: 'Jump to previous marker', keys: ['⌘⇧M', 'Alt + Shift + M'] },
+        { desc: 'Delete marker at playhead', keys: ['Alt/Option + M'] },
+        { desc: 'Move marker with cut snapping', keys: ['drag flag'] },
+        { desc: 'Edit marker label and color', keys: ['double-click flag'] }
       ]
     },
     {

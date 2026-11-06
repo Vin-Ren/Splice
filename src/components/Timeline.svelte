@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { canSplit, rulerInterval, MARKER_COLORS } from '../utils/editing.js';
+  import { canSplit, rulerInterval, MARKER_COLORS, findMarkerNear } from '../utils/editing.js';
   import { onMount, untrack } from 'svelte';
   import { doc, dispatch, assets, project } from '../state/document.svelte.js';
   import {
@@ -381,6 +381,22 @@
         targets.push(iv.start, iv.end);
       });
     return targets;
+  }
+
+  function addMarkerAtPlayhead() {
+    const near = findMarkerNear(doc.markers, ui.playhead, 8 / ui.zoom);
+    if (near) {
+      ui.editingMarkerId = near.id;
+    } else {
+      const newMarker: Marker = {
+        id: `m${Date.now()}`,
+        time: Number(ui.playhead.toFixed(3)),
+        label: '',
+        color: 'cyan'
+      };
+      dispatch({ type: 'ADD_MARKER', marker: newMarker });
+      flash(newMarker.id);
+    }
   }
 
   // Track add / mute go through these so the guide's "tracks" step latches done — it
@@ -834,6 +850,11 @@
         data-tip="Delete tool — click to turn on, then left-click a clip to delete and close the gap. Shift-click keeps the space. Click DELETE again or press Esc to exit. Alt-click this button deletes the selection and keeps the space."
         >DELETE</button
       >
+      <button
+        class="btn btn--mono mobile-hide"
+        onclick={addMarkerAtPlayhead}
+        data-tip="Add marker at playhead ( M )">+ MARKER</button
+      >
       <span class="tl-div mobile-hide"></span>
       <button
         class="btn btn--mono mobile-hide"
@@ -895,7 +916,41 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="tl-ruler-row" bind:this={rulerRowRef}>
           <div class="tl-gutter-corner"></div>
-          <div class="tl-ruler" style="height:{RULER_H}px" onpointerdown={startSeek}>
+          <div
+            class="tl-ruler"
+            style="height:{RULER_H}px"
+            onpointerdown={startSeek}
+            oncontextmenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const t = xToTime(e.clientX);
+              openMenu(e.clientX, e.clientY, [
+                {
+                  label: `Add marker at ${formatRuler(t)}`,
+                  hint: 'M',
+                  onClick: () => {
+                    const newMarker: Marker = {
+                      id: `m${Date.now()}`,
+                      time: Number(t.toFixed(3)),
+                      label: '',
+                      color: 'cyan'
+                    };
+                    dispatch({ type: 'ADD_MARKER', marker: newMarker });
+                    flash(newMarker.id);
+                  }
+                },
+                ...(doc.markers.length
+                  ? [
+                      {
+                        label: 'Clear all markers',
+                        danger: true,
+                        onClick: () => dispatch({ type: 'CLEAR_MARKERS' })
+                      }
+                    ]
+                  : [])
+              ]);
+            }}
+          >
             {#each ticks() as t (t)}
               <div class="tick" style="left:{t * ui.zoom}px">
                 <span class="tick-label mono">{formatRuler(t)}</span>

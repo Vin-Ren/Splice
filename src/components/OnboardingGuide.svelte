@@ -96,10 +96,17 @@
     {
       icon: '🎞',
       title: 'TRACKS',
-      text: 'Add video/audio tracks, mute with M, double-click a head to rename, and right-click to reorder or remove. Upper tracks composite over lower ones.',
-      keys: ['M'],
+      text: 'Add video/audio tracks, click M on a track header to mute, double-click a head to rename, and right-click to reorder or remove. Upper tracks composite over lower ones.',
       target: '.tl-tools',
       done: () => ui.tour.tracks
+    },
+    {
+      icon: '📍',
+      title: 'TIMELINE MARKERS',
+      text: 'Press M to drop a marker at the playhead (or click + MARKER in the toolbar). Press M again on a marker or double-click its flag to edit label & color. Drag flags along the ruler to snap to cuts. Jump with Shift+M and ⌥/⌘+Shift+M, or delete with ⌥M.',
+      keys: ['M', 'Shift+M', 'Alt+M'],
+      target: '.tl-tools',
+      done: () => doc.markers.length > 0
     },
     {
       icon: '🎚',
@@ -205,6 +212,14 @@
       target: '.tl-tools',
       panel: 'timeline',
       done: () => ui.tour.tracks
+    },
+    {
+      icon: '📍',
+      title: 'MARKERS',
+      text: 'Long-press the timeline or ruler to drop a marker. Tap a marker to seek, drag its flag to reposition, or long-press it to edit its label and color.',
+      target: '.tl-scroll',
+      panel: 'timeline',
+      done: () => doc.markers.length > 0
     },
     {
       icon: '🎚',
