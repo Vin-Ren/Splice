@@ -17,7 +17,9 @@ try {
   await server.listen();
   browser = await chromium.launch({
     headless: true,
-    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+    executablePath:
+      process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
+      '/home/ren/.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'
   });
   const page = await browser.newPage();
   const pageErrors = [];

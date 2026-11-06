@@ -613,10 +613,13 @@
     clips: ExportClip[]
   ): Promise<{ bytes: number; note: string } | null> {
     if (!mixer || !clips.length || totalDuration <= 0) return null;
-    // Short edits are cheap enough to encode in full for an exact estimate.
-    const sampleDuration = totalDuration <= 4.5 ? totalDuration : 1.5;
+    // Encode short edits in full. For longer edits, take five 2s windows spread
+    // through the timeline so scene changes and varying motion are less likely to
+    // make a single easy section dominate the prediction.
+    const sampleDuration = totalDuration <= 10 ? totalDuration : 2;
+    const samplePositions = [0.04, 0.27, 0.5, 0.73, 0.96];
     const starts =
-      totalDuration <= 4.5 ? [0] : [0.1, 0.5, 0.9].map((p) => p * (totalDuration - sampleDuration));
+      totalDuration <= 10 ? [0] : samplePositions.map((p) => p * (totalDuration - sampleDuration));
     const sampledClips: ExportClip[] = [];
     starts.forEach((start, sampleIndex) => {
       const end = Math.min(totalDuration, start + sampleDuration);
@@ -627,16 +630,17 @@
         const from = Math.max(start, clipStart);
         const to = Math.min(end, totalDuration, clipEnd);
         if (to <= from) continue;
-        const inPoint = clip.in + (from - clip.trackStart) * clip.speed;
+        const inPoint = Math.max(0, clip.in + (from - clip.trackStart) * clip.speed);
         sampledClips.push({
           ...clip,
           clipId: `${clip.clipId}-sample-${sampleIndex}`,
           in: inPoint,
-          out: Math.min(clip.out, inPoint + (to - from) * clip.speed),
+          out: Math.max(inPoint, Math.min(clip.out, inPoint + (to - from) * clip.speed)),
           trackStart: offset + from - start
         });
       }
     });
+    if (!sampledClips.length) return null;
     const sampledDuration = sampleDuration * starts.length;
     const audioIds = [
       ...new Set(
@@ -661,7 +665,7 @@
     });
     return {
       bytes: Math.round((blob.size / sampledDuration) * totalDuration),
-      note: `Sampled estimate · encoded ${sampledDuration.toFixed(1)}s from ${starts.length} timeline position(s) using the selected settings. Actual size can vary with scene complexity.`
+      note: `Sampled estimate · encoded ${sampledDuration.toFixed(1)}s across ${starts.length} timeline position(s) using the selected settings. Actual size can still vary with scene complexity.`
     };
   }
 

@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { resolveVideoBitrate, presetVideoBitrate, type SourceRates } from './exportBitrate.js';
+import {
+  resolveVideoBitrate,
+  presetVideoBitrate,
+  resolveAudioBitrate,
+  type SourceRates
+} from './exportBitrate.js';
 import * as bitrateModule from './exportBitrate.js';
 import { analyzeFastConcat } from './FastConcat.js';
 import { estimateExport } from './exportEstimate.js';
@@ -83,6 +88,35 @@ describe('source export bitrate', () => {
     expect(
       resolve([clip(), clip({ assetId: 'b', kind: 'audio', trackKind: 'audio' })]).bitrate
     ).toBe(400_000);
+  });
+});
+
+describe('source audio bitrate', () => {
+  it('matches source audio bitrate when available for source quality', () => {
+    expect(resolveAudioBitrate('source', [clip({ assetId: 'b' })], 10, rates)).toEqual({
+      bitrate: 128_000,
+      isSource: true
+    });
+  });
+  it('falls back to 160 kbps when source audio bitrate is absent or unreadable', () => {
+    expect(resolveAudioBitrate('source', [clip({ assetId: 'a' })], 10, rates)).toEqual({
+      bitrate: 160_000,
+      isSource: false
+    });
+  });
+  it('uses preset rates for explicit qualities', () => {
+    expect(resolveAudioBitrate('high', [clip({ assetId: 'b' })], 10, rates)).toEqual({
+      bitrate: 256_000,
+      isSource: false
+    });
+    expect(resolveAudioBitrate('low', [clip({ assetId: 'b' })], 10, rates)).toEqual({
+      bitrate: 96_000,
+      isSource: false
+    });
+    expect(resolveAudioBitrate('medium', [clip({ assetId: 'b' })], 10, rates)).toEqual({
+      bitrate: 160_000,
+      isSource: false
+    });
   });
 });
 

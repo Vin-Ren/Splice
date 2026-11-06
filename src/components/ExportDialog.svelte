@@ -66,29 +66,28 @@
     const plan = clips.map((c) => ({ ...c }));
     const files = new Map(fileStore);
     estimate = null;
-    estimating = false;
-    // Remux can be estimated from source rates without encoding. Re-encode sizes are
-    // sampled on demand with the selected encoder, to avoid surprising work on open.
-    if (settings.fastConcat) {
-      let stale = false;
-      estimating = true;
-      const timer = setTimeout(() => {
-        estimateExport(settings, size, plan, duration, files)
-          .then((result) => {
-            if (!stale) {
-              estimate = result;
-              estimating = false;
-            }
-          })
-          .catch(() => {
-            if (!stale) estimating = false;
-          });
-      }, 150);
-      return () => {
-        stale = true;
-        clearTimeout(timer);
-      };
-    }
+    estimating = true;
+    let stale = false;
+    // Debounce edits and ignore results from superseded settings or closed dialogs.
+    const timer = setTimeout(() => {
+      estimateExport(settings, size, plan, duration, files)
+        .then((result) => {
+          if (!stale) {
+            estimate = result;
+            estimating = false;
+          }
+        })
+        .catch(() => {
+          if (!stale) {
+            estimate = null;
+            estimating = false;
+          }
+        });
+    }, 150);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
   });
 
   // Keep the log scrolled to the newest line as it grows.
@@ -145,7 +144,7 @@
       if (revision === settingsRevision) estimate = null;
       console.warn('[Export] sample size estimate failed', error);
     } finally {
-      estimating = false;
+      if (revision === settingsRevision) estimating = false;
     }
   }
 
@@ -265,7 +264,7 @@
                     : 'Unavailable'}</span
               >
             </div>
-            {#if !project.settings.fastConcat}
+            {#if !estimate || !estimate.note.startsWith('Fast Remux')}
               <button
                 class="btn btn--mono"
                 onclick={refineEstimate}
@@ -276,9 +275,13 @@
             {/if}
             <div class="export-note mono">
               {estimate?.note ??
-                (project.settings.fastConcat
-                  ? ''
-                  : 'The bitrate-based figure is rough. Encode a few seconds of your actual edit for a content-aware estimate.')}
+                'Estimate includes video, audio and approximate container overhead.'}
+              {#if estimate && !estimate.note.startsWith('Fast Remux') && !estimate.note.startsWith('Sampled')}
+                <div class="export-note-extra" style="margin-top: 4px;">
+                  The bitrate-based figure is rough. Encode a few seconds of your actual edit for a
+                  content-aware estimate.
+                </div>
+              {/if}
             </div>
             {#if mp4Cap === false}
               <div class="export-cap mono">

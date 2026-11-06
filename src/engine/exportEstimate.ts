@@ -3,9 +3,9 @@ import { Input, BlobSource, ALL_FORMATS, EncodedPacketSink } from 'mediabunny';
 import { analyzeFastConcat } from './FastConcat.js';
 import { audibleClips } from './audioTimeline.js';
 import {
-  audioBitrate,
   clipExportDuration,
   loadSourceRates,
+  resolveAudioBitrate,
   resolveVideoBitrate
 } from './exportBitrate.js';
 import type { ExportSettings } from '../utils/helpers.js';
@@ -124,10 +124,14 @@ export async function estimateExport(
     ) || unknownAudio;
   // The exporter encodes whole frames and one mixed audio stream, including gaps.
   const videoDuration = Math.max(1, Math.ceil(totalDuration * settings.fps)) / settings.fps;
-  const bits =
-    video.bitrate * videoDuration + (hasAudio ? audioBitrate(settings.quality) * totalDuration : 0);
+  const audioInfo = resolveAudioBitrate(settings.quality, clips, totalDuration, rates);
+  const audioRate = audioInfo.bitrate;
+  const bits = video.bitrate * videoDuration + (hasAudio ? audioRate * totalDuration : 0);
+  const audioDetail = audioInfo.isSource
+    ? ` Matches source video and audio bitrate (${Math.round(audioRate / 1000)} kbps).`
+    : ' Matches source video bitrate; audio uses 160 kbps when present.';
   return {
     bytes: (bits / 8) * 1.01,
-    note: `Re-encode estimate · actual size varies.${settings.quality === 'source' ? (video.fallback ? ' Medium bitrate used where source bitrate is unavailable.' : ' Matches source video bitrate; audio uses 160 kbps when present.') : ''}${unknownAudio ? ' Audio presence is unknown; estimate includes an audio stream.' : ''}`
+    note: `Re-encode estimate · actual size varies.${settings.quality === 'source' ? (video.fallback ? ' Medium bitrate used where source bitrate is unavailable.' : audioDetail) : ''}${unknownAudio ? ' Audio presence is unknown; estimate includes an audio stream.' : ''}`
   };
 }

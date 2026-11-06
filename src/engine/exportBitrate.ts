@@ -72,6 +72,33 @@ export function audioBitrate(quality: Quality): number {
   return quality === 'high' ? 256_000 : quality === 'low' ? 96_000 : 160_000;
 }
 
+export function resolveAudioBitrate(
+  quality: Quality,
+  clips: ExportClip[],
+  totalDuration: number,
+  rates: Map<string, SourceRates>
+): { bitrate: number; isSource: boolean } {
+  if (quality !== 'source') {
+    return { bitrate: audioBitrate(quality), isSource: false };
+  }
+  let bits = 0;
+  let duration = 0;
+  for (const clip of clips) {
+    if (clip.muted) continue;
+    const weight = clipExportDuration(clip, totalDuration);
+    if (!weight) continue;
+    const rate = rates.get(clip.assetId);
+    if (rate?.audio && positive(rate.audio)) {
+      bits += rate.audio * weight;
+      duration += weight;
+    }
+  }
+  if (duration > 0) {
+    return { bitrate: Math.round(bits / duration), isSource: true };
+  }
+  return { bitrate: audioBitrate('source'), isSource: false };
+}
+
 export function clipExportDuration(clip: ExportClip, totalDuration: number): number {
   if (!Number.isFinite(clip.speed) || clip.speed <= 0) return 0;
   return Math.max(

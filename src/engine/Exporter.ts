@@ -32,8 +32,8 @@ import { audibleClips } from './audioTimeline.js';
 import { waitForAudio } from './audioAsync.js';
 
 import {
-  audioBitrate,
   loadSourceRates,
+  resolveAudioBitrate,
   resolveVideoBitrate,
   type Quality
 } from './exportBitrate.js';
@@ -157,6 +157,7 @@ interface EncodeContext {
   src: VideoSources;
   audioBuf: AudioBuffer | null;
   videoBitrate: number;
+  audioBitrate: number;
 }
 
 /** object-fit: contain rect (letterbox), shared by preview and export. */
@@ -500,7 +501,7 @@ class CanvasEncoder implements Encoder {
 
   async encode(ctx: EncodeContext): Promise<Blob> {
     const { opts, audioBuf } = ctx;
-    const { width, height, quality, onProgress, shouldCancel } = opts;
+    const { width, height, onProgress, shouldCancel } = opts;
     const { frameDur, totalFrames } = frameCounts(opts);
     const isMp4 = this.container === 'mp4';
 
@@ -523,9 +524,9 @@ class CanvasEncoder implements Encoder {
     });
     output.addVideoTrack(video);
 
-    if (audioBuf && audioCodec === 'aac') await ensureAac(false, audioBitrate(quality));
+    if (audioBuf && audioCodec === 'aac') await ensureAac(false, ctx.audioBitrate);
     const audio = audioBuf
-      ? new AudioBufferSource({ codec: audioCodec, bitrate: audioBitrate(quality) })
+      ? new AudioBufferSource({ codec: audioCodec, bitrate: ctx.audioBitrate })
       : null;
     if (audio) output.addAudioTrack(audio);
     await output.start();
@@ -586,7 +587,7 @@ class SoftwareMp4Encoder implements Encoder {
     // Validate the audio path BEFORE the (expensive) render so a dead AAC encoder falls back
     // to WebM immediately rather than after encoding every frame. Force the software AAC
     // encoder — this all-software fallback must not inherit a flaky native AAC.
-    if (audioBuf) await ensureAac(true, audioBitrate(quality));
+    if (audioBuf) await ensureAac(true, ctx.audioBitrate);
 
     const enc = await createRawH264Encoder(
       width,
@@ -640,7 +641,7 @@ class SoftwareMp4Encoder implements Encoder {
     const video = new EncodedVideoPacketSource('avc');
     output.addVideoTrack(video);
     const audio = audioBuf
-      ? new AudioBufferSource({ codec: 'aac', bitrate: audioBitrate(quality) })
+      ? new AudioBufferSource({ codec: 'aac', bitrate: ctx.audioBitrate })
       : null;
     if (audio) output.addAudioTrack(audio);
     await output.start();
@@ -729,7 +730,15 @@ export async function exportTimeline(opts: ExportOptions): Promise<Blob> {
     opts.totalDuration,
     rates
   );
-  const ctx: EncodeContext = { opts, videoClips, src, audioBuf, videoBitrate: resolved.bitrate };
+  const resolvedAudio = resolveAudioBitrate(opts.quality, opts.clips, opts.totalDuration, rates);
+  const ctx: EncodeContext = {
+    opts,
+    videoClips,
+    src,
+    audioBuf,
+    videoBitrate: resolved.bitrate,
+    audioBitrate: resolvedAudio.bitrate
+  };
 
   const chain = await selectChain(opts);
   const { totalFrames } = frameCounts(opts);

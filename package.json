@@ -17,7 +17,8 @@
     "test:audio": "node scripts/check-audio.mjs",
     "test:editor": "node scripts/check-editor.mjs",
     "test:regressions": "node scripts/check-regressions.mjs",
-    "test:timeline": "node scripts/check-timeline.mjs"
+    "test:timeline": "node scripts/check-timeline.mjs",
+    "test:export": "node scripts/check-export.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
