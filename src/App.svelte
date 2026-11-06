@@ -610,7 +610,8 @@
     settings: ExportSettings,
     dimensions: { width: number; height: number },
     totalDuration: number,
-    clips: ExportClip[]
+    clips: ExportClip[],
+    shouldCancel?: () => boolean
   ): Promise<{ bytes: number; note: string } | null> {
     if (!mixer || !clips.length || totalDuration <= 0) return null;
     // Encode short edits in full. For longer edits, take five 2s windows spread
@@ -661,7 +662,7 @@
       files: new Map(fileStore),
       audioBuffers,
       onProgress: () => {},
-      shouldCancel: () => false
+      shouldCancel: shouldCancel ?? (() => false)
     });
     return {
       bytes: Math.round((blob.size / sampledDuration) * totalDuration),

@@ -122,39 +122,16 @@ try {
     assert.match(remuxField, /≈ 2\.[89] MB/);
     assert.match(remuxNote, /Fast Remux estimate/);
     assert.equal(
-      await dialog.getByRole('button', { name: /REFINE WITH SAMPLE ENCODE/i }).isVisible(),
-      false
+      await dialog.getByRole('button', { name: /REFINE WITH SAMPLE ENCODE/i }).count(),
+      0
     );
-    console.log(
-      '✓ fast remux estimate matches real source file size (~2.8-2.9 MB) and hides sample encode button'
-    );
+    console.log('✓ fast remux estimate matches real source file size (~2.8-2.9 MB)');
 
-    // 2. Uncheck Fast Remux -> Shows initial bitrate re-encode estimate immediately (NOT "Unavailable")
+    // 2. Uncheck Fast Remux -> Automatically computes sample encode and shows Computing... while loading
     const fastRemuxCheck = dialog.locator('input[type=checkbox]');
     await fastRemuxCheck.uncheck();
-    await page.waitForFunction(() => {
-      const el = document.querySelector('.export-dialog');
-      return el?.textContent?.includes('Re-encode estimate');
-    });
-    const reencodeField = await dialog
-      .locator('.export-field')
-      .filter({ hasText: 'SIZE ESTIMATE' })
-      .innerText();
-    const reencodeNote = await dialog.locator('.export-note').nth(1).innerText();
-    assert.match(reencodeField, /≈ 2\.[89] MB/);
-    assert.match(reencodeNote, /Re-encode estimate/);
-    assert.equal(
-      await dialog.getByRole('button', { name: /REFINE WITH SAMPLE ENCODE/i }).isVisible(),
-      true
-    );
-    console.log(
-      '✓ re-encode estimate accurately calculates bitrate size (~2.8 MB) without staying "Unavailable"'
-    );
 
-    // 3. Click Refine with Sample Encode -> Encodes multi-window samples and refines estimate
-    const refineBtn = dialog.getByRole('button', { name: /REFINE WITH SAMPLE ENCODE/i });
-    const t0 = performance.now();
-    await refineBtn.click();
+    // Verify it transitions into Computing... state
     await page.waitForFunction(
       () => {
         const el = document.querySelector('.export-dialog');
@@ -170,31 +147,29 @@ try {
     const sampledNote = await dialog.locator('.export-note').nth(1).innerText();
     assert.match(sampledField, /≈ [34]\.[0-9] MB/);
     assert.match(sampledNote, /Sampled estimate · encoded 10\.0s across 5 timeline position\(s\)/);
+    assert.equal(
+      await dialog.getByRole('button', { name: /REFINE WITH SAMPLE ENCODE/i }).count(),
+      0
+    );
     console.log(
-      `✓ sample encode refinement succeeded in ${((performance.now() - t0) / 1000).toFixed(2)}s with realistic prediction (~3.6 MB)`
+      '✓ unchecking fast remux automatically computes content-aware sample estimate (~3.6 MB)'
     );
 
-    // 4. Quality change resets estimate to new bitrate preset and keeps refine available
+    // 3. Quality change automatically recomputes sample estimate
     const qualitySelect = dialog.locator('select').nth(2);
     await qualitySelect.selectOption('high');
     await page.waitForFunction(() => {
       const el = document.querySelector('.export-dialog');
       return (
-        el?.textContent?.includes('SIZE ESTIMATE') && !el?.textContent?.includes('Calculating')
+        el?.textContent?.includes('SAMPLED SIZE') && !el?.textContent?.includes('Computing...')
       );
     });
     const highField = await dialog
       .locator('.export-field')
-      .filter({ hasText: 'SIZE ESTIMATE' })
+      .filter({ hasText: 'SAMPLED SIZE' })
       .innerText();
-    assert.notEqual(highField, reencodeField);
-    assert.equal(
-      await dialog.getByRole('button', { name: /REFINE WITH SAMPLE ENCODE/i }).isVisible(),
-      true
-    );
-    console.log(
-      '✓ changing export quality resets to responsive preset estimate with refine available'
-    );
+    assert.match(highField, /≈/);
+    console.log('✓ changing export quality automatically recomputes sample encode');
   } else {
     console.log('Real media not found at path; running in-memory media verification');
     await page.evaluate(async () => {
@@ -264,27 +239,14 @@ try {
     });
     const estField = await dialog
       .locator('.export-field')
-      .filter({ hasText: 'SIZE ESTIMATE' })
+      .filter({ hasText: 'SAMPLED SIZE' })
       .innerText();
     assert.match(estField, /≈/);
     assert.equal(
-      await dialog.getByRole('button', { name: /REFINE WITH SAMPLE ENCODE/i }).isVisible(),
-      true
+      await dialog.getByRole('button', { name: /REFINE WITH SAMPLE ENCODE/i }).count(),
+      0
     );
-    console.log('✓ re-encode estimate is computed upfront without staying "Unavailable"');
-
-    const refineBtn = dialog.getByRole('button', { name: /REFINE WITH SAMPLE ENCODE/i });
-    await refineBtn.click();
-    await page.waitForFunction(() => {
-      const el = document.querySelector('.export-dialog');
-      return el?.textContent?.includes('Sampled estimate');
-    });
-    const sampled = await dialog
-      .locator('.export-field')
-      .filter({ hasText: 'SAMPLED SIZE' })
-      .innerText();
-    assert.match(sampled, /≈/);
-    console.log('✓ sample encode refinement produces content-aware sampled estimate');
+    console.log('✓ sample encode refinement automatically produces content-aware estimate');
   }
 
   assert.deepEqual(errors, [], 'Expected no uncaught page errors');

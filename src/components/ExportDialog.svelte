@@ -47,7 +47,8 @@
       settings: typeof project.settings,
       dimensions: { width: number; height: number },
       duration: number,
-      clips: ExportClip[]
+      clips: ExportClip[],
+      shouldCancel?: () => boolean
     ) => Promise<ExportEstimate | null>;
     dimensions: { width: number; height: number };
     totalDuration: number;
@@ -60,6 +61,7 @@
   $effect(() => {
     if (ui.exportJob?.status !== 'setup') return;
     settingsRevision++;
+    const revision = settingsRevision;
     const settings = { ...project.settings };
     const size = { ...dimensions };
     const duration = totalDuration;
@@ -69,20 +71,56 @@
     estimating = true;
     let stale = false;
     // Debounce edits and ignore results from superseded settings or closed dialogs.
-    const timer = setTimeout(() => {
-      estimateExport(settings, size, plan, duration, files)
-        .then((result) => {
-          if (!stale) {
-            estimate = result;
+    const timer = setTimeout(async () => {
+      if (stale || revision !== settingsRevision) return;
+
+      // 1. If fastConcat is enabled, check if fast remux can be used (instant lossless packet calculation).
+      if (settings.fastConcat) {
+        try {
+          const quick = await estimateExport(settings, size, plan, duration, files);
+          if (stale || revision !== settingsRevision) return;
+          if (quick?.note.startsWith('Fast Remux')) {
+            estimate = quick;
             estimating = false;
+            return;
           }
-        })
-        .catch(() => {
-          if (!stale) {
-            estimate = null;
-            estimating = false;
-          }
-        });
+        } catch {
+          /* continue to sample encode */
+        }
+      }
+
+      // 2. Automatically run content-aware sample encode for re-encoded timeline.
+      try {
+        const sampleResult = await onRefine(
+          settings,
+          size,
+          duration,
+          plan,
+          () => stale || revision !== settingsRevision
+        );
+        if (stale || revision !== settingsRevision) return;
+        if (sampleResult) {
+          estimate = sampleResult;
+          estimating = false;
+          return;
+        }
+      } catch (err) {
+        console.warn('[Export] auto sample encode failed, falling back to bitrate estimate', err);
+      }
+
+      // 3. Fallback to analytical bitrate estimate if sample encode returned null or failed.
+      try {
+        const fallback = await estimateExport(settings, size, plan, duration, files);
+        if (!stale && revision === settingsRevision) {
+          estimate = fallback;
+          estimating = false;
+        }
+      } catch {
+        if (!stale && revision === settingsRevision) {
+          estimate = null;
+          estimating = false;
+        }
+      }
     }, 150);
     return () => {
       stale = true;
@@ -126,26 +164,6 @@
     const m = Math.floor(s / 60),
       r = s % 60;
     return `~${m}m ${String(r).padStart(2, '0')}s remaining`;
-  }
-
-  async function refineEstimate() {
-    estimating = true;
-    estimate = null;
-    const revision = settingsRevision;
-    try {
-      const result = await onRefine(
-        { ...project.settings },
-        { ...dimensions },
-        totalDuration,
-        clips.map((c) => ({ ...c }))
-      );
-      if (revision === settingsRevision) estimate = result;
-    } catch (error) {
-      if (revision === settingsRevision) estimate = null;
-      console.warn('[Export] sample size estimate failed', error);
-    } finally {
-      if (revision === settingsRevision) estimating = false;
-    }
   }
 
   function download() {
@@ -258,30 +276,17 @@
               >
               <span class="mono"
                 >{estimating
-                  ? 'Calculating…'
+                  ? 'Computing...'
                   : estimate
                     ? `≈ ${fmtSize(estimate.bytes)}`
                     : 'Unavailable'}</span
               >
             </div>
-            {#if !estimate || !estimate.note.startsWith('Fast Remux')}
-              <button
-                class="btn btn--mono"
-                onclick={refineEstimate}
-                disabled={estimating || !clips.length}
-              >
-                {estimating ? 'ENCODING SAMPLE…' : 'REFINE WITH SAMPLE ENCODE'}
-              </button>
-            {/if}
             <div class="export-note mono">
               {estimate?.note ??
-                'Estimate includes video, audio and approximate container overhead.'}
-              {#if estimate && !estimate.note.startsWith('Fast Remux') && !estimate.note.startsWith('Sampled')}
-                <div class="export-note-extra" style="margin-top: 4px;">
-                  The bitrate-based figure is rough. Encode a few seconds of your actual edit for a
-                  content-aware estimate.
-                </div>
-              {/if}
+                (estimating
+                  ? 'Sampling timeline windows for content-aware size prediction…'
+                  : 'Estimate includes video, audio and approximate container overhead.')}
             </div>
             {#if mp4Cap === false}
               <div class="export-cap mono">
