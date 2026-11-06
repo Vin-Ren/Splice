@@ -35,6 +35,9 @@ export interface FastClip {
   in: number;
   out: number;
   speed: number;
+  gain: number;
+  muted: boolean;
+  pitchSemitones?: number;
 }
 
 export interface FastConcatOptions {
@@ -42,6 +45,7 @@ export interface FastConcatOptions {
   files: Map<string, File>;
   resolution: string; // project.settings.resolution; must be 'source'
   format: 'auto' | 'mp4' | 'webm'; // requested container; gates source-codec compatibility
+  totalDuration?: number;
   onProgress: (pct: number, etaSec: number | null) => void;
   shouldCancel: () => boolean;
 }
@@ -55,7 +59,7 @@ export class FastConcatIneligible extends Error {
   }
 }
 
-const EPS = 1e-3;
+const EPS = 1e-6;
 
 // One contiguous, full-or-keyframe-aligned source segment in timeline order.
 interface Segment {
@@ -73,8 +77,8 @@ interface Analysis {
   audioCodec?: AudioCodec | null;
 }
 
-// Keyframe-alignment tolerance for trim in-points (~1.5 frames at 30fps).
-const KEYFRAME_TOL = 0.05;
+// Only absorb timestamp rounding; snapping by a whole frame changes the cut.
+const KEYFRAME_TOL = 1e-6;
 
 /**
  * Decide whether the timeline can be exported by stream copy, and if so return the
@@ -101,17 +105,24 @@ export async function analyzeFastConcat(opts: FastConcatOptions): Promise<Analys
   if (videoClips.some((c) => Math.abs(c.speed - 1) > EPS)) {
     return { eligible: false, reason: 'speed changes require re-encoding' };
   }
+  if (videoClips.some((c) => c.muted || Math.abs(c.gain - 1) > EPS)) {
+    return { eligible: false, reason: 'audio gain or mute changes require re-encoding' };
+  }
+  if (videoClips.some((c) => (c.pitchSemitones ?? 0) !== 0))
+    return { eligible: false, reason: 'audio pitch changes require re-encoding' };
 
   const ordered = videoClips.slice().sort((a, b) => a.trackStart - b.trackStart);
 
   // Must be contiguous from t=0 with no gaps/overlaps (a gap would need black filler).
   let cursor = 0;
   for (const c of ordered) {
-    if (Math.abs(c.trackStart - cursor) > 0.04) {
+    if (Math.abs(c.trackStart - cursor) > EPS) {
       return { eligible: false, reason: 'gaps or overlaps between clips require re-encoding' };
     }
     cursor = c.trackStart + (c.out - c.in); // speed === 1
   }
+  if (opts.totalDuration !== undefined && Math.abs(cursor - opts.totalDuration) > EPS)
+    return { eligible: false, reason: 'the fixed sequence duration requires trimming or silence' };
 
   // Open sources, verify uniform codec/dimensions, and keyframe-aligned in-points.
   let videoCodec: VideoCodec | null = null;
@@ -146,6 +157,23 @@ export async function analyzeFastConcat(opts: FastConcatOptions): Promise<Analys
     if (audioCodec === undefined) audioCodec = aCodec;
     else if (audioCodec !== aCodec)
       return { eligible: false, reason: 'clips have mismatched audio tracks' };
+
+    if (at) {
+      const sink = new EncodedPacketSink(at);
+      for (const boundary of [c.in, c.out]) {
+        if (boundary <= EPS) continue;
+        const packet = await sink.getPacket(boundary, { metadataOnly: true });
+        if (
+          packet &&
+          packet.timestamp < boundary - EPS &&
+          packet.timestamp + packet.duration > boundary + EPS
+        )
+          return {
+            eligible: false,
+            reason: 'an audio trim falls inside an encoded packet — re-encode for an exact cut'
+          };
+      }
+    }
 
     // Trimmed in-point must sit on a keyframe (can't start decode mid-GOP on a copy).
     if (c.in > EPS) {
@@ -250,7 +278,10 @@ export async function fastConcatExport(opts: FastConcatOptions): Promise<Blob> {
       if (at) {
         const aMeta = { decoderConfig: (await at.getDecoderConfig()) ?? undefined };
         const aSink = new EncodedPacketSink(at);
-        const aStart = seg.in > EPS ? await aSink.getPacket(seg.in) : await aSink.getFirstPacket();
+        const aStart =
+          seg.in > EPS
+            ? ((await aSink.getPacket(seg.in)) ?? (await aSink.getFirstPacket()))
+            : await aSink.getFirstPacket();
         let firstA = true;
         if (aStart) {
           for await (const pkt of aSink.packets(aStart)) {

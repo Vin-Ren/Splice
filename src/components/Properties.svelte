@@ -25,19 +25,63 @@
     return parseFloat((e.target as HTMLInputElement).value);
   }
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  let speedBase: typeof doc.clips | undefined;
+  function beginSpeedAdjustment() {
+    speedBase = doc.clips.map((c) => ({ ...c }));
+    dispatch({ type: 'BEGIN' });
+  }
+  function beginSpeedKey(e: KeyboardEvent) {
+    if (
+      [
+        'ArrowLeft',
+        'ArrowRight',
+        'ArrowUp',
+        'ArrowDown',
+        'Home',
+        'End',
+        'PageUp',
+        'PageDown'
+      ].includes(e.key)
+    )
+      beginSpeedAdjustment();
+  }
 
   function onSpeedInput(e: Event) {
     const v = num(e);
-    if (!isNaN(v)) dispatch({ type: 'SPEED', v });
+    if (Number.isFinite(v)) dispatch({ type: 'SPEED', v, baseClips: speedBase });
   }
   function onGainInput(e: Event) {
     const v = num(e);
     if (!isNaN(v)) dispatch({ type: 'GAIN', v });
   }
+  function onPitchInput(e: Event) {
+    const v = num(e);
+    if (Number.isFinite(v)) dispatch({ type: 'PITCH', v: clamp(v, -12, 12) });
+  }
+  function onPitchCommit(e: Event) {
+    if (!Number.isFinite(num(e))) return;
+    dispatch({ type: 'BEGIN' });
+    onPitchInput(e);
+  }
+  function beginAdjustmentKey(e: KeyboardEvent) {
+    if (
+      [
+        'ArrowLeft',
+        'ArrowRight',
+        'ArrowUp',
+        'ArrowDown',
+        'Home',
+        'End',
+        'PageUp',
+        'PageDown'
+      ].includes(e.key)
+    )
+      dispatch({ type: 'BEGIN' });
+  }
   // Typed edits (commit on change): grouped under one history step, then clamped to the slider range.
   function onSpeedCommit(e: Event) {
     const v = num(e);
-    if (isNaN(v)) return;
+    if (!Number.isFinite(v)) return;
     dispatch({ type: 'BEGIN' });
     dispatch({ type: 'SPEED', v: clamp(v, 0.1, 4) });
   }
@@ -130,8 +174,9 @@
               max="4"
               step="0.05"
               value={clip.speed.toFixed(2)}
+              aria-label="Clip speed"
               onchange={onSpeedCommit}
-              data-tip="Playback speed — type or use the slider"
+              data-tip="Playback speed — preserves pitch; use Pitch for a voice effect"
             />
             <span class="prop-unit mono">×</span>
           </span>
@@ -142,9 +187,59 @@
             max="4"
             step="0.05"
             value={clip.speed}
-            onmousedown={() => dispatch({ type: 'BEGIN' })}
+            onpointerdown={beginSpeedAdjustment}
+            onpointerup={() => {
+              speedBase = undefined;
+            }}
+            onpointercancel={() => {
+              speedBase = undefined;
+            }}
+            onkeydown={beginSpeedKey}
+            onkeyup={() => {
+              speedBase = undefined;
+            }}
             oninput={onSpeedInput}
           />
+        </div>
+      </div>
+      <div class="prop-row">
+        <span class="prop-label">PITCH</span>
+        <div class="prop-control">
+          <span class="prop-edit-wrap">
+            <input
+              class="prop-edit mono"
+              type="number"
+              min="-12"
+              max="12"
+              step="1"
+              aria-label="Pitch in semitones"
+              value={clip.pitchSemitones ?? 0}
+              onchange={onPitchCommit}
+              data-tip="Pitch in semitones — 0 keeps the original voice; positive values add a chipmunk effect"
+            />
+            <span class="prop-unit mono">st</span>
+          </span>
+          <input
+            class="slider"
+            type="range"
+            min="-12"
+            max="12"
+            step="1"
+            aria-label="Pitch shift"
+            value={clip.pitchSemitones ?? 0}
+            onpointerdown={() => dispatch({ type: 'BEGIN' })}
+            onkeydown={beginAdjustmentKey}
+            oninput={onPitchInput}
+          />
+          <button
+            class="btn btn--icon"
+            aria-label="Reset pitch to natural"
+            data-tip="Natural pitch (0 semitones)"
+            onclick={() => {
+              dispatch({ type: 'BEGIN' });
+              dispatch({ type: 'PITCH', v: 0 });
+            }}>↺</button
+          >
         </div>
       </div>
       <div class="prop-row prop-vol">
@@ -170,7 +265,8 @@
             max="2"
             step="0.01"
             value={clip.gain}
-            onmousedown={() => dispatch({ type: 'BEGIN' })}
+            onpointerdown={() => dispatch({ type: 'BEGIN' })}
+            onkeydown={beginAdjustmentKey}
             oninput={onGainInput}
           />
         </div>

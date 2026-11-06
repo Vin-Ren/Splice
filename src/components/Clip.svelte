@@ -4,10 +4,8 @@
     clipDur,
     clipInterval,
     snapValue,
-    clampToGap,
     type Clip,
-    type Asset,
-    type Interval
+    type Asset
   } from '../utils/helpers.js';
   import { ui, openMenu } from '../state/ui.svelte.js';
   import { dispatch, copySelection, hasClipboard } from '../state/document.svelte.js';
@@ -29,6 +27,7 @@
     onTrimStart: () => void;
     onTrimEnd: () => void;
     onBeginDrag: () => void;
+    onEndDrag: (canceled?: boolean) => void;
     onSplit: (clipId: string, t: number) => void;
     onDuplicate: (id: string) => void;
     onDelete: (leaveGap: boolean) => void;
@@ -55,6 +54,7 @@
     onTrimStart,
     onTrimEnd,
     onBeginDrag,
+    onEndDrag,
     onSplit,
     onDuplicate,
     onDelete,
@@ -194,7 +194,7 @@
     const origStart = clip.trackStart;
     const origTrackId = clip.trackId;
     const dur = clipDur(clip);
-    const others: Interval[] = otherClips.filter((c) => c.id !== clip.id).map(clipInterval);
+    const dragTargets = targets.slice();
     let begun = false;
     let lastDesired = origStart;
     let targetTrackId = origTrackId;
@@ -223,8 +223,8 @@
 
       // Snap either the leading or trailing edge, whichever is closer (Alt bypasses)
       if (!altKey) {
-        const sL = snapValue(desired, targets, ui.zoom);
-        const sR = snapValue(desired + dur, targets, ui.zoom);
+        const sL = snapValue(desired, dragTargets, ui.zoom);
+        const sR = snapValue(desired + dur, dragTargets, ui.zoom);
         if (
           sL.snapped &&
           (!sR.snapped || Math.abs(sL.value - desired) <= Math.abs(sR.value - (desired + dur)))
@@ -242,9 +242,8 @@
       }
 
       desired = Math.max(0, desired);
-      const placed = clampToGap(desired, dur, others);
-      lastDesired = placed;
-      onMove(clip.id, placed);
+      lastDesired = desired;
+      onMove(clip.id, desired);
     }
 
     function edgeScrollStep() {
@@ -317,15 +316,19 @@
       if (ev.pointerId !== pid) return;
       stopEdge();
       if (begun) {
-        if (targetTrackId !== origTrackId) onMoveToTrack(clip.id, targetTrackId, lastDesired);
+        if (ev.type !== 'pointercancel' && targetTrackId !== origTrackId)
+          onMoveToTrack(clip.id, targetTrackId, lastDesired);
+        onEndDrag(ev.type === 'pointercancel');
         onCrossTrackHint(null);
       }
       onSnapHint(null);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   }
 
   function scrollLeft(): number {

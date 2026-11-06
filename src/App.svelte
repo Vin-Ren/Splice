@@ -37,6 +37,7 @@
     getTimelineEnd,
     getDuration,
     flash,
+    askConfirm,
     openChangelog,
     RESOLUTION_HEIGHTS
   } from './state/ui.svelte.js';
@@ -45,6 +46,7 @@
   import type { Asset } from './utils/helpers.js';
   import { setWorker, engineSend } from './engine/bridge.js';
   import { AudioMixer, type AudioClipDesc } from './engine/AudioMixer.js';
+  import { audibleClips } from './engine/audioTimeline.js';
   import {
     exportTimeline,
     ExportCanceled,
@@ -60,12 +62,31 @@
   // Tracks in-flight audio decode promises for files sent via the worker path, so
   // source_error can fall back to the AudioBuffer duration for audio-only formats.
   const pendingAudioDecodes = new Map<string, Promise<AudioBuffer | null>>();
+  const mediaLoadVersions = new Map<string, number>();
+  let nextMediaLoad = 0;
 
   // ── Worker + AudioMixer setup ──
   onMount(() => {
-    mixer = new AudioMixer();
+    mixer = new AudioMixer((error) => {
+      ui.playing = false;
+      void askConfirm(error.message, { title: 'Audio playback failed' });
+    });
     setMeterReader(() => mixer?.getLevels() ?? [0, 0]);
-    setBufferReleaser((ids) => mixer?.releaseBuffers(ids));
+    setBufferReleaser((ids) => {
+      const released = ids ? [...ids] : undefined;
+      mixer?.releaseBuffers(released);
+      if (released) {
+        for (const id of released) {
+          pendingAudioDecodes.delete(id);
+          mediaLoadVersions.delete(id);
+        }
+      } else {
+        ui.playing = false;
+        pendingAudioDecodes.clear();
+        mediaLoadVersions.clear();
+      }
+      if (ui.exportJob?.status === 'running') cancelExport();
+    });
 
     // Some browsers require a direct user gesture to start audio output.
     let unlockActive = true;
@@ -86,12 +107,19 @@
 
     w.onmessage = async (e: MessageEvent) => {
       const msg = e.data;
+      if (
+        (msg.type === 'source_ready' || msg.type === 'source_error') &&
+        mediaLoadVersions.get(msg.assetId) !== msg.requestId
+      )
+        return;
       if (msg.type === 'source_ready' || msg.type === 'source_error')
         console.log(
           `[visuals] worker ${msg.type} · asset ${msg.assetId}${msg.kind ? ' · ' + msg.kind : ''}`
         );
       switch (msg.type) {
         case 'source_ready': {
+          await pendingAudioDecodes.get(msg.assetId);
+          if (mediaLoadVersions.get(msg.assetId) !== msg.requestId) break;
           pendingAudioDecodes.delete(msg.assetId);
           const idx = assets.findIndex((a: Asset) => a.id === msg.assetId);
           if (idx >= 0) {
@@ -124,12 +152,13 @@
           break;
         }
         case 'source_error': {
-          const idx = assets.findIndex((a: Asset) => a.id === msg.assetId);
           const audioP = pendingAudioDecodes.get(msg.assetId);
+          const audioBuf = await (audioP ?? Promise.resolve(null));
+          if (mediaLoadVersions.get(msg.assetId) !== msg.requestId) break;
           pendingAudioDecodes.delete(msg.assetId);
+          const idx = assets.findIndex((a: Asset) => a.id === msg.assetId);
           if (idx < 0) break;
           const detectedKind = assets[idx].kind;
-          const audioBuf = await (audioP ?? Promise.resolve(null));
           // mediabunny demuxes MP4/MOV/MKV/WebM/OGG/etc., so this only fires for genuinely
           // undecodable/corrupt files. Only fall back to 'audio' when the file was actually
           // detected as audio — never silently relabel a video as audio (the old mkv bug).
@@ -257,14 +286,12 @@
     const playing = ui.playing;
     const scrubbing = ui.scrubbing;
     const rate = ui.playbackRate;
+    void ui.seekRevision;
     if (playing && !scrubbing) {
       const audioClips = buildAudioClips();
-      // Ensure the AudioContext is running before scheduling sources. On mobile the
-      // context starts suspended and only resumes on a user gesture; if we schedule
-      // sources while suspended, ctx.currentTime is frozen and the playhead never moves.
-      void mixer!.ensureRunning().then(() => {
-        untrack(() => mixer!.play(audioClips, ui.playhead, rate));
-      });
+      // The mixer resumes its context and guards asynchronous tempo preparation
+      // against a subsequent pause, seek or edit.
+      untrack(() => mixer!.play(audioClips, ui.playhead, rate));
     } else {
       mixer.pause();
     }
@@ -286,7 +313,7 @@
 
   function isClipMissing(c: { sourceId: string }): boolean {
     const a = assets.find((x: Asset) => x.id === c.sourceId);
-    return !a || a.missing === true;
+    return !a || a.missing === true || a.loading === true;
   }
 
   function buildAudioClips(): AudioClipDesc[] {
@@ -302,6 +329,7 @@
         in: c.in,
         out: c.out,
         speed: c.speed,
+        pitchSemitones: c.pitchSemitones ?? 0,
         gain: c.gain,
         muted: doc.tracks.find((t) => t.id === c.trackId)?.muted ?? false
       }));
@@ -336,6 +364,12 @@
     file: File,
     kind: ReturnType<typeof detectKind>
   ): Promise<void> {
+    const requestId = ++nextMediaLoad;
+    mediaLoadVersions.set(assetId, requestId);
+    const isCurrent = () =>
+      mediaLoadVersions.get(assetId) === requestId && fileStore.get(assetId) === file;
+    pendingAudioDecodes.delete(assetId);
+    mixer?.releaseBuffers([assetId]);
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
     // Files mp4box/worker can't parse but decodeAudioData can (MP3, WAV, OGG, FLAC…).
     // M4A is an MP4 container — let the worker handle it.
@@ -349,6 +383,10 @@
       // Bypass worker and audio decode — get dimensions from the bitmap directly.
       try {
         const bitmap = await createImageBitmap(file);
+        if (!isCurrent()) {
+          bitmap.close();
+          return;
+        }
         const objectUrl = URL.createObjectURL(file);
         const idx = assets.findIndex((a: Asset) => a.id === assetId);
         if (idx >= 0) {
@@ -365,6 +403,7 @@
         }
         bitmap.close();
       } catch (err) {
+        if (!isCurrent()) return;
         console.error(`[App] image load failed ${assetId}`, err);
         const idx = assets.findIndex((a: Asset) => a.id === assetId);
         if (idx >= 0) assets.splice(idx, 1, { ...assets[idx], loading: false, missing: true });
@@ -373,10 +412,13 @@
     }
 
     const buffer = await file.arrayBuffer();
+    if (!isCurrent()) return;
 
     if (isNativeAudioOnly) {
       // Bypass the worker — decodeAudioData handles these formats natively.
-      const audioBuf = await (mixer?.loadBuffer(assetId, buffer) ?? Promise.resolve(null));
+      const audioBuf = await (mixer?.loadBuffer(assetId, buffer, file.name) ??
+        Promise.resolve(null));
+      if (!isCurrent()) return;
       if (audioBuf) computeWaveform(assetId, audioBuf);
       const idx = assets.findIndex((a: Asset) => a.id === assetId);
       if (idx < 0) return;
@@ -395,13 +437,13 @@
     }
 
     const audioCopy = buffer.slice(0); // keep a copy for main-thread audio decode
-    const audioP = mixer?.loadBuffer(assetId, audioCopy) ?? Promise.resolve(null);
+    const audioP = mixer?.loadBuffer(assetId, audioCopy, file.name) ?? Promise.resolve(null);
     // Build the waveform once the audio track (if any) decodes.
     void audioP.then((buf) => {
-      if (buf) computeWaveform(assetId, buf);
+      if (buf && isCurrent()) computeWaveform(assetId, buf);
     });
     pendingAudioDecodes.set(assetId, audioP);
-    engineSend({ type: 'load_source', assetId, buffer }, [buffer]);
+    engineSend({ type: 'load_source', assetId, buffer, requestId }, [buffer]);
   }
 
   // ── Import handler ──
@@ -491,6 +533,7 @@
 
   // ── Export (main thread — see engine/Exporter.ts) ──
   let exportCancelFlag = false;
+  let exportController: AbortController | null = null;
 
   // Append a timestamped line to the export log shown in the dialog.
   function logExport(msg: string) {
@@ -544,6 +587,16 @@
   async function startExport() {
     if (ui.exportJob?.status === 'running') return;
 
+    if (doc.clips.some((c) => assets.find((a: Asset) => a.id === c.sourceId)?.loading)) {
+      ui.exportJob = {
+        status: 'error',
+        pct: 0,
+        etaSec: null,
+        message: 'Media is still loading. Wait for import to finish before exporting.'
+      };
+      return;
+    }
+
     const onlineClips = doc.clips.filter((c) => !isClipMissing(c));
     if (!onlineClips.length) {
       ui.exportJob = {
@@ -556,6 +609,8 @@
     }
 
     const { width, height } = projectDimensions();
+    const totalDuration = getDuration() || 0;
+    const exportFiles = new Map(fileStore);
 
     const exportClips: ExportClip[] = onlineClips.map((c) => {
       const track = doc.tracks.find((t) => t.id === c.trackId);
@@ -570,18 +625,15 @@
         in: c.in,
         out: c.out,
         speed: c.speed,
+        pitchSemitones: c.pitchSemitones ?? 0,
         gain: c.gain,
         muted: track?.muted ?? false
       };
     });
 
-    const audioBuffers = new Map<string, AudioBuffer>();
-    for (const a of assets) {
-      const buf = mixer?.getBuffer(a.id);
-      if (buf) audioBuffers.set(a.id, buf);
-    }
-
     exportCancelFlag = false;
+    exportController = new AbortController();
+    const signal = exportController.signal;
     ui.exportJob = { status: 'running', pct: 0, etaSec: null };
     ui.exportLog = [];
     logExport(
@@ -629,13 +681,17 @@
             trackStart: c.trackStart,
             in: c.in,
             out: c.out,
-            speed: c.speed
+            speed: c.speed,
+            pitchSemitones: c.pitchSemitones ?? 0,
+            gain: c.gain,
+            muted: track?.muted ?? false
           };
         });
         try {
           blob = await fastConcatExport({
             clips: fastClips,
-            files: fileStore,
+            files: exportFiles,
+            totalDuration,
             resolution: project.settings.resolution,
             format: project.settings.format,
             onProgress: (pct, eta) => onProgress(pct, eta, 'Fast remux — no re-encode'),
@@ -663,6 +719,15 @@
       // 'auto' without native AVC. It self-falls-back to WebM if an MP4 path errors, so
       // the export never hard-fails on a codec gap.
       if (!blob) {
+        logExport('Preparing audio…');
+        if (!mixer) throw new Error('Audio engine is not ready.');
+        const audioBuffers = await mixer.getExportBuffers(
+          audibleClips(exportClips, 0, totalDuration)
+            .filter((c) => c.kind !== 'image')
+            .map((c) => c.assetId),
+          signal
+        );
+        if (shouldCancel()) throw new ExportCanceled();
         logExport(
           `Re-encoding ${width}×${height} @ ${project.settings.fps}fps (${project.settings.quality})…`
         );
@@ -672,12 +737,13 @@
           frameRate: project.settings.fps,
           quality: project.settings.quality,
           format: project.settings.format,
-          totalDuration: getDuration() || 0,
+          totalDuration,
           clips: exportClips,
-          files: fileStore,
+          files: exportFiles,
           audioBuffers,
           onProgress: (pct, etaSec) => onProgress(pct, etaSec),
-          shouldCancel
+          shouldCancel,
+          signal
         });
       }
 
@@ -718,7 +784,7 @@
       };
       ui.tour.exported = true;
     } catch (err) {
-      if (err instanceof ExportCanceled) {
+      if (err instanceof ExportCanceled || signal.aborted) {
         logExport('Export canceled.');
         ui.exportJob = { status: 'canceled', pct: 0, etaSec: null };
       } else {
@@ -726,11 +792,14 @@
         logExport(`✗ Failed: ${String(err)}`);
         ui.exportJob = { status: 'error', pct: 0, etaSec: null, message: String(err) };
       }
+    } finally {
+      exportController = null;
     }
   }
 
   function cancelExport() {
     exportCancelFlag = true;
+    exportController?.abort();
   }
 
   function closeExport() {

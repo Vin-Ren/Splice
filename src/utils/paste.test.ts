@@ -95,12 +95,20 @@ describe('computePaste', () => {
     expect(ids).not.toContain('c2');
   });
 
-  it('preserves in/out/speed/gain from source clip', () => {
-    const clip = makeClip({ in: 1.5, out: 4.5, speed: 1.5, gain: 0.8, trackStart: 0 });
+  it('preserves in/out/speed/gain/pitch from source clip', () => {
+    const clip = makeClip({
+      in: 1.5,
+      out: 4.5,
+      speed: 1.5,
+      gain: 0.8,
+      pitchSemitones: 7,
+      trackStart: 0
+    });
     const result = computePaste([entry(clip)], 0, emptyDoc());
     expect(result[0].in).toBe(1.5);
     expect(result[0].out).toBe(4.5);
     expect(result[0].speed).toBe(1.5);
     expect(result[0].gain).toBe(0.8);
+    expect(result[0].pitchSemitones).toBe(7);
   });
 });

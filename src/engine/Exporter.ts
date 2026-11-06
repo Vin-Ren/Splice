@@ -27,6 +27,9 @@ import {
 } from 'mediabunny';
 import { createRawH264Encoder } from './h264wasm.js';
 import { fixAvcMp4IfNeeded } from './avcFix.js';
+import { prepareAudioRegion } from './audioRegions.js';
+import { audibleClips } from './audioTimeline.js';
+import { waitForAudio } from './audioAsync.js';
 
 export type Quality = 'high' | 'medium' | 'low';
 export type Container = 'mp4' | 'webm';
@@ -43,6 +46,7 @@ export interface ExportClip {
   speed: number;
   gain: number;
   muted: boolean;
+  pitchSemitones?: number;
 }
 
 export interface ExportOptions {
@@ -57,6 +61,7 @@ export interface ExportOptions {
   audioBuffers: Map<string, AudioBuffer>; // assetId → decoded audio
   onProgress: (pct: number, etaSec: number | null) => void;
   shouldCancel: () => boolean;
+  signal?: AbortSignal;
   /** Force software openh264 even when native AVC is available (escape hatch for
       browsers whose native H.264 output is malformed). */
   forceSoftwareH264?: boolean;
@@ -296,32 +301,55 @@ function createCompositor(ctxData: EncodeContext, frameDur: number, totalFrames:
 }
 
 /** Mix all non-muted clips that have decoded audio into one stereo buffer, or null. */
-async function mixAudio(
+export async function mixAudio(
   clips: ExportClip[],
   buffers: Map<string, AudioBuffer>,
-  totalDuration: number
+  totalDuration: number,
+  shouldCancel: () => boolean = () => false,
+  signal?: AbortSignal
 ): Promise<AudioBuffer | null> {
-  const usable = clips.filter((c) => !c.muted && buffers.has(c.assetId));
+  if (shouldCancel() || signal?.aborted) throw new ExportCanceled();
+  if (!Number.isFinite(totalDuration) || totalDuration < 0)
+    throw new Error('Invalid export duration');
+  const usable = audibleClips(clips, 0, totalDuration).filter((c) => buffers.has(c.assetId));
   if (!usable.length) return null;
 
   const SR = 48000;
   const octx = new OfflineAudioContext(2, Math.max(1, Math.ceil(totalDuration * SR)), SR);
   const master = octx.createGain();
   master.connect(octx.destination);
-  for (const c of usable) {
-    const node = octx.createBufferSource();
-    node.buffer = buffers.get(c.assetId)!;
-    node.playbackRate.value = c.speed;
-    const gain = octx.createGain();
-    gain.gain.value = c.gain;
-    node.connect(gain).connect(master);
-    try {
-      node.start(c.trackStart, c.in, (c.out - c.in) / c.speed);
-    } catch (e) {
-      console.warn('[Exporter] audio start failed', e);
+  try {
+    for (const c of usable) {
+      if (shouldCancel()) throw new ExportCanceled();
+      // Do not prepare audio beyond the fixed sequence end. Keep the original
+      // in-point so a negative timeline start still crops the correct source time.
+      const outPoint = Math.min(c.out, c.in + (totalDuration - c.trackStart) * c.speed);
+      const region = await prepareAudioRegion(
+        buffers.get(c.assetId)!,
+        c.in,
+        outPoint,
+        c.speed,
+        signal,
+        c.pitchSemitones ?? 0
+      );
+      if (shouldCancel()) throw new ExportCanceled();
+      if (!region) continue;
+      const node = octx.createBufferSource();
+      node.buffer = region.buffer;
+      const gain = octx.createGain();
+      gain.gain.value = c.gain;
+      node.connect(gain).connect(master);
+      const elapsed = Math.max(0, -c.trackStart);
+      if (elapsed >= region.duration) continue;
+      node.start(Math.max(0, c.trackStart), region.offset + elapsed, region.duration - elapsed);
     }
+    const result = await waitForAudio(octx.startRendering(), signal);
+    if (shouldCancel()) throw new ExportCanceled();
+    return result;
+  } catch (error) {
+    if (shouldCancel() || signal?.aborted) throw new ExportCanceled();
+    throw error;
   }
-  return octx.startRendering();
 }
 
 // Yield a macrotask so the export (which runs on the main thread — OfflineAudioContext
@@ -671,8 +699,14 @@ export async function exportTimeline(opts: ExportOptions): Promise<Blob> {
   opts = { ...opts, width: Math.max(2, opts.width & ~1), height: Math.max(2, opts.height & ~1) };
 
   const videoClips = opts.clips.filter((c) => c.trackKind === 'video');
+  const audioBuf = await mixAudio(
+    opts.clips,
+    opts.audioBuffers,
+    opts.totalDuration,
+    opts.shouldCancel,
+    opts.signal
+  );
   const src = await prepareVideoSources(videoClips, opts.files);
-  const audioBuf = await mixAudio(opts.clips, opts.audioBuffers, opts.totalDuration);
   const ctx: EncodeContext = { opts, videoClips, src, audioBuf };
 
   const chain = await selectChain(opts);

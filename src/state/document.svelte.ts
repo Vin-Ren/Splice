@@ -1,9 +1,9 @@
 import {
   uid,
   clipDur,
-  clipInterval,
   clampToGap,
   computePaste,
+  ripplePlaceClips,
   DEFAULT_EXPORT_SETTINGS,
   DEFAULT_PROJECT_NAME,
   type Doc,
@@ -74,7 +74,7 @@ export const INITIAL_DOC: Doc = {
   selectedClipIds: []
 };
 
-const NON_HISTORY = new Set(['SELECT', 'MOVE', 'MOVE_MANY', 'SPEED', 'GAIN', 'TRIM']);
+const NON_HISTORY = new Set(['SELECT', 'MOVE', 'MOVE_MANY', 'SPEED', 'GAIN', 'PITCH', 'TRIM']);
 
 // Convenience: build the selection fields from a single primary id (or none).
 function selOne(id: string | null): { selectedClipId: string | null; selectedClipIds: string[] } {
@@ -87,6 +87,7 @@ export interface Action {
   ids?: string[]; // SELECT (marquee): replace the whole selection set
   additive?: boolean; // SELECT: toggle `id` in/out of the set (shift/ctrl-click)
   moves?: { id: string; trackStart: number; trackId: string }[]; // MOVE_MANY: group drag
+  baseClips?: Clip[]; // immutable layout captured at drag start
   clipId?: string;
   trackId?: string;
   newStart?: number;
@@ -131,37 +132,27 @@ function docReducer(doc: Doc, a: Action): Doc {
       // Plain click / clear: single selection.
       return { ...doc, ...selOne(a.id ?? null) };
     }
-    case 'MOVE':
+    case 'MOVE': {
+      const base = a.baseClips ?? clips;
+      const clip = base.find((c) => c.id === a.clipId);
+      if (!clip) return doc;
       return {
         ...doc,
-        clips: clips.map((c) => (c.id === a.clipId ? { ...c, trackStart: a.newStart! } : c))
+        clips: ripplePlaceClips(base, [{ ...clip, trackStart: Math.max(0, a.newStart!) }])
       };
+    }
+    case 'RESTORE_DRAG':
+      return a.baseClips ? { ...doc, clips: a.baseClips } : doc;
     case 'MOVE_MANY': {
       const moves = a.moves;
       if (!moves || !moves.length) return doc;
-      const movingIds = new Set(moves.map((m) => m.id));
-      const byId = new Map(clips.map((c) => [c.id, c]));
-      // Reject the whole frame if any moved clip would overlap a non-selected clip
-      // on its destination track — keeps the group rigid and the no-overlap invariant.
-      for (const m of moves) {
-        const c = byId.get(m.id);
-        if (!c) return doc;
-        const s = m.trackStart,
-          e = s + clipDur(c);
-        for (const other of clips) {
-          if (movingIds.has(other.id) || other.trackId !== m.trackId) continue;
-          const iv = clipInterval(other);
-          if (s < iv.end - 1e-4 && e > iv.start + 1e-4) return doc;
-        }
-      }
-      const moveMap = new Map(moves.map((m) => [m.id, m]));
-      return {
-        ...doc,
-        clips: clips.map((c) => {
-          const m = moveMap.get(c.id);
-          return m ? { ...c, trackStart: m.trackStart, trackId: m.trackId } : c;
-        })
-      };
+      const base = a.baseClips ?? clips;
+      const proposed = moves.map((m) => {
+        const c = base.find((c) => c.id === m.id);
+        return c ? { ...c, trackStart: m.trackStart, trackId: m.trackId } : null;
+      });
+      if (proposed.some((c) => !c)) return doc;
+      return { ...doc, clips: ripplePlaceClips(base, proposed as Clip[]) };
     }
     case 'SPLIT': {
       const i = clips.findIndex((c) => c.id === a.clipId);
@@ -201,18 +192,14 @@ function docReducer(doc: Doc, a: Action): Doc {
       return { ...doc, clips: next, ...selOne(null) };
     }
     case 'MOVE_TO_TRACK': {
-      const c = clips.find((x) => x.id === a.clipId);
+      const base = a.baseClips ?? clips;
+      const c = base.find((x) => x.id === a.clipId);
       if (!c) return doc;
-      const dur = clipDur(c);
-      const others = clips
-        .filter((x) => x.trackId === a.trackId && x.id !== c.id)
-        .map(clipInterval);
-      const start = clampToGap(Math.max(0, a.t ?? c.trackStart), dur, others);
       return {
         ...doc,
-        clips: clips.map((x) =>
-          x.id === a.clipId ? { ...x, trackId: a.trackId!, trackStart: start } : x
-        )
+        clips: ripplePlaceClips(base, [
+          { ...c, trackId: a.trackId!, trackStart: Math.max(0, a.t ?? c.trackStart) }
+        ])
       };
     }
     case 'CREATE_TRACK_AND_DROP': {
@@ -236,6 +223,7 @@ function docReducer(doc: Doc, a: Action): Doc {
         out: dur,
         speed: 1,
         gain: 1,
+        pitchSemitones: 0,
         trackStart: start,
         trackId
       };
@@ -243,8 +231,7 @@ function docReducer(doc: Doc, a: Action): Doc {
     }
     case 'DROP': {
       const dur = a.asset!.duration > 0 ? a.asset!.duration : DEFAULT_CLIP_DUR;
-      const others = clips.filter((c) => c.trackId === a.trackId).map(clipInterval);
-      const start = clampToGap(Math.max(0, a.t!), dur, others);
+      const start = Math.max(0, a.t!);
       const nc: Clip = {
         id: a.id || uid('c'),
         sourceId: a.asset!.id,
@@ -252,18 +239,18 @@ function docReducer(doc: Doc, a: Action): Doc {
         out: dur,
         speed: 1,
         gain: 1,
+        pitchSemitones: 0,
         trackStart: start,
         trackId: a.trackId!
       };
-      return { ...doc, clips: [...clips, nc], ...selOne(nc.id) };
+      return { ...doc, clips: ripplePlaceClips(clips, [nc]), ...selOne(nc.id) };
     }
     case 'DUPLICATE': {
       const c = clips.find((x) => x.id === (a.clipId || doc.selectedClipId));
       if (!c) return doc;
-      const others = clips.filter((x) => x.trackId === c.trackId).map(clipInterval);
-      const start = clampToGap(c.trackStart + clipDur(c), clipDur(c), others);
+      const start = c.trackStart + clipDur(c);
       const clone: Clip = { ...c, id: a.id || uid('c'), trackStart: start };
-      return { ...doc, clips: [...clips, clone], ...selOne(clone.id) };
+      return { ...doc, clips: ripplePlaceClips(clips, [clone]), ...selOne(clone.id) };
     }
     case 'TRIM':
       return {
@@ -272,11 +259,24 @@ function docReducer(doc: Doc, a: Action): Doc {
           c.id === a.clipId ? { ...c, in: a.in!, out: a.out!, trackStart: a.trackStart! } : c
         )
       };
-    case 'SPEED':
+    case 'SPEED': {
+      if (!Number.isFinite(a.v)) return doc;
+      const base = a.baseClips ?? clips;
+      const c = base.find((c) => c.id === doc.selectedClipId);
+      if (!c) return doc;
+      return {
+        ...doc,
+        clips: ripplePlaceClips(base, [{ ...c, speed: Math.max(0.1, Math.min(4, a.v!)) }])
+      };
+    }
+    case 'PITCH':
+      if (!Number.isFinite(a.v)) return doc;
       return {
         ...doc,
         clips: clips.map((c) =>
-          c.id === doc.selectedClipId ? { ...c, speed: Math.max(0.1, a.v!) } : c
+          c.id === doc.selectedClipId
+            ? { ...c, pitchSemitones: Math.max(-12, Math.min(12, a.v!)) }
+            : c
         )
       };
     case 'GAIN':
@@ -374,7 +374,14 @@ function parseProjectBlob(id: string, raw: string | null): LoadedProject | null 
       seenIds.add(t.id);
       return true;
     });
-    clips = clips.filter((c: Clip) => seenIds.has(c.trackId));
+    clips = clips
+      .filter((c: Clip) => seenIds.has(c.trackId))
+      .map((c: Clip) => ({
+        ...c,
+        pitchSemitones: Number.isFinite(c.pitchSemitones)
+          ? Math.max(-12, Math.min(12, c.pitchSemitones!))
+          : 0
+      }));
     const clipIds = new Set(clips.map((c: Clip) => c.id));
     const selectedClipIds: string[] = Array.isArray(parsed.selectedClipIds)
       ? parsed.selectedClipIds.filter((id: string) => clipIds.has(id))
@@ -724,7 +731,7 @@ export function dispatch(action: Action) {
     const newIds = newClips.map((c) => c.id);
     const next: typeof doc = {
       ...doc,
-      clips: [...doc.clips, ...newClips],
+      clips: ripplePlaceClips(doc.clips, newClips),
       selectedClipId: newIds[newIds.length - 1],
       selectedClipIds: newIds
     };
@@ -737,7 +744,11 @@ export function dispatch(action: Action) {
 
   const next = docReducer(hist.present, action);
   if (next === hist.present) return;
-  if (NON_HISTORY.has(action.type)) {
+  if (
+    NON_HISTORY.has(action.type) ||
+    action.type === 'RESTORE_DRAG' ||
+    (action.type === 'MOVE_TO_TRACK' && action.baseClips)
+  ) {
     hist.present = next;
   } else {
     hist.past = [...hist.past, hist.present];
@@ -778,7 +789,7 @@ export const canRedo = {
 // Use this when the user explicitly wants a new track rather than appending to an existing one.
 export function addAssetToNewTrack(asset: Asset, kind: 'video' | 'audio'): string | null {
   if (!asset || asset.missing) return null;
-  const newId = `c${Date.now()}`;
+  const newId = uid('c');
   dispatch({ type: 'CREATE_TRACK_AND_DROP', id: newId, asset, t: 0, kind });
   return newId;
 }
@@ -790,7 +801,7 @@ export function addAssetToNewTrack(asset: Asset, kind: 'video' | 'audio'): strin
 export function addAssetToTimeline(asset: Asset, t?: number): string | null {
   if (!asset || asset.missing) return null;
   const kind: 'video' | 'audio' = asset.kind === 'audio' ? 'audio' : 'video';
-  const newId = `c${Date.now()}`;
+  const newId = uid('c');
   const track = hist.present.tracks.find((tk) => tk.kind === kind);
   if (track) {
     const targetT =

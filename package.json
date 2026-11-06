@@ -10,7 +10,9 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "lint": "prettier --check . && eslint .",
     "format": "prettier --write .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:audio": "node scripts/check-audio.mjs",
+    "test:editor": "node scripts/check-editor.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.13.0",
@@ -31,6 +33,7 @@
   },
   "dependencies": {
     "@mediabunny/aac-encoder": "^1.46.0",
+    "@soundtouchjs/core": "2.1.1",
     "h264-mp4-encoder": "^1.0.12",
     "mediabunny": "^1.46.0"
   }

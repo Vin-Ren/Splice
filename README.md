@@ -34,7 +34,12 @@ pnpm preview      # serve the production build locally
 ```bash
 pnpm check        # type-check (svelte-check)
 pnpm test         # run unit tests (vitest)
+pnpm test:audio   # run Web Audio / encoded-output checks in Chromium
+pnpm test:editor  # run timeline insertion, pitch controls and undo checks in Chromium
 ```
+
+For the browser checks, install Chromium with `pnpm exec playwright install chromium`, or set
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to an existing Chromium executable.
 
 ## How to use
 

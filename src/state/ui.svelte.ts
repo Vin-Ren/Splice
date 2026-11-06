@@ -64,6 +64,8 @@ applyTheme(loadTheme());
 // ── single mutable state object — properties are reactive via $state ──
 export const ui = $state({
   playhead: 0,
+  // User seeks re-cue audio; normal clock ticks only update playhead.
+  seekRevision: 0,
   playbackRate: 1,
   zoom: 8,
   viewportW: 800,
@@ -212,6 +214,7 @@ export function getPreviewFrame(): PreviewFrame {
 export function seek(t: number) {
   ui.previewMode = 'timeline';
   ui.playhead = Math.max(0, Math.min(getTimelineEnd() || 0, t));
+  ui.seekRevision++;
 }
 
 export function zoomTo(z: number) {

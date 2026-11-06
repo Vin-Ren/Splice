@@ -32,6 +32,8 @@ export interface Clip {
   out: number;
   speed: number;
   gain: number;
+  /** Deliberate pitch effect. Missing on older projects means natural pitch. */
+  pitchSemitones?: number;
   trackStart: number;
   trackId: string;
   missing?: boolean;
@@ -108,6 +110,70 @@ export function clampToGap(desiredStart: number, dur: number, others: Interval[]
   return Math.max(0, best);
 }
 
+/** Insert/move a rigid set of clips, shifting only the following clips on each
+ * destination track by the space needed. Always apply to the drag's original
+ * snapshot, so pointer updates cannot accumulate ripple shifts. */
+export function ripplePlaceClips(base: Clip[], proposed: Clip[]): Clip[] {
+  if (!proposed.length) return base;
+  if (
+    proposed.some(
+      (c) => !Number.isFinite(c.trackStart) || !Number.isFinite(clipDur(c)) || clipDur(c) <= 0
+    )
+  )
+    return base;
+  const movingIds = new Set(proposed.map((c) => c.id));
+  const remaining = base.filter((c) => !movingIds.has(c.id));
+  const trackIds = [...new Set(proposed.map((c) => c.trackId))];
+  let correction = Math.max(0, -Math.min(...proposed.map((c) => c.trackStart)));
+  // A drop inside a left-hand clip inserts after it rather than overwriting it.
+  // A correction on any destination applies to the entire group to keep it rigid.
+  let previous = -1;
+  while (correction !== previous) {
+    previous = correction;
+    for (const trackId of trackIds) {
+      const first = Math.min(
+        ...proposed.filter((c) => c.trackId === trackId).map((c) => c.trackStart)
+      );
+      const position = first + correction;
+      const containing = remaining.find(
+        (c) =>
+          c.trackId === trackId &&
+          c.trackStart < position - 1e-6 &&
+          c.trackStart + clipDur(c) > position + 1e-6
+      );
+      if (containing)
+        correction = Math.max(correction, containing.trackStart + clipDur(containing) - first);
+    }
+  }
+  const placed = proposed.map((c) => ({ ...c, trackStart: c.trackStart + correction }));
+  const shifts = new Map<string, { start: number; amount: number }>();
+  for (const trackId of trackIds) {
+    const block = placed.filter((c) => c.trackId === trackId);
+    const start = Math.min(...block.map((c) => c.trackStart));
+    const end = Math.max(...block.map((c) => c.trackStart + clipDur(c)));
+    const following = remaining.filter(
+      (c) => c.trackId === trackId && c.trackStart >= start - 1e-6
+    );
+    if (following.length) {
+      const next = Math.min(...following.map((c) => c.trackStart));
+      const amount = Math.max(0, end - next);
+      if (amount > 1e-6) shifts.set(trackId, { start, amount });
+    }
+  }
+  const byId = new Map(placed.map((c) => [c.id, c]));
+  return [
+    ...base.map((c) => {
+      const moved = byId.get(c.id);
+      if (moved) return moved;
+      const shift = shifts.get(c.trackId);
+      return shift && c.trackStart >= shift.start - 1e-6
+        ? { ...c, trackStart: c.trackStart + shift.amount }
+        : c;
+    }),
+    ...placed.filter((c) => !base.some((old) => old.id === c.id))
+  ];
+}
+
 // snap a time to the nearest target within a pixel threshold
 export function snapValue(
   time: number,
@@ -139,7 +205,8 @@ export function uid(prefix: string): string {
 // ── Paste placement (pure, no Svelte dependency) ─────────────────────────────
 // Given a clipboard snapshot and a paste anchor (playhead), returns the new
 // Clip objects to insert. Preserves relative spacing; places on original track
-// or falls back to first compatible track. Avoids overlaps via clampToGap.
+// or falls back to first compatible track. Keep the group at the requested
+// insertion position; the reducer applies the same ripple to existing clips.
 export interface PasteEntry {
   clip: Clip;
   trackKind: 'video' | 'audio';
@@ -155,14 +222,10 @@ export function computePaste(entries: PasteEntry[], playhead: number, doc: Doc):
       doc.tracks.find((t) => t.kind === entry.trackKind);
     if (!targetTrack) continue;
     const newStart = Math.max(0, playhead + (entry.clip.trackStart - base));
-    const dur = clipDur(entry.clip);
-    const others = [...doc.clips, ...newClips]
-      .filter((c) => c.trackId === targetTrack.id)
-      .map(clipInterval);
-    const placed = clampToGap(newStart, dur, others);
-    newClips.push({ ...entry.clip, id: uid('c'), trackId: targetTrack.id, trackStart: placed });
+    newClips.push({ ...entry.clip, id: uid('c'), trackId: targetTrack.id, trackStart: newStart });
   }
-  return newClips;
+  const ids = new Set(newClips.map((c) => c.id));
+  return ripplePlaceClips(doc.clips, newClips).filter((c) => ids.has(c.id));
 }
 
 // deterministic muted poster colour per asset id
@@ -290,7 +353,7 @@ export const RESOLUTION_HEIGHTS: Record<Exclude<ExportResolution, 'source' | 'cu
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   resolution: 'source',
   fps: 30,
-  quality: 'high',
+  quality: 'medium',
   format: 'auto',
   fastConcat: true,
   duration: 0,

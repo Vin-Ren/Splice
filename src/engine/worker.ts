@@ -289,6 +289,7 @@ function startLoop() {
 }
 
 // ── Message handler ───────────────────────────────────────────────────────────
+const sourceLoadVersions = new Map<string, number>();
 self.onmessage = async (e: MessageEvent) => {
   const msg = e.data;
 
@@ -302,7 +303,12 @@ self.onmessage = async (e: MessageEvent) => {
     }
 
     case 'load_source': {
-      const { assetId, buffer } = msg as { assetId: string; buffer: ArrayBuffer };
+      const { assetId, buffer, requestId } = msg as {
+        assetId: string;
+        buffer: ArrayBuffer;
+        requestId: number;
+      };
+      sourceLoadVersions.set(assetId, requestId);
       try {
         const input = new Input({ source: new BufferSource(buffer), formats: ALL_FORMATS });
         if (!(await input.canRead())) throw new Error('Unrecognized or unsupported container');
@@ -321,13 +327,26 @@ self.onmessage = async (e: MessageEvent) => {
           kind = 'video';
         }
         const duration = await input.computeDuration();
+        if (sourceLoadVersions.get(assetId) !== requestId) {
+          input.dispose();
+          break;
+        }
         sources.set(assetId, { sink, width, height, duration, kind });
         await closeReader(); // a (re)loaded source invalidates any open sequential reader
         markDirty(); // newly loaded media should paint
-        self.postMessage({ type: 'source_ready', assetId, duration, width, height, kind });
+        self.postMessage({
+          type: 'source_ready',
+          assetId,
+          requestId,
+          duration,
+          width,
+          height,
+          kind
+        });
       } catch (err) {
         console.error('[EngineCore] load_source failed', assetId, err);
-        self.postMessage({ type: 'source_error', assetId, message: String(err) });
+        if (sourceLoadVersions.get(assetId) === requestId)
+          self.postMessage({ type: 'source_error', assetId, requestId, message: String(err) });
       }
       break;
     }

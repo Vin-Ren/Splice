@@ -14,7 +14,7 @@
     getTimelineEnd,
     getDuration
   } from '../state/ui.svelte.js';
-  import { clipInterval, formatRuler, type Clip, type Asset } from '../utils/helpers.js';
+  import { uid, clipInterval, formatRuler, type Clip, type Asset } from '../utils/helpers.js';
   import { longpress } from '../utils/longpress.js';
   import ClipComponent from './Clip.svelte';
 
@@ -280,12 +280,18 @@
   }
 
   function handleMoveClip(clipId: string, newStart: number) {
-    dispatch({ type: 'MOVE', clipId, newStart });
+    dispatch({ type: 'MOVE', clipId, newStart, baseClips: singleDragBase ?? undefined });
     ui.tour.moved = true;
   }
 
   function handleMoveToTrack(clipId: string, newTrackId: string, newStart: number) {
-    dispatch({ type: 'MOVE_TO_TRACK', clipId, trackId: newTrackId, t: newStart });
+    dispatch({
+      type: 'MOVE_TO_TRACK',
+      clipId,
+      trackId: newTrackId,
+      t: newStart,
+      baseClips: singleDragBase ?? undefined
+    });
     crossTrackHint = null;
     ui.tour.moved = true;
   }
@@ -304,6 +310,7 @@
   // re-parented across lanes as they move tracks. A clip that's part of a
   // multi-selection delegates its mousedown here.
   function startGroupDrag(clientX: number, clientY: number, clipId: string) {
+    const baseClips = doc.clips.map((c) => ({ ...c }));
     const ids = new Set(doc.selectedClipIds);
     const snap = doc.clips
       .filter((c: Clip) => ids.has(c.id))
@@ -327,20 +334,23 @@
         ui.tour.moved = true;
       }
       if (!begun || !groupDrag) return;
-      groupMove(ev.clientX - clientX, ev.clientY);
+      groupMove(ev.clientX - clientX, ev.clientY, baseClips);
     };
-    const up = () => {
+    const up = (ev: PointerEvent) => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (begun && ev.type === 'pointercancel') dispatch({ type: 'RESTORE_DRAG', baseClips });
       // A click without a drag collapses the multi-selection to just this clip.
       if (!begun) dispatch({ type: 'SELECT', id: clipId });
       groupDrag = null;
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   }
 
-  function groupMove(dx: number, clientY: number) {
+  function groupMove(dx: number, clientY: number, baseClips: Clip[]) {
     if (!groupDrag) return;
     const snap = groupDrag.snap;
     let dt = dx / ui.zoom;
@@ -374,7 +384,7 @@
       trackStart: Math.max(0, s.trackStart + dt),
       trackId: doc.tracks[s.trackIndex + dTrack].id
     }));
-    dispatch({ type: 'MOVE_MANY', moves });
+    dispatch({ type: 'MOVE_MANY', moves, baseClips });
   }
 
   // ── Marquee (rubber-band) selection ──────────────────────────────────────────
@@ -452,7 +462,7 @@
   }
 
   function handleDuplicate(clipId: string) {
-    const newId = `c${Date.now()}`;
+    const newId = uid('c');
     dispatch({ type: 'DUPLICATE', id: newId, clipId });
     flash(newId);
   }
@@ -461,8 +471,14 @@
     dispatch({ type: 'DELETE', leaveGap });
   }
 
+  let singleDragBase: Clip[] | null = null;
   function handleBeginDrag() {
+    singleDragBase = doc.clips.map((c) => ({ ...c }));
     dispatch({ type: 'BEGIN' });
+  }
+  function handleEndDrag(canceled = false) {
+    if (canceled && singleDragBase) dispatch({ type: 'RESTORE_DRAG', baseClips: singleDragBase });
+    singleDragBase = null;
   }
 
   function handleTrimStart() {
@@ -595,11 +611,11 @@
     const assetObj = assets.find((a: Asset) => a.id === id);
     if (!assetObj || assetObj.missing) return;
     if (!da || isCompatible(trackKind, da.kind)) {
-      const newId = `c${Date.now()}`;
+      const newId = uid('c');
       dispatch({ type: 'DROP', id: newId, asset: assetObj, t: xToTime(e.clientX), trackId });
       flash(newId);
     } else {
-      const newId = `c${Date.now()}`;
+      const newId = uid('c');
       const kind = da.kind === 'audio' ? 'audio' : 'video';
       dispatch({
         type: 'CREATE_TRACK_AND_DROP',
@@ -632,7 +648,7 @@
     const assetObj = assets.find((a: Asset) => a.id === id);
     if (!assetObj || assetObj.missing) return;
     const kind = da ? (da.kind === 'audio' ? 'audio' : 'video') : 'video';
-    const newId = `c${Date.now()}`;
+    const newId = uid('c');
     dispatch({
       type: 'CREATE_TRACK_AND_DROP',
       id: newId,
@@ -821,6 +837,7 @@
                     onTrimStart={handleTrimStart}
                     onTrimEnd={handleTrimEnd}
                     onBeginDrag={handleBeginDrag}
+                    onEndDrag={handleEndDrag}
                     onSplit={handleSplit}
                     onDuplicate={handleDuplicate}
                     onDelete={handleDelete}
