@@ -22,16 +22,16 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     version: '0.1.4',
     date: '2026-11-06',
-    title: 'Audio pitch control, delete tool, smart export sizing & timeline markers',
+    title: 'Audio pitch control, delete tool, automatic export sampling & timeline markers',
     changes: [
       'Audio speed & independent pitch control: Integrated high-quality time-stretching in a dedicated worker, letting you change clip speed with pitch correction or adjust pitch from -12 to +12 semitones.',
       'Dedicated Delete tool: Added a toolbar DELETE cursor tool with gap-preserving gestures (Shift-click or Alt/Shift+Del keeps the gap, plain click ripple-deletes) and touch release safeguards.',
       'Cancelable trim & blade cut polish: Press Escape during an active trim to cancel and restore original clip geometry without polluting undo history, with playhead-snapped blade cutting.',
       'Fixed ripple insertion: Oversized clip drops, drags, and clipboard pastes now shift downstream clips cleanly without drift or shift accumulation.',
       'Playback & project stability: Added project JSON schema validation to guard against corrupt .splice files, and eliminated audio/video desync and lockups during rapid seeks.',
-      'Smarter export size estimation: Instant upfront size estimation on dialog open, source audio bitrate matching, and 5-window sample encoding for accurate predictions on real footage.',
-      'Timeline marker foundation: Added sequence marker state with full undo/redo, project file persistence, Shift+M next marker navigation, screen-space snapping, and dynamic timeline extent expansion.',
-      'Resilient environment loading: Guarded theme and UI storage access so tests, SSR, and headless runners execute cleanly without window/localStorage errors.'
+      'Automatic export size sampling: Instant upfront size estimation on dialog open with automatic content-aware windowed sample encoding, displaying "Computing..." while loading with instant cancellation on setting changes.',
+      'Timeline markers & hotkeys: Drop markers at playhead with M, jump between them with Shift+M and ⌘/⌥+Shift+M, delete with ⌥M, drag flags with snapping to cuts and playhead, and customize labels and colors in the marker editor dialog.',
+      'Custom thicker timeline scrollbar: Upgraded timeline scrollbar to a 14px brutalist bar with inset hover/active thumbs and a 48px minimum size to prevent thumb collapse at deep zoom levels.'
     ]
   },
   {
