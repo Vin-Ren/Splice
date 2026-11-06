@@ -342,7 +342,9 @@ try {
       const pausedContext = previewContext;
       await pausedMixer.loadBuffer('a', wav(tone));
       pausedMixer.play([clip({ speed: 1.7 })], 0);
+      check(pausedMixer.preparing, 'Pending playback does not report preparation');
       pausedMixer.pause();
+      check(!pausedMixer.preparing, 'Paused playback still reports preparation');
       await prepareAudioRegion(pausedMixer.getBuffer('a'), 1, 5, 1.7);
       await new Promise((resolve) => setTimeout(resolve, 20));
       check(!pausedMixer.playing, 'Late audio preparation restarts a paused preview');
@@ -358,6 +360,7 @@ try {
       rapidMixer.play([clip({ speed: 2 })], 0);
       rapidMixer.play([clip({ speed: 4 })], 0);
       await waitUntil(() => rapidMixer.playing);
+      check(!rapidMixer.preparing, 'Playing mixer still reports preparation');
       const rapid = await rapidContext.startRendering();
       check(
         rms(rapid, 1.05, 1.15) > 0.1 && rms(rapid, 1.3, 2) === 0,
@@ -366,6 +369,7 @@ try {
       rapidMixer.destroy();
       rapidMixer.destroy();
       check(!rapidMixer.playing, 'Destroyed mixer still reports playback');
+      check(!rapidMixer.preparing, 'Destroyed mixer still reports preparation');
       results.push('preview: rapid speed edits use the latest request; destruction is idempotent');
 
       const releasedMixer = new AudioMixer();

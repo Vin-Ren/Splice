@@ -1,4 +1,5 @@
 import {
+  MARKER_COLORS,
   clipDur,
   clipInterval,
   type Clip,
@@ -8,14 +9,7 @@ import {
 } from './helpers.js';
 export const MIN_CLIP_DURATION = 0.1;
 export const EDIT_EPS = 1e-9;
-export const MARKER_COLORS: readonly MarkerColor[] = [
-  'cyan',
-  'yellow',
-  'green',
-  'red',
-  'purple',
-  'blue'
-] as const;
+export { MARKER_COLORS } from './helpers.js';
 // Prefer unused colors, then the least-used color in palette order.
 export function nextMarkerColor(markers: Marker[]): MarkerColor {
   const counts = MARKER_COLORS.map((color) => markers.filter((m) => m.color === color).length);
@@ -194,14 +188,15 @@ export function nextMarker(markers: Marker[], time: number, epsilon = EDIT_EPS):
 }
 
 /**
- * Finds the nearest marker positioned strictly before `time`.
+ * Finds the nearest marker before `time`, skipping the current marker during
+ * the first 100 ms of playback after a seek. Pass EDIT_EPS for precise lookups.
  * Used for Cmd/Ctrl+Shift+M ("Go to Previous Marker").
  */
-export function prevMarker(markers: Marker[], time: number, epsilon = EDIT_EPS): Marker | null {
+export function prevMarker(markers: Marker[], time: number, epsilon = 0.1): Marker | null {
   if (!markers || !markers.length || !Number.isFinite(time)) return null;
   let candidate: Marker | null = null;
   for (const m of markers) {
-    if (m.time < time - epsilon) {
+    if (m.time < time - epsilon - EDIT_EPS) {
       if (!candidate || m.time > candidate.time) {
         candidate = m;
       }

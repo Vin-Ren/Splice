@@ -4,7 +4,7 @@
 // time a user loads a version newer than the one they last saw (tracked in
 // localStorage under LAST_VERSION_KEY), then records the new version.
 
-export const APP_VERSION = '0.1.5';
+export const APP_VERSION = '0.1.6';
 
 // localStorage key holding the last version the user has been shown the changelog for.
 export const LAST_VERSION_KEY = 'splice_last_version';
@@ -19,6 +19,23 @@ export interface ChangelogEntry {
 // Most recent first — the dialog renders them in this order. Add a new entry (and bump
 // APP_VERSION) on each release; the changelog pops up for users on an older version.
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.1.6',
+    date: '2026-11-07',
+    title: 'Consistent playback, precise markers & finer timeline previews',
+    changes: [
+      'Hover over the volume control and scroll up to raise playback volume or down to lower it. Steps adapt to gesture size and volume, becoming finer near quiet levels. Hold Shift for 1% adjustments. Volume stays within 0–200% and is remembered between visits.',
+      'Previous-marker navigation remembers the last marker jump during playback, so repeated back navigation skips that marker as the playhead advances.',
+      'Fixed the timeline scrollbar stopping short at the right edge: ruler labels no longer extend the scroll range during a drag.',
+      'Refined preview controls: Step playback speed down or up, click the rate to reset, see progress-bar endpoint times and colored marker ticks, and hover or focus the thicker cursor for elapsed and remaining time. Volume and speed sit together without duplicate timecodes; all playback buttons use consistent Lucide icons and equal dimensions on desktop and mobile.',
+      'Clearer marker loops: The marker-loop button becomes an exit button, with range times and start/end navigation shown only in the preview. Preview navigation and progress follow the active loop.',
+      'Timeline filmstrips: Zooming in keeps video tiles at a fixed size and refines only the visible area and nearby tiles. Rapid zoom changes discard outdated requests and retain decoded images until replacements are ready, with bounded caching and limited decoding concurrency. Still images repeat without stretching.',
+      'Marker precision & colors: Corrected the cut guide’s border offset so it aligns with markers. Red is reserved for the playhead and editing actions; older red markers become blue.',
+      'Selected-range export: Choose Export selected marker range to trim video and audio to the marker boundaries, with matching duration and size estimates.',
+      'Playback preparation feedback: A loading indicator appears for slower playback or speed preparation and clears on completion or cancellation, while existing audio caching is reused.',
+      'Bounded timeline zoom: Zooming out stops with a small amount of room after the timeline, keeping media from collapsing into a tiny strip.'
+    ]
+  },
   {
     version: '0.1.5',
     date: '2026-11-07',

@@ -39,7 +39,13 @@ export interface Clip {
   missing?: boolean;
 }
 
-export type MarkerColor = 'cyan' | 'yellow' | 'green' | 'red' | 'purple' | 'blue';
+export const MARKER_COLORS = ['cyan', 'yellow', 'green', 'purple', 'blue'] as const;
+export type MarkerColor = (typeof MARKER_COLORS)[number];
+export function markerColor(value: unknown, fallback: MarkerColor = 'cyan'): MarkerColor {
+  // Older projects used red for markers; reserve that color for editing controls.
+  if (value === 'red') return 'blue';
+  return MARKER_COLORS.includes(value as MarkerColor) ? (value as MarkerColor) : fallback;
+}
 
 export interface Marker {
   id: string;

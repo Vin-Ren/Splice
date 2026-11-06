@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
+  import { filmstripCells } from '../utils/filmstrip.js';
+  import { fileStore } from '../engine/mediaStore.js';
   import { onDestroy } from 'svelte';
   import { resolveCut, resolveTrim, findMarkerNear, nextMarkerColor } from '../utils/editing.js';
   import {
@@ -14,7 +17,16 @@
   import { ui, openMenu } from '../state/ui.svelte.js';
   import { doc, dispatch, copySelection, hasClipboard } from '../state/document.svelte.js';
   import { longpress } from '../utils/longpress.js';
-  import { getWaveform, getThumbnails, isGenerating } from '../engine/visuals.svelte.js';
+  import {
+    getWaveform,
+    getThumbnails,
+    isGenerating,
+    requestThumbnails,
+    cancelThumbnailWindow,
+    retainThumbnails,
+    thumbnailUrlAlive,
+    type Thumb
+  } from '../engine/visuals.svelte.js';
 
   interface Props {
     clip: Clip;
@@ -41,6 +53,8 @@
     yToTrackId: (clientY: number) => string | null;
     canDropTrack: (trackId: string) => boolean;
     targets: number[];
+    viewLeft: number;
+    viewWidth: number;
   }
 
   let {
@@ -67,7 +81,9 @@
     xToTime,
     yToTrackId,
     canDropTrack,
-    targets
+    targets,
+    viewLeft,
+    viewWidth
   }: Props = $props();
 
   // Minimum timeline length a clip may ever occupy (seconds). Guards against
@@ -134,30 +150,118 @@
   const videoWavePath = $derived(isVid ? buildWavePath(peaks, dur, clip.in, clip.out, nBars) : '');
 
   // ── Real video filmstrip ──────────────────────────────────────────────────────
-  // Lay the decoded thumbnails out in clip-pixel space: each thumb covers a 1/N slice of the
-  // asset, positioned by its source time, scaled so [clip.in, clip.out] fills the clip width.
-  // Off-range thumbs fall outside the clip and are clipped by overflow:hidden.
+  let clipElement = $state<HTMLDivElement>();
+  let mediaVisible = $state(false);
   const thumbs = $derived(isVid ? getThumbnails(clip.sourceId) : undefined);
-  // Show a "decoding frames…" indicator while the strip is being built (and isn't visible
-  // yet). Not shown for offline/missing clips — those already prompt a relink.
   const decoding = $derived(
     isVid &&
       !isMissing &&
       !thumbs?.length &&
       (asset?.loading === true || isGenerating(clip.sourceId))
   );
-  const film = $derived.by(() => {
+  const cells = $derived(
+    isVid && mediaVisible
+      ? filmstripCells(
+          clip.in,
+          clip.out,
+          clip.speed,
+          ui.zoom,
+          left,
+          viewLeft,
+          viewWidth,
+          asset?.width && asset?.height ? asset.width / asset.height : 16 / 9
+        )
+      : []
+  );
+  let displayFrames = $state.raw<Thumb[]>([]);
+  let displayedSource = '';
+  $effect(() => {
+    if (!clipElement) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        mediaVisible = entry.isIntersecting;
+      },
+      { root: document.querySelector('.tl-scroll'), rootMargin: '120px 160px' }
+    );
+    observer.observe(clipElement);
+    return () => observer.disconnect();
+  });
+  // Hold a coherent, decoded frame bank through a gesture; refine once settled.
+  $effect(() => {
+    const id = clip.sourceId;
     const list = thumbs;
-    if (!list || !list.length || dur <= 0)
-      return [] as { left: number; width: number; url: string }[];
-    const span = Math.max(1e-6, clip.out - clip.in);
-    const pxPerSrc = w / span; // clip width spans (out-in) source-seconds
-    const sliceSrc = dur / list.length; // each thumb represents this many source-seconds
-    return list.map((th) => ({
-      left: (th.t - sliceSrc / 2 - clip.in) * pxPerSrc,
-      width: sliceSrc * pxPerSrc,
-      url: th.url
-    }));
+    const generating = isGenerating(id);
+    void cells;
+    if (displayedSource !== id || !list || !mediaVisible) {
+      displayedSource = id;
+      displayFrames = [];
+    }
+    if (!list?.length || !mediaVisible) return;
+    if (!untrack(() => displayFrames.length)) {
+      displayFrames = list.filter((frame) => thumbnailUrlAlive(frame.url));
+      return;
+    }
+    if (generating) return;
+    const timer = setTimeout(() => {
+      const ready = list.filter((frame) => thumbnailUrlAlive(frame.url));
+      if (ready.length) displayFrames = ready;
+    }, 180);
+    return () => clearTimeout(timer);
+  });
+  const film = $derived(
+    (mediaVisible ? cells : []).map((cell) => {
+      let nearest: Thumb | undefined;
+      for (const frame of displayFrames)
+        if (
+          thumbnailUrlAlive(frame.url) &&
+          (!nearest || Math.abs(frame.t - cell.time) < Math.abs(nearest.t - cell.time))
+        )
+          nearest = frame;
+      return { ...cell, url: nearest?.url };
+    })
+  );
+  let releaseDisplayedFrames = () => {};
+  $effect(() => {
+    const releaseNext = retainThumbnails(film.flatMap((cell) => (cell.url ? [cell.url] : [])));
+    releaseDisplayedFrames();
+    releaseDisplayedFrames = releaseNext;
+  });
+  onDestroy(() => releaseDisplayedFrames());
+  $effect(() => {
+    if (!isVid || isMissing || asset?.loading || !mediaVisible) return;
+    const id = clip.sourceId;
+    const consumer = clip.id;
+    const duration = dur;
+    const times = cells.map((cell) => cell.time);
+    const sourceStart = clip.in;
+    const sourceEnd = clip.out;
+    const tolerance = Math.min(
+      (sourceEnd - sourceStart) / 4,
+      (((cells[0]?.width ?? 1) / ui.zoom) * clip.speed) / 4
+    );
+    const timer = setTimeout(
+      () =>
+        untrack(() => {
+          const file = fileStore.get(id);
+          if (!file) return;
+          const cached = getThumbnails(id) ?? [];
+          const missing = times.filter(
+            (time) =>
+              !cached.some(
+                (frame) =>
+                  frame.t >= sourceStart &&
+                  frame.t < sourceEnd &&
+                  Math.abs(frame.t - time) <= tolerance
+              )
+          );
+          if (missing.length) requestThumbnails(id, file, duration, missing, consumer);
+        }),
+      220
+    );
+    return () => {
+      clearTimeout(timer);
+      cancelThumbnailWindow(id, consumer);
+    };
   });
 
   let cutHover = $state<number | null>(null);
@@ -562,6 +666,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
+  bind:this={clipElement}
   class="clip{isAud ? ' clip--audio' : ''}{isVid ? ' clip--vid-double' : ''}{selected
     ? ' is-selected'
     : ''}{clip.id === ui.flashId ? ' clip--enter' : ''}{isMissing ? ' clip--missing' : ''}"
@@ -614,10 +719,13 @@
   {#if isVid}
     <div class="clip-vid-top">
       <div class="clip-filmstrip">
-        {#each film as cell}
+        {#each film as cell (cell.left)}
           <div
             class="film-cell"
-            style="left:{cell.left}px; width:{cell.width}px; background-image:url({cell.url})"
+            data-source-time={cell.time}
+            style="left:{cell.left}px; width:{cell.width}px;{cell.url
+              ? `background-image:url(${cell.url})`
+              : ''}"
           ></div>
         {/each}
         {#if decoding}

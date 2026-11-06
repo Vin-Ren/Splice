@@ -27,12 +27,57 @@ try {
   });
   await page.goto(server.resolvedUrls.local[0]);
   await page.locator('.tl-scroll').waitFor();
+  await page.evaluate(async () => {
+    window.timelineTestUi = (await import('/src/state/ui.svelte.ts')).ui;
+  });
+
+  const volume = page.getByRole('slider', { name: 'Playback volume' });
+  await page.evaluate(async () =>
+    (await import('/src/state/ui.svelte.ts')).setPlaybackVolumePercent(100)
+  );
+  await volume.hover();
+  await page.mouse.wheel(0, -100);
+  await page.waitForFunction(
+    () => document.querySelector('.monitor-volume-dial').getAttribute('aria-valuenow') === '106'
+  );
+  await page.locator('.monitor-volume-value').dispatchEvent('wheel', { deltaY: 1, shiftKey: true });
+  assert.equal(await volume.getAttribute('aria-valuenow'), '105');
+  for (const delta of [
+    { deltaY: 0, deltaX: 100 },
+    { deltaY: 10, ctrlKey: true },
+    { deltaY: 10, metaKey: true }
+  ]) {
+    await volume.dispatchEvent('wheel', delta);
+    assert.equal(await volume.getAttribute('aria-valuenow'), '105');
+  }
+  await volume.dispatchEvent('wheel', { deltaY: 5, deltaMode: 1 });
+  assert.equal(await volume.getAttribute('aria-valuenow'), '99');
+  await page.evaluate(async () =>
+    (await import('/src/state/ui.svelte.ts')).setPlaybackVolumePercent(199)
+  );
+  await volume.dispatchEvent('wheel', { deltaY: -100 });
+  assert.equal(await volume.getAttribute('aria-valuenow'), '200');
+  await page.evaluate(async () =>
+    (await import('/src/state/ui.svelte.ts')).setPlaybackVolumePercent(1)
+  );
+  await volume.dispatchEvent('wheel', { deltaY: 100 });
+  assert.equal(await volume.getAttribute('aria-valuenow'), '0');
+  assert.equal(await page.evaluate(() => localStorage.getItem('splice_playback_volume')), '0');
+  await page.evaluate(async () =>
+    (await import('/src/state/ui.svelte.ts')).setPlaybackVolumePercent(100, true)
+  );
+  console.log(
+    '✓ volume wheel adjusts, persists, clamps, supports fine control and preserves zoom gestures'
+  );
 
   // The shortcut dialog must be dismissible without its close button, and its
   // modal layer must keep editor shortcuts from firing behind it.
   await page.keyboard.press('?');
   const shortcutsDialog = page.getByRole('dialog', { name: 'Keyboard Shortcuts' });
   await shortcutsDialog.waitFor();
+  await page.waitForFunction(
+    () => document.activeElement?.getAttribute('aria-label') === 'Close shortcuts'
+  );
   assert.equal(
     await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
     'Close shortcuts'
@@ -56,6 +101,30 @@ try {
   assert.equal(await page.locator('.shortcuts-overlay').count(), 0);
   console.log('✓ shortcut dialog closes with Escape/backdrop and blocks timeline shortcuts');
 
+  const transportGeometry = await page
+    .locator('.transport-controls > .btn--glyph')
+    .evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const r = button.getBoundingClientRect();
+        return {
+          top: r.top,
+          height: r.height,
+          width: r.width,
+          lucide: button.querySelector('svg')?.classList.contains('lucide-icon')
+        };
+      })
+    );
+  assert.equal(transportGeometry.length, 6);
+  assert.ok(
+    transportGeometry.every(
+      (b) =>
+        b.lucide &&
+        b.top === transportGeometry[0].top &&
+        b.height === transportGeometry[0].height &&
+        b.width === transportGeometry[0].width
+    ),
+    JSON.stringify(transportGeometry)
+  );
   assert.equal(await page.getByRole('scrollbar').count(), 2);
   assert.equal(
     await page.locator('.tl-scroll').evaluate((el) => getComputedStyle(el).scrollbarWidth),
@@ -111,6 +180,94 @@ try {
       });
     });
   await reset();
+  const speedGroup = page.getByRole('group', { name: 'Playback speed' });
+  await page.getByRole('button', { name: 'Faster playback', exact: true }).click();
+  assert.equal(
+    await speedGroup.getByRole('button', { name: 'Reset playback speed' }).innerText(),
+    '1.25×'
+  );
+  await page.getByRole('button', { name: 'Slower playback', exact: true }).click();
+  assert.equal(
+    await speedGroup.getByRole('button', { name: 'Reset playback speed' }).innerText(),
+    '1×'
+  );
+  for (let i = 0; i < 3; i++)
+    await page.getByRole('button', { name: 'Slower playback', exact: true }).click();
+  assert.equal(
+    await page.getByRole('button', { name: 'Slower playback', exact: true }).isDisabled(),
+    true
+  );
+  await page.getByRole('button', { name: 'Reset playback speed' }).click();
+  await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).seek(4.5));
+  assert.deepEqual(await page.locator('.scrub-endpoints span').allTextContents(), [
+    '00:00:00',
+    '00:00:15'
+  ]);
+  const progress = page.getByRole('slider', { name: 'Timeline position' });
+  await progress.hover();
+  assert.match(
+    await page.locator('.scrub-readout').innerText(),
+    /00:00:04.*ELAPSED[\s\S]*00:00:10.*LEFT/
+  );
+  await progress.focus();
+  await page.keyboard.press('End');
+  assert.match(await page.locator('.scrub-readout').innerText(), /00:00:00.*LEFT/);
+  await page.keyboard.press('Home');
+  assert.equal(await progress.getAttribute('aria-valuenow'), '0');
+  await page.mouse.move(0, 0);
+  await progress.blur();
+  console.log(
+    '✓ styled speed controls, progress endpoints, live time readout and keyboard scrubbing'
+  );
+  await page.evaluate(async () => {
+    const { AudioMixer } = await import('/src/engine/AudioMixer.ts');
+    const { doc } = await import('/src/state/document.svelte.ts');
+    doc.tracks.forEach((t) => {
+      t.muted = true;
+    });
+    window.originalGetExportBuffers = AudioMixer.prototype.getExportBuffers;
+    AudioMixer.prototype.getExportBuffers = function (ids, signal) {
+      return new Promise((resolve, reject) => {
+        const abort = () => {
+          clearTimeout(timer);
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', abort);
+          window.originalGetExportBuffers.call(this, ids, signal).then(resolve, reject);
+        }, 600);
+        signal?.addEventListener('abort', abort, { once: true });
+      });
+    };
+  });
+  await page.locator('.btn--play').click();
+  assert.equal(
+    await page.getByRole('button', { name: 'Pause playback', exact: true }).locator('svg').count(),
+    1
+  );
+  await page.locator('.playback-preparing').waitFor();
+  assert.equal(await page.locator('.canvas-wrap').getAttribute('aria-busy'), 'true');
+  await page.getByRole('button', { name: 'Faster playback', exact: true }).click();
+  await page.locator('.playback-preparing').waitFor();
+  await page.locator('.btn--play').click();
+  await page.locator('.playback-preparing').waitFor({ state: 'hidden' });
+  await page.waitForTimeout(650);
+  assert.equal(await page.locator('.playback-preparing').count(), 0);
+  await page.locator('.btn--play').click();
+  await page.locator('.playback-preparing').waitFor();
+  await page.waitForFunction(() => !window.timelineTestUi.playbackPreparing);
+  await page.locator('.playback-preparing').waitFor({ state: 'hidden' });
+  await page.locator('.btn--play').click();
+  await page.evaluate(async () => {
+    const { AudioMixer } = await import('/src/engine/AudioMixer.ts');
+    AudioMixer.prototype.getExportBuffers = window.originalGetExportBuffers;
+    delete window.originalGetExportBuffers;
+  });
+  await page.getByRole('button', { name: 'Reset playback speed' }).click();
+  console.log(
+    '✓ preparation indicator handles slow starts, speed replacement, pause and completion'
+  );
+  await reset();
   await page.evaluate(async () => {
     const { doc } = await import('/src/state/document.svelte.ts');
     const { ui } = await import('/src/state/ui.svelte.ts');
@@ -118,6 +275,44 @@ try {
     for (let i = 0; i < 10; i++)
       doc.tracks.push({ id: `extra-${i}`, name: 'Extra', kind: 'audio', muted: false });
   });
+  const horizontalBar = page.getByRole('scrollbar', { name: 'Timeline horizontal scroll' });
+  await page.waitForTimeout(50);
+  const initialExtent = await page.locator('.tl-scroll').evaluate((el) => el.scrollWidth);
+  const initialThumb = await horizontalBar.locator('.thumb').boundingBox();
+  const horizontalBounds = await horizontalBar.boundingBox();
+  await page.mouse.move(
+    initialThumb.x + initialThumb.width / 2,
+    initialThumb.y + initialThumb.height / 2
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    horizontalBounds.x + horizontalBounds.width - 1,
+    initialThumb.y + initialThumb.height / 2,
+    { steps: 8 }
+  );
+  await page.waitForTimeout(100);
+  const draggedEnd = await page.locator('.tl-scroll').evaluate((el) => ({
+    extent: el.scrollWidth,
+    max: el.scrollWidth - el.clientWidth,
+    position: el.scrollLeft
+  }));
+  assert.equal(draggedEnd.extent, initialExtent, 'ruler labels must not grow the scroll extent');
+  assert.ok(
+    Math.abs(draggedEnd.position - draggedEnd.max) <= 1,
+    `a single drag must reach the real end: ${JSON.stringify(draggedEnd)}, reportedMax=${await horizontalBar.getAttribute('aria-valuemax')}`
+  );
+  const endThumb = await horizontalBar.locator('.thumb').boundingBox();
+  assert.ok(
+    endThumb.x + endThumb.width <= horizontalBounds.x + horizontalBounds.width + 1,
+    'thumb must stay inside the track'
+  );
+  await page.mouse.up();
+  await horizontalBar.focus();
+  await page.keyboard.press('Home');
+  console.log(
+    '✓ one continuous scrollbar drag reaches the actual end without growing the timeline'
+  );
+
   for (const label of ['Timeline horizontal scroll', 'Timeline vertical scroll']) {
     const bar = page.getByRole('scrollbar', { name: label });
     await bar.focus();
@@ -376,6 +571,18 @@ try {
   assert.ok(fitted.min < fitted.zoom);
   await page.screenshot({ path: '/tmp/splice-timeline-fit.png' });
   console.log('✓ F fits a ten-hour timeline and resets scroll');
+  const zoomFloor = await page.evaluate(async () => {
+    const { ui, zoomTo, getTimelineEnd } = await import('/src/state/ui.svelte.ts');
+    zoomTo(0.00000001);
+    return { fraction: (getTimelineEnd() * ui.zoom) / ui.viewportW, zoom: ui.zoom };
+  });
+  assert.ok(zoomFloor.fraction > 0.75 && zoomFloor.fraction < 0.85);
+  await page.keyboard.press('-');
+  assert.equal(
+    await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.zoom),
+    zoomFloor.zoom
+  );
+  console.log('✓ zoom-out floor preserves readable timeline coverage and a little trailing space');
 
   // ── Timeline Markers & Custom Scrollbar ──
   await reset();
@@ -403,6 +610,7 @@ try {
   await page.keyboard.press('m');
   await page.waitForSelector('.marker-dialog');
   await page.fill('#marker-name-input', 'Chorus');
+  assert.equal(await page.locator('.marker-color-btn.marker--red').count(), 0);
   await page.click('.marker-color-btn.marker--yellow');
   await page.click('.marker-actions .btn--solid');
   await page.waitForTimeout(100);
@@ -443,8 +651,56 @@ try {
   ph = await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playhead);
   assert.equal(ph, 5);
   console.log('✓ Shift+M and Alt+Shift+M navigate between markers accurately');
+  await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).seek(10.03));
+  await page.getByRole('button', { name: '‹ M', exact: true }).click();
+  assert.equal(
+    await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playhead),
+    5
+  );
+  await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).seek(10.03));
+  await page.keyboard.press('Alt+Shift+KeyM');
+  assert.equal(
+    await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playhead),
+    5
+  );
+  console.log(
+    '✓ previous-marker button and shortcut skip the current marker after a small playback advance'
+  );
 
-  await page.getByRole('button', { name: 'LOOP SECTION', exact: true }).click();
+  await page.evaluate(async () => {
+    const { doc, dispatch } = await import('/src/state/document.svelte.ts');
+    const { seek, ui } = await import('/src/state/ui.svelte.ts');
+    dispatch({ type: 'ADD_MARKER', id: 'nav-zero', time: 0 });
+    doc.tracks.forEach((t) => {
+      t.muted = true;
+    });
+    seek(10);
+    ui.playing = true;
+  });
+  await page.waitForFunction(() => window.timelineTestUi.playhead > 10.8);
+  await page.getByRole('button', { name: '‹ M', exact: true }).click();
+  const runningBack = await page.evaluate(
+    async () => (await import('/src/state/ui.svelte.ts')).ui.playhead
+  );
+  assert.ok(runningBack >= 5 && runningBack < 5.4);
+  await page.waitForFunction(() => window.timelineTestUi.playhead > 5.8);
+  await page.keyboard.press('Alt+Shift+KeyM');
+  const runningBackAgain = await page.evaluate(
+    async () => (await import('/src/state/ui.svelte.ts')).ui.playhead
+  );
+  assert.ok(runningBackAgain >= 0 && runningBackAgain < 0.4);
+  await page.evaluate(async () => {
+    const { dispatch } = await import('/src/state/document.svelte.ts');
+    const { ui, seek } = await import('/src/state/ui.svelte.ts');
+    ui.playing = false;
+    dispatch({ type: 'DELETE_MARKER', id: 'nav-zero' });
+    seek(5);
+  });
+  console.log(
+    '✓ repeated previous-marker navigation while running skips the last jump after real playback advances'
+  );
+
+  await page.getByRole('button', { name: 'Loop section between markers', exact: true }).click();
   assert.deepEqual(
     await page.evaluate(async () => {
       const { getLoopRange, ui } = await import('/src/state/ui.svelte.ts');
@@ -453,6 +709,44 @@ try {
     { range: { start: 5, end: 10 }, loop: true, playhead: 5 }
   );
   assert.equal(await page.locator('.tl-loop-range').count(), 1);
+  await page.getByRole('slider', { name: 'Timeline position' }).hover();
+  await page.screenshot({ path: '/tmp/splice-playback-controls.png' });
+  assert.equal(await page.locator('.tl-range-summary').count(), 0);
+  assert.equal(await page.locator('.tl-range-times').count(), 0);
+  assert.deepEqual(await page.locator('.scrub-endpoints > span').allTextContents(), [
+    '00:00:05',
+    '↻ LOOP · 00:00:05',
+    '00:00:10'
+  ]);
+  assert.equal(await page.locator('.scrub-marker').count(), 2);
+  assert.equal(await page.locator('.transport-tc').count(), 0);
+  await page.getByRole('button', { name: 'Jump to loop end', exact: true }).click();
+  assert.equal(
+    await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playhead),
+    10
+  );
+  await page.keyboard.press('Home');
+  assert.equal(
+    await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playhead),
+    5
+  );
+  await page.getByRole('slider', { name: 'Timeline position' }).focus();
+  await page.keyboard.press('End');
+  assert.equal(
+    await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playhead),
+    10
+  );
+  await page.keyboard.press('ArrowRight');
+  assert.equal(
+    await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playhead),
+    10
+  );
+  await page.getByRole('button', { name: 'Jump to loop start', exact: true }).click();
+  assert.equal(
+    await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playhead),
+    5
+  );
+  console.log('✓ inline loop controls and preview navigation respect marker bounds');
   await page.evaluate(async () => {
     const { seek, ui } = await import('/src/state/ui.svelte.ts');
     const { doc } = await import('/src/state/document.svelte.ts');
@@ -462,10 +756,9 @@ try {
     seek(9.95);
     ui.playing = true;
   });
-  await page.waitForFunction(async () => {
-    const { ui } = await import('/src/state/ui.svelte.ts');
-    return ui.playhead >= 5 && ui.playhead < 7;
-  });
+  await page.waitForFunction(
+    () => window.timelineTestUi.playhead >= 5 && window.timelineTestUi.playhead < 7
+  );
   await page.evaluate(async () => {
     const { ui, seek } = await import('/src/state/ui.svelte.ts');
     ui.playing = false;
@@ -492,7 +785,7 @@ try {
     const marker = doc.markers.find((m) => m.time === 11);
     dispatch({ type: 'MOVE_MARKER', id: marker.id, time: 10 });
   });
-  await page.getByRole('button', { name: 'CLEAR RANGE', exact: true }).click();
+  await page.getByRole('button', { name: 'Clear loop range', exact: true }).click();
   assert.equal(await page.locator('.tl-loop-range').count(), 0);
   console.log('✓ marker section loops, follows moved markers, and handles deletion/undo');
 
@@ -600,6 +893,21 @@ try {
   await page.waitForTimeout(100);
   const cutPreviewText = await page.locator('.cut-preview').innerText();
   assert.match(cutPreviewText, /Marker: CutHere/);
+  const guideX = await page.locator('.cut-preview').evaluate((el) => el.getBoundingClientRect().x);
+  const markerX = await page
+    .locator('.tl-marker-line.marker--yellow')
+    .evaluate((el) => el.getBoundingClientRect().x);
+  assert.ok(
+    Math.abs(guideX - markerX) < 0.5,
+    `Cut guide ${guideX} must align with marker ${markerX}`
+  );
+  await page.mouse.click(currentLane.x + 2.05 * 50, currentLane.y + 30);
+  const cutBoundary = await page.evaluate(async () => {
+    const { doc } = await import('/src/state/document.svelte.ts');
+    return doc.clips.find((c) => c.trackStart === 2)?.trackStart;
+  });
+  assert.equal(cutBoundary, 2);
+  await page.keyboard.press('Control+z');
   console.log('✓ blade cut tool snaps to marker and displays marker label');
 
   // Playhead scrubbing snaps to marker
@@ -618,6 +926,43 @@ try {
     ui.bladeMode = false;
   });
   console.log('✓ playhead scrubbing snaps to marker');
+  await page.evaluate(async () => {
+    const { dispatch } = await import('/src/state/document.svelte.ts');
+    const { ui } = await import('/src/state/ui.svelte.ts');
+    ui.bladeMode = false;
+    dispatch({
+      type: 'ADD_MARKER',
+      marker: { id: 'trim-exact', time: 3.333, label: 'Trim', color: 'purple' }
+    });
+  });
+  const trimClip = page.locator('.clip').first();
+  const fractionalEdge = await trimClip.locator('.clip-trim--r').boundingBox();
+  const fractionalMarker = await page.locator('.tl-marker-line.marker--purple').boundingBox();
+  await page.mouse.move(
+    fractionalEdge.x + fractionalEdge.width / 2,
+    fractionalEdge.y + fractionalEdge.height / 2
+  );
+  await page.mouse.down();
+  await page.mouse.move(fractionalMarker.x + 3, fractionalEdge.y + fractionalEdge.height / 2, {
+    steps: 5
+  });
+  await page.mouse.up();
+  const trimmedEnd = await page.evaluate(async () => {
+    const { doc } = await import('/src/state/document.svelte.ts');
+    const c = doc.clips.find((c) => c.id === 'left');
+    return c.trackStart + (c.out - c.in) / c.speed;
+  });
+  assert.ok(Math.abs(trimmedEnd - 3.333) < 1e-9);
+  const trimmedBounds = await trimClip.boundingBox();
+  assert.ok(Math.abs(trimmedBounds.x + trimmedBounds.width - fractionalMarker.x) < 1);
+  await page.keyboard.press('Control+z');
+  await page.evaluate(async () =>
+    (await import('/src/state/document.svelte.ts')).dispatch({
+      type: 'DELETE_MARKER',
+      id: 'trim-exact'
+    })
+  );
+  console.log('✓ trimmed edge and saved source boundary snap exactly to a fractional marker');
 
   // Right-click playhead grip opens menu to add marker
   await page.evaluate(async () => {
@@ -652,6 +997,18 @@ try {
       return getTimelineEnd() * ui.zoom + 28 <= ui.viewportW + 1;
     })
   );
+  for (const width of [320, 390, 768]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.waitForTimeout(50);
+    const controlBounds = await page
+      .getByRole('button', { name: 'Faster playback', exact: true })
+      .boundingBox();
+    assert.ok(
+      controlBounds.x >= 0 && controlBounds.x + controlBounds.width <= width,
+      'playback speed must fit on phones'
+    );
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: '/tmp/splice-timeline-mobile.png' });
   console.log('✓ mobile viewport fits the complete timeline');
   assert.deepEqual(errors, []);
@@ -662,22 +1019,25 @@ try {
   await upgradePage.addInitScript(() => {
     localStorage.setItem('splice_welcome', '1');
     localStorage.setItem('splice_onboard', '1');
-    localStorage.setItem('splice_last_version', '0.1.4');
+    localStorage.setItem('splice_last_version', '0.1.5');
   });
   await upgradePage.goto(server.resolvedUrls.local[0]);
   const changelog = upgradePage.locator('.cl-dialog');
   await changelog.waitFor();
-  assert.match(await changelog.innerText(), /v0\.1\.5/);
-  assert.match(await changelog.innerText(), /Marker section loops/);
+  assert.match(await changelog.innerText(), /v0\.1\.6/);
+  assert.match(
+    await changelog.innerText(),
+    /Consistent playback, precise markers & finer timeline previews/
+  );
   assert.equal(await changelog.locator('.cl-new').count(), 1);
   assert.equal(
     await upgradePage.evaluate(() => localStorage.getItem('splice_last_version')),
-    '0.1.5'
+    '0.1.6'
   );
   await changelog.getByRole('button', { name: 'GOT IT' }).click();
   assert.equal(await upgradePage.locator('.cl-dialog').count(), 0);
   assert.deepEqual(upgradeErrors, []);
-  console.log('✓ 0.1.4 users see the 0.1.5 changelog and its NEW badge');
+  console.log('✓ 0.1.5 users see the 0.1.6 changelog and its NEW badge');
 } finally {
   await browser?.close();
   await server.close();

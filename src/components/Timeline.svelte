@@ -24,6 +24,7 @@
     getTimelineEnd,
     getDuration,
     getLoopRange,
+    getPreviousNavigationMarker,
     loopBetweenMarkers
   } from '../state/ui.svelte.js';
   import {
@@ -38,15 +39,16 @@
   import TimelineScrollbars from './TimelineScrollbars.svelte';
   import ClipComponent from './Clip.svelte';
 
-  const loopRange = $derived(ui.loop ? getLoopRange() : null);
+  const selectedRange = $derived(getLoopRange());
+  const loopRange = $derived(ui.loop ? selectedRange : null);
   const sectionStart = $derived(
-    findMarkerNear(doc.markers, ui.playhead, 1e-9) ?? prevMarker(doc.markers, ui.playhead)
+    findMarkerNear(doc.markers, ui.playhead, 1e-9) ?? prevMarker(doc.markers, ui.playhead, 1e-9)
   );
   const sectionEnd = $derived(sectionStart ? nextMarker(doc.markers, sectionStart.time) : null);
 
   function jumpMarker(direction: -1 | 1) {
     const marker =
-      direction < 0 ? prevMarker(doc.markers, ui.playhead) : nextMarker(doc.markers, ui.playhead);
+      direction < 0 ? getPreviousNavigationMarker() : nextMarker(doc.markers, ui.playhead);
     if (marker) {
       seek(marker.time);
       flash(marker.id);
@@ -1085,7 +1087,7 @@
       <button
         class="btn btn--mono"
         onclick={() => jumpMarker(-1)}
-        disabled={!prevMarker(doc.markers, ui.playhead)}
+        disabled={!getPreviousNavigationMarker()}
         data-tip="Previous marker ( Alt+Shift+M )">‹ M</button
       >
       <button
@@ -1094,24 +1096,26 @@
         disabled={!nextMarker(doc.markers, ui.playhead)}
         data-tip="Next marker ( Shift+M )">M ›</button
       >
-      <button
-        class="btn btn--mono"
-        disabled={!sectionStart || !sectionEnd}
-        onclick={() => {
-          if (sectionStart && sectionEnd) loopBetweenMarkers(sectionStart, sectionEnd);
-        }}
-        data-tip="Select the section around the playhead between two markers for loop playback"
-        >LOOP SECTION</button
-      >
-      {#if ui.loopMarkerIds}
+      <div class="tl-range-controls">
         <button
-          class="btn btn--mono"
+          class="btn btn--mono loop-markers{ui.loopMarkerIds ? ' is-selected' : ''}"
+          aria-label={ui.loopMarkerIds ? 'Clear loop range' : 'Loop section between markers'}
+          aria-pressed={!!loopRange}
+          disabled={!ui.loopMarkerIds && (!sectionStart || !sectionEnd)}
           onclick={() => {
-            ui.loopMarkerIds = null;
+            if (ui.loopMarkerIds) {
+              ui.loopMarkerIds = null;
+              ui.loop = false;
+            } else if (sectionStart && sectionEnd) loopBetweenMarkers(sectionStart, sectionEnd);
           }}
-          data-tip="Clear marker range and return to whole timeline playback">CLEAR RANGE</button
+          data-tip={ui.loopMarkerIds
+            ? 'Exit marker loop and return to the full timeline'
+            : sectionStart && sectionEnd
+              ? `Loop between markers: ${formatRuler(sectionStart.time)} → ${formatRuler(sectionEnd.time)}`
+              : 'Add two markers and place the playhead between them to select a loop'}
+          ><span class="loop-markers-icon">{ui.loopMarkerIds ? '×' : '↻'}</span> LOOP MARKERS</button
         >
-      {/if}
+      </div>
       <span class="tl-div mobile-hide"></span>
       <button
         class="btn btn--mono mobile-hide"
@@ -1351,6 +1355,8 @@
                 {#each sortedClips.filter((c: Clip) => c.trackId === track.id) as clip (clip.id)}
                   <ClipComponent
                     {clip}
+                    viewLeft={scrollX}
+                    viewWidth={ui.viewportW}
                     asset={assetMap[clip.sourceId] ?? null}
                     selected={doc.selectedClipIds.includes(clip.id)}
                     selectedCount={doc.selectedClipIds.length}

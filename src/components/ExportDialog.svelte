@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { ui } from '../state/ui.svelte.js';
+  import { ui, getLoopRange } from '../state/ui.svelte.js';
   import { project } from '../state/document.svelte.js';
   import { fileStore } from '../engine/mediaStore.js';
   import { estimateExport, type ExportEstimate } from '../engine/exportEstimate.js';
   import type { ExportClip } from '../engine/Exporter.js';
   import type { ExportResolution } from '../state/ui.svelte.js';
+  import { formatRuler } from '../utils/helpers.js';
   import { canEncodeVideo, canEncodeAudio } from 'mediabunny';
 
   // Probe whether this browser can ENCODE H.264/AAC *natively* (fast path). Many
@@ -54,6 +55,8 @@
     totalDuration: number;
     clips: ExportClip[];
   } = $props();
+
+  const markerRange = $derived(getLoopRange());
 
   let estimate = $state<ExportEstimate | null>(null);
   let settingsRevision = 0;
@@ -189,6 +192,29 @@
       <div class="export-body">
         {#if ui.exportJob.status === 'setup'}
           <div class="export-form">
+            {#if markerRange}
+              <label class="export-field export-field--check">
+                <span class="export-label mono">EXPORT SELECTED MARKER RANGE</span>
+                <input type="checkbox" class="export-check" bind:checked={ui.exportRangeOnly} />
+              </label>
+              <div class="export-note mono">
+                {formatRuler(markerRange.start)} → {formatRuler(markerRange.end)} · {formatRuler(
+                  markerRange.end - markerRange.start
+                )} duration. Video and audio start at 0 in the exported file.
+              </div>
+            {:else if ui.exportRangeOnly}
+              <div class="export-note mono">
+                Selected range is unavailable. Close this dialog and select two distinct markers
+                again.
+              </div>
+            {/if}
+            <div class="export-field">
+              <span class="export-label mono">EXPORT DURATION</span><span
+                class="mono"
+                data-testid="export-duration">{formatRuler(totalDuration)}</span
+              >
+            </div>
+
             <label class="export-field">
               <span class="export-label mono">RESOLUTION</span>
               <span class="export-res">
@@ -304,7 +330,11 @@
           </div>
           <div class="export-actions">
             <button class="btn btn--mono" onclick={onClose}>CANCEL</button>
-            <button class="btn btn--mono btn--solid" onclick={onStart}>START EXPORT</button>
+            <button
+              class="btn btn--mono btn--solid"
+              disabled={ui.exportRangeOnly && !markerRange}
+              onclick={onStart}>START EXPORT</button
+            >
           </div>
         {:else if ui.exportJob.status === 'running'}
           <div class="export-status mono">

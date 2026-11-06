@@ -249,6 +249,72 @@ try {
     console.log('✓ sample encode refinement automatically produces content-aware estimate');
   }
 
+  // A selected range is exportable even with loop playback paused.
+  await page.evaluate(async () => {
+    const { dispatch, project } = await import('/src/state/document.svelte.ts');
+    const { ui } = await import('/src/state/ui.svelte.ts');
+    ui.exportJob = null;
+    dispatch({ type: 'ADD_MARKER', id: 'export-start', time: 0.5 });
+    dispatch({ type: 'ADD_MARKER', id: 'export-end', time: 1.25 });
+    ui.loopMarkerIds = ['export-start', 'export-end'];
+    ui.loop = false;
+    ui.playbackRate = 4;
+    ui.playbackVolumePercent = 180;
+    project.settings.duration = 2;
+    project.settings.format = 'webm';
+    project.settings.fps = 24;
+    project.settings.quality = 'low';
+    project.settings.resolution = 'custom';
+    project.settings.customWidth = 320;
+    project.settings.customHeight = 180;
+  });
+  for (const fast of [false, true]) {
+    await page.evaluate(async (fast) => {
+      const { project } = await import('/src/state/document.svelte.ts');
+      project.settings.fastConcat = fast;
+      if (fast) project.settings.resolution = 'source';
+    }, fast);
+    await page.getByRole('button', { name: 'EXPORT', exact: true }).click();
+    const rangeOption = page.getByRole('checkbox', {
+      name: 'EXPORT SELECTED MARKER RANGE',
+      exact: true
+    });
+    assert.equal(await rangeOption.isChecked(), false);
+    assert.equal(await page.getByTestId('export-duration').innerText(), '0:02');
+    await rangeOption.check();
+    assert.equal(await page.getByTestId('export-duration').innerText(), '0:00.75');
+    await rangeOption.uncheck();
+    assert.equal(await page.getByTestId('export-duration').innerText(), '0:02');
+    await rangeOption.check();
+    await page.getByRole('button', { name: 'START EXPORT', exact: true }).click();
+    await page.waitForFunction(() =>
+      /EXPORT COMPLETE|EXPORT FAILED/.test(
+        document.querySelector('.export-status')?.textContent ?? ''
+      )
+    );
+    const exportedRange = await page.evaluate(async () => {
+      const { ui } = await import('/src/state/ui.svelte.ts');
+      const job = ui.exportJob;
+      if (job.status !== 'done')
+        return { error: `${job.status}: ${job.message}`, log: [...ui.exportLog] };
+      const m = await import('/node_modules/.vite/deps/mediabunny.js');
+      const blob = await fetch(job.url).then((r) => r.blob());
+      const input = new m.Input({ source: new m.BlobSource(blob), formats: m.ALL_FORMATS });
+      try {
+        return { duration: await input.computeDuration(), filename: job.filename };
+      } finally {
+        input.dispose();
+      }
+    });
+    assert.equal(exportedRange.error, undefined);
+    assert.ok(Math.abs(exportedRange.duration - 0.75) < 0.09, JSON.stringify(exportedRange));
+    assert.match(exportedRange.filename, /_range\.webm$/);
+    await page.getByRole('button', { name: 'CLOSE', exact: true }).click();
+  }
+  console.log(
+    '✓ selected marker range exports a rebased 0.75s file with and without Fast Remux enabled'
+  );
+
   assert.deepEqual(errors, [], 'Expected no uncaught page errors');
 } finally {
   await browser?.close();

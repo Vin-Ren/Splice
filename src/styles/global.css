@@ -11,10 +11,10 @@
   --mono: 'IBM Plex Mono', ui-monospace, monospace;
   --sans: 'IBM Plex Sans', system-ui, sans-serif;
   --marker-cyan: #00838f;
-  --marker-yellow: #f57f17;
+  --marker-yellow: #687500;
   --marker-green: #2e7d32;
-  --marker-red: #c62828;
-  --marker-purple: #7b1fa2;
+
+  --marker-purple: #6d28d9;
   --marker-blue: #1565c0;
 }
 
@@ -30,10 +30,10 @@
     --success: #2ecc71;
     --danger: #e74c3c;
     --marker-cyan: #00e5ff;
-    --marker-yellow: #ffd600;
+    --marker-yellow: #e7ee47;
     --marker-green: #00e676;
-    --marker-red: #ff5252;
-    --marker-purple: #e040fb;
+
+    --marker-purple: #b89cff;
     --marker-blue: #448aff;
   }
 }
@@ -47,10 +47,10 @@
   --success: #2ecc71;
   --danger: #e74c3c;
   --marker-cyan: #00e5ff;
-  --marker-yellow: #ffd600;
+  --marker-yellow: #e7ee47;
   --marker-green: #00e676;
-  --marker-red: #ff5252;
-  --marker-purple: #e040fb;
+
+  --marker-purple: #b89cff;
   --marker-blue: #448aff;
 }
 [data-theme='light'] {
@@ -63,10 +63,10 @@
   --success: #27ae60;
   --danger: #c0392b;
   --marker-cyan: #00838f;
-  --marker-yellow: #f57f17;
+  --marker-yellow: #687500;
   --marker-green: #2e7d32;
-  --marker-red: #c62828;
-  --marker-purple: #7b1fa2;
+
+  --marker-purple: #6d28d9;
   --marker-blue: #1565c0;
 }
 
@@ -1099,27 +1099,105 @@ body {
   border-top: 2px solid var(--ink);
 }
 .transport-controls {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 7px;
 }
-.transport-tc {
+.playback-adjustments {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 12px;
   margin-left: auto;
-  font-size: 13px;
-  letter-spacing: 0.04em;
 }
-.speed-select {
-  font-size: 11px;
-  padding: 3px 4px;
-  border: 2px solid var(--ink);
-  background: var(--surface);
-  color: var(--ink);
-  border-radius: 0;
-  cursor: pointer;
+.playback-speed {
+  display: flex;
+  align-items: center;
+  gap: 0;
 }
-.tc-sep {
+.playback-speed-label {
+  font-size: 9px;
+  margin-right: 8px;
   color: var(--muted);
-  margin: 0 2px;
+}
+.playback-speed .btn {
+  border: 1px solid var(--ink);
+  padding: 5px 8px;
+}
+.playback-speed .btn + .btn {
+  border-left: 0;
+}
+.playback-speed-value {
+  min-width: 55px;
+  font-variant-numeric: tabular-nums;
+}
+.scrub-endpoints {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 5px;
+}
+.scrub-fill {
+  position: absolute;
+  left: 0;
+  height: 3px;
+  background: var(--danger);
+  pointer-events: none;
+}
+.scrub-readout {
+  position: absolute;
+  bottom: 25px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--ink);
+  padding: 8px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 20;
+}
+.scrub-readout-label {
+  color: var(--muted);
+  font-size: 9px;
+  margin-left: 8px;
+}
+.tl-range-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.loop-markers.is-selected {
+  border-color: var(--marker-cyan);
+  color: var(--marker-cyan);
+}
+.loop-markers.is-selected:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+}
+.loop-markers-icon {
+  display: inline-block;
+  min-width: 10px;
+}
+.scrub-marker {
+  position: absolute;
+  top: 4px;
+  height: 8px;
+  width: 3px;
+  transform: translateX(-1.5px);
+  z-index: 2;
+}
+.scrub-loop-label {
+  color: var(--marker-cyan);
 }
 .scrub {
   position: relative;
@@ -1137,12 +1215,13 @@ body {
   background: var(--ink);
 }
 .scrub-head {
+  z-index: 3;
   position: absolute;
   top: 0;
-  width: 2px;
+  width: 5px;
   height: 16px;
   background: var(--ink);
-  transform: translateX(-1px);
+  transform: translateX(-2.5px);
 }
 
 /* - AUDIO METER - */
@@ -1379,6 +1458,9 @@ body {
 /* min-width:100% so the track grid always spans the full viewport even when the
    timeline is shorter than the screen (otherwise the lanes stop mid-screen). */
 .tl-content {
+  /* Virtualized ruler labels and editing hints must not enlarge the scroll range.
+     clip preserves the outer viewport as the sticky headers' scroll container. */
+  overflow-x: clip;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -1807,9 +1889,9 @@ body {
   color: var(--marker-green);
 }
 .marker--red {
-  background-color: var(--marker-red);
-  border-color: var(--marker-red);
-  color: var(--marker-red);
+  background-color: var(--marker-blue);
+  border-color: var(--marker-blue);
+  color: var(--marker-blue);
 }
 .marker--purple {
   background-color: var(--marker-purple);
@@ -2247,9 +2329,9 @@ body {
 .clip-img-strip {
   position: absolute;
   inset: 0;
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
+  background-size: auto 100%;
+  background-position: left center;
+  background-repeat: repeat-x;
   opacity: 0.82;
   pointer-events: none;
 }
@@ -2666,7 +2748,7 @@ body {
     padding: 6px 10px 10px;
   }
   .transport-controls {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 4px;
   }
   .monitor-volume {
@@ -2685,19 +2767,21 @@ body {
     min-width: 24px;
     font-size: 8px;
   }
-  /* Speed select is a desktop affordance; JKL shuttle doesn't apply on touch */
-  .speed-select {
-    display: none;
+  .playback-adjustments {
+    margin-left: auto;
+    gap: 8px;
   }
+  .playback-speed-label {
+    font-size: 8px;
+  }
+  .playback-speed .btn {
+    padding: 4px 8px;
+  }
+
   .transport-controls .btn--glyph {
     padding: 4px 5px;
     min-width: 0;
   }
-  .transport-tc {
-    font-size: 11px;
-    letter-spacing: 0.02em;
-  }
-
   /* Action rows wrap rather than squish their buttons. A shrunk button wraps its
      label onto a second line, growing taller than its neighbours and colliding with
      the panel border below it; keeping buttons at intrinsic size + centered avoids it. */
@@ -2925,6 +3009,8 @@ body {
   cursor: crosshair;
 }
 .cut-preview {
+  /* Absolute children start inside the clip border; timeline markers do not. */
+  transform: translateX(-2px);
   position: absolute;
   top: 0;
   bottom: 0;
@@ -2994,12 +3080,6 @@ body {
   .monitor-volume-value {
     display: none;
   }
-  .transport-tc {
-    flex: 1 0 100%;
-    margin-left: 0;
-    font-size: 10px;
-    text-align: right;
-  }
 }
 
 .tl-loop-range {
@@ -3009,4 +3089,66 @@ body {
   pointer-events: none;
   background: color-mix(in srgb, var(--marker-cyan) 20%, transparent);
   border-inline: 2px solid var(--marker-cyan);
+}
+
+.playback-preparing {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  background: rgba(0, 0, 0, 0.8);
+  color: #fff;
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 8;
+}
+.playback-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid #ffffff40;
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: playback-spin 0.8s linear infinite;
+}
+@keyframes playback-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .playback-spinner {
+    animation: none;
+  }
+}
+
+.playback-toggle-icon {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+/* SVG and text metrics must never alter transport button geometry. */
+.transport-controls > .btn--glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  min-width: 38px;
+  height: 30px;
+  padding: 0;
+  flex: 0 0 38px;
+}
+@media (max-width: 768px), (max-height: 540px) and (orientation: landscape) {
+  .transport-controls > .btn--glyph {
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    flex-basis: 28px;
+    padding: 0;
+  }
 }

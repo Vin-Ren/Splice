@@ -1,4 +1,4 @@
-import { fitZoom } from '../utils/editing.js';
+import { fitZoom, findMarkerNear, nextMarker, prevMarker, EDIT_EPS } from '../utils/editing.js';
 import { clipDur, type Asset, type Clip, type Marker } from '../utils/helpers.js';
 import { doc, assets, project, setValidEditHandler } from './document.svelte.js';
 import { APP_VERSION } from '../version.js';
@@ -42,7 +42,6 @@ export interface ExportJob {
 
 // Zoom is pixels per second. Explicit navigation uses duration-aware bounds;
 // editing the timeline never forces a zoom change. FIT remains a one-shot action.
-const ZMIN = 2;
 const ZMAX = 320;
 
 function loadTheme(): 'system' | 'light' | 'dark' {
@@ -84,6 +83,9 @@ export const ui = $state({
   bladeMode: false,
   deleteMode: false,
   playing: false,
+  playbackPreparing: false,
+  markerNavigationAnchorId: null as string | null,
+  exportRangeOnly: false,
   // True while the user is dragging the playhead/ruler/scrub bar. Lets playback continue:
   // the rAF clock stops overwriting the playhead, and audio is muted during the drag then
   // re-cued from the drop point on release (see App.svelte).
@@ -212,7 +214,7 @@ export function getFitZoom(): number {
 
 export const zoomMax = ZMAX;
 export function getZoomMin(): number {
-  return Math.min(ZMIN, getFitZoom() / 4);
+  return getFitZoom() * 0.8;
 }
 
 export function getSelectedClip(): Clip | null {
@@ -246,13 +248,13 @@ export function getPreviewFrame(): PreviewFrame {
 export function seek(t: number) {
   ui.previewMode = 'timeline';
   ui.playhead = Math.max(0, Math.min(getTimelineEnd() || 0, t));
+  ui.markerNavigationAnchorId = findMarkerNear(doc.markers, ui.playhead, EDIT_EPS)?.id ?? null;
   ui.seekRevision++;
 }
 
 export function zoomTo(z: number) {
-  // Clamp only on explicit navigation — never after timeline edits. Users can zoom out past the
-  // point where the whole timeline fills the viewport (leaving empty space to the
-  // right), which is normal NLE behavior and keeps trims from disturbing the view.
+  // Leave a little room after the timeline at the widest view, while keeping the
+  // content readable. Apply the limit on navigation so edits do not move the view.
   ui.zoom = Math.max(getZoomMin(), Math.min(ZMAX, z));
 }
 
@@ -299,4 +301,23 @@ export function loopBetweenMarkers(a: Marker, b: Marker) {
   ui.loopMarkerIds = [a.id, b.id];
   ui.loop = true;
   seek(Math.min(a.time, b.time));
+}
+
+export function getPlaybackBounds() {
+  return (ui.loop && getLoopRange()) || { start: 0, end: getTimelineEnd() };
+}
+
+// Playback clock ticks preserve the last marker jump; explicit seeks reset it.
+export function getPreviousNavigationMarker() {
+  const anchor = doc.markers.find((m) => m.id === ui.markerNavigationAnchorId);
+  if (ui.playing && anchor && ui.playhead >= anchor.time - EDIT_EPS) {
+    const next = nextMarker(doc.markers, anchor.time);
+    if (!next || ui.playhead < next.time - EDIT_EPS)
+      return prevMarker(doc.markers, anchor.time, EDIT_EPS);
+  }
+  return prevMarker(
+    doc.markers,
+    ui.playhead,
+    ui.playing ? Math.max(0.1, ui.playbackRate * 0.5) : 0.1
+  );
 }

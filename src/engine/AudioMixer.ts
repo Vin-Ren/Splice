@@ -41,6 +41,7 @@ export class AudioMixer {
   private startCtxTime = 0;
   private startPlayhead = 0;
   private _playing = false;
+  private _preparing = false;
   /** Global playback-rate multiplier (preview speed). 1 = realtime. */
   private _rate = 1;
   constructor(private onPlaybackError?: (error: Error) => void) {
@@ -210,6 +211,10 @@ export class AudioMixer {
     }
   }
 
+  get preparing(): boolean {
+    return this._preparing;
+  }
+
   get playing(): boolean {
     return this._playing;
   }
@@ -229,10 +234,12 @@ export class AudioMixer {
     // Keep the timeline clock still while tempo buffers are prepared. Pausing,
     // seeking or editing invalidates this request before it can schedule nodes.
     this._playing = false;
+    this._preparing = true;
     void this.preparePlayback(this.lastClips, playhead, generation, controller.signal).catch(
       (error) => {
         if (generation !== this.playGeneration) return;
         this._playing = false;
+        this._preparing = false;
         this.stopAll();
         this.playbackController = null;
         controller.abort();
@@ -279,6 +286,7 @@ export class AudioMixer {
     if (generation !== this.playGeneration) return;
     this.startCtxTime = this.ctx.currentTime;
     this._playing = true;
+    this._preparing = false;
 
     for (const { clip, region } of prepared) {
       const ctxOffset = Math.max(0, clip.trackStart - playhead) / rate;
@@ -306,6 +314,7 @@ export class AudioMixer {
     this.startPlayhead = this.currentTime;
     this.stopAll();
     this._playing = false;
+    this._preparing = false;
     this.playbackController?.abort();
     this.playbackController = null;
     this.playbackAssets.clear();

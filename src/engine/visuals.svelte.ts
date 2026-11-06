@@ -3,14 +3,14 @@
  *
  * Replaces the old hash-synthesized clip art with data derived from the actual media:
  *   • audio waveform peaks, computed once per asset from its decoded AudioBuffer;
- *   • a bounded filmstrip of video thumbnails, decoded once per asset from its raw File.
+ *   • a bounded filmstrip of video thumbnails, sampled on demand from its raw File as the visible timeline changes.
  *
  * Both are cached per assetId in reactive maps so every Clip bound to that asset paints
  * the moment the data lands (decode is async). Caches are released alongside the raw
  * Files / audio buffers (see document store) so nothing leaks across project switches.
  *
  * Cost control: thumbnail generation is bounded and adapts to the device — a low-power
- * machine gets a single poster frame instead of a full strip (see `thumbnailCount`).
+ * machine gets a single repeated poster frame instead of a full strip (see `thumbnailCount`).
  */
 import { Input, BlobSource, ALL_FORMATS, VideoSampleSink } from 'mediabunny';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -82,120 +82,308 @@ export function isGenerating(assetId: string): boolean {
   return generating.has(assetId);
 }
 
-// Filmstrip thumbnail height (px). Clips are short; small thumbs keep memory + decode low.
-const THUMB_H = 44;
+// Fixed visual size; zoom changes sampling density rather than stretching frames.
+const THUMB_H = 60;
+const MAX_PER_ASSET = 96;
+const MAX_TOTAL = 512;
+const MAX_DECODERS = 2;
+interface ThumbnailState {
+  id: string;
+  file: File;
+  duration: number;
+  cache: Map<number, Thumb>;
+  pending: Set<number>;
+  overview: Set<number>;
+  windows: Map<string, number[]>;
+  wanted: Set<number>;
+  inFlight: Set<number>;
+  unavailable: Set<number>;
+  canceled: boolean;
+  failed: boolean;
+  queued: boolean;
+  running: boolean;
+  input?: Input;
+  waiters: (() => void)[];
+}
+const states = new Map<string, ThumbnailState>();
+const lru = new Map<string, { state: ThumbnailState; time: number }>();
+const queue: ThumbnailState[] = [];
+const urlReferences = new Map<string, number>();
+const retiredUrls = new Set<string>();
+const aliveUrls = new Set<string>();
+function revokeUrl(url: string) {
+  URL.revokeObjectURL(url);
+  retiredUrls.delete(url);
+  aliveUrls.delete(url);
+}
+export function thumbnailUrlAlive(url: string) {
+  return aliveUrls.has(url);
+}
+/** Keep currently painted images alive if their cache entries are evicted. */
+export function retainThumbnails(urls: string[]) {
+  const unique = [...new Set(urls)].filter((url) => aliveUrls.has(url));
+  for (const url of unique) urlReferences.set(url, (urlReferences.get(url) ?? 0) + 1);
+  return () => {
+    for (const url of unique) {
+      const count = (urlReferences.get(url) ?? 1) - 1;
+      if (count) urlReferences.set(url, count);
+      else {
+        urlReferences.delete(url);
+        if (retiredUrls.has(url)) revokeUrl(url);
+      }
+    }
+  };
+}
+let activeDecoders = 0;
 
-/** Coarse low-power heuristic: few cores or little RAM → poster frame only. */
+/** Preserve the existing poster-only policy on low-power devices. */
 export function isLowPower(): boolean {
   const cores = navigator.hardwareConcurrency ?? 8;
   const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
   return cores <= 4 || mem <= 4;
 }
-
-/** How many thumbnails to decode for a clip of the given source duration. Low-power
- *  devices get exactly one (a stretched poster frame); otherwise ~1 per 2.5 s, capped. */
 export function thumbnailCount(durationSec: number): number {
-  if (isLowPower()) return 1;
-  return Math.max(3, Math.min(12, Math.round(durationSec / 2.5)));
+  return isLowPower() ? 1 : Math.max(3, Math.min(12, Math.round(durationSec / 2.5)));
 }
-
-function revoke(list: Thumb[] | undefined): void {
-  if (!list) return;
-  for (const t of list) {
-    try {
-      URL.revokeObjectURL(t.url);
-    } catch {
-      /* already gone */
+function publish(state: ThumbnailState) {
+  if (!state.canceled)
+    thumbs.set(
+      state.id,
+      [...state.cache.values()].sort((a, b) => a.t - b.t)
+    );
+}
+function removeFrame(state: ThumbnailState, time: number) {
+  const frame = state.cache.get(time);
+  if (frame) {
+    if (urlReferences.has(frame.url)) retiredUrls.add(frame.url);
+    else revokeUrl(frame.url);
+  }
+  state.cache.delete(time);
+  lru.delete(`${state.id}:${time}`);
+}
+function saveFrame(state: ThumbnailState, frame: Thumb) {
+  if (state.cache.has(frame.t)) removeFrame(state, frame.t);
+  state.cache.set(frame.t, frame);
+  lru.set(`${state.id}:${frame.t}`, { state, time: frame.t });
+  while (state.cache.size > MAX_PER_ASSET) removeFrame(state, state.cache.keys().next().value!);
+  while (lru.size > MAX_TOTAL) {
+    const oldest = lru.values().next().value!;
+    removeFrame(oldest.state, oldest.time);
+    publish(oldest.state);
+  }
+}
+function dropState(state: ThumbnailState) {
+  state.canceled = true;
+  state.pending.clear();
+  state.input?.dispose();
+  for (const time of state.cache.keys()) removeFrame(state, time);
+  state.waiters.splice(0).forEach((resolve) => resolve());
+}
+function getState(id: string, file: File, duration: number) {
+  let state = states.get(id);
+  if (state && state.file !== file) {
+    dropState(state);
+    states.delete(id);
+    thumbs.delete(id);
+    state = undefined;
+  }
+  if (!state) {
+    state = {
+      id,
+      file,
+      duration,
+      cache: new Map(),
+      pending: new Set(),
+      overview: new Set(),
+      windows: new Map(),
+      wanted: new Set(),
+      inFlight: new Set(),
+      unavailable: new Set(),
+      canceled: false,
+      failed: false,
+      queued: false,
+      running: false,
+      waiters: []
+    };
+    states.set(id, state);
+  }
+  return state;
+}
+function markUnavailable(state: ThumbnailState, time: number) {
+  state.overview.delete(time);
+  state.unavailable.add(time);
+  while (state.unavailable.size > MAX_PER_ASSET * 4)
+    state.unavailable.delete(state.unavailable.values().next().value!);
+}
+function normalizeTime(state: ThumbnailState, time: number) {
+  return Math.round(Math.max(0, Math.min(state.duration - 0.001, time)) * 1000) / 1000;
+}
+function refreshPending(state: ThumbnailState) {
+  const all = [...state.overview, ...[...state.windows.values()].flat()];
+  state.wanted = new Set([...new Set(all)].slice(-MAX_PER_ASSET));
+  state.pending = new Set(
+    [...state.wanted].filter(
+      (time) => !state.cache.has(time) && !state.unavailable.has(time) && !state.inFlight.has(time)
+    )
+  );
+}
+function requestWindow(state: ThumbnailState, consumer: string, times: number[]) {
+  if (state.failed || state.canceled) return;
+  state.windows.set(
+    consumer,
+    times.map((time) => normalizeTime(state, time))
+  );
+  refreshPending(state);
+  enqueue(state);
+}
+export function cancelThumbnailWindow(assetId: string, consumer: string) {
+  const state = states.get(assetId);
+  if (!state) return;
+  state.windows.delete(consumer);
+  refreshPending(state);
+}
+function enqueue(state: ThumbnailState) {
+  if (state.running || state.queued || state.canceled || !state.pending.size) return;
+  state.queued = true;
+  generating.add(state.id);
+  queue.push(state);
+  pump();
+}
+function pump() {
+  while (activeDecoders < MAX_DECODERS && queue.length) {
+    const state = queue.shift()!;
+    state.queued = false;
+    if (state.canceled) continue;
+    state.running = true;
+    activeDecoders++;
+    void decodeBatch(state).finally(() => {
+      state.running = false;
+      activeDecoders--;
+      if (!state.canceled && state.pending.size && !state.failed) enqueue(state);
+      else {
+        if (states.get(state.id) === state) generating.delete(state.id);
+        state.waiters.splice(0).forEach((resolve) => resolve());
+      }
+      pump();
+    });
+  }
+}
+async function decodeBatch(state: ThumbnailState) {
+  let input: Input | undefined;
+  const times = [...state.pending].slice(-8).sort((a, b) => a - b);
+  if (!times.length) return;
+  times.forEach((time) => {
+    state.pending.delete(time);
+    state.inFlight.add(time);
+  });
+  try {
+    input = new Input({ source: new BlobSource(state.file), formats: ALL_FORMATS });
+    state.input = input;
+    const track = await input.getPrimaryVideoTrack();
+    if (state.canceled) return;
+    if (!track || !(await track.canDecode())) {
+      state.failed = true;
+      state.pending.clear();
+      return;
     }
+    let index = 0;
+    for await (const sample of new VideoSampleSink(track).samplesAtTimestamps(times)) {
+      const time = times[index++];
+      if (state.canceled) {
+        sample?.close();
+        break;
+      }
+      if (!state.wanted.has(time)) {
+        sample?.close();
+        continue;
+      }
+      if (!sample) {
+        state.overview.delete(time);
+        markUnavailable(state, time);
+        continue;
+      }
+      const width = Math.max(2, Math.round((THUMB_H * sample.displayWidth) / sample.displayHeight));
+      const canvas = new OffscreenCanvas(Math.min(240, width), THUMB_H);
+      try {
+        sample.draw(canvas.getContext('2d')!, (canvas.width - width) / 2, 0, width, THUMB_H);
+      } finally {
+        sample.close();
+      }
+      const blob = await canvas
+        .convertToBlob({ type: 'image/webp', quality: 0.65 })
+        .catch(() => canvas.convertToBlob());
+      if (state.canceled || !state.wanted.has(time)) continue;
+      const url = URL.createObjectURL(blob);
+      const image = new Image();
+      image.src = url;
+      try {
+        await image.decode();
+      } catch {
+        URL.revokeObjectURL(url);
+        markUnavailable(state, time);
+        continue;
+      }
+      if (state.canceled || !state.wanted.has(time)) {
+        URL.revokeObjectURL(url);
+        continue;
+      }
+      aliveUrls.add(url);
+      saveFrame(state, { t: time, url });
+      state.overview.delete(time);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  } catch (error) {
+    if (!state.canceled) {
+      state.failed = true;
+      state.pending.clear();
+      console.warn('[visuals] thumbnail decoding failed', state.id, error);
+    }
+  } finally {
+    input?.dispose();
+    if (state.input === input) state.input = undefined;
+    times.forEach((time) => state.inFlight.delete(time));
+    refreshPending(state);
+    publish(state);
   }
 }
 
-/**
- * Decode `count` evenly-spaced frames from a video File and cache them as thumbnails.
- * Runs off the preview pipeline (its own mediabunny Input on the retained File) and
- * yields between frames so it never blocks the UI. Idempotent per asset.
- */
+/** Import-time overview. Subsequent requests extend the same bounded cache. */
 export async function generateThumbnails(
   assetId: string,
   file: File,
-  durationSec: number,
+  duration: number,
   count: number
 ): Promise<void> {
-  if (generating.has(assetId) || count < 1) return;
-  generating.add(assetId);
-  revoke(thumbs.get(assetId)); // drop a stale strip (e.g. on relink of the same slot)
-  thumbs.delete(assetId);
-  const poster = isLowPower();
-  const t0 = performance.now();
-  console.log(
-    `[visuals] thumbnails start · asset ${assetId} · ${count} frame(s)${poster ? ' (low-power: poster only)' : ''} · ${durationSec.toFixed(1)}s`
-  );
-  try {
-    const vt = await new Input({
-      source: new BlobSource(file),
-      formats: ALL_FORMATS
-    }).getPrimaryVideoTrack();
-    if (!vt || !(await vt.canDecode())) {
-      console.warn(`[visuals] thumbnails skipped · asset ${assetId} · no decodable video track`);
-      return;
-    }
-    const sink = new VideoSampleSink(vt);
-
-    // Sample frame centers (skip the very first/last frame, which are often black/fade).
-    const dur = Math.max(0.001, durationSec);
-    const times = Array.from({ length: count }, (_, i) =>
-      Math.max(0, Math.min(dur - 0.001, ((i + 0.5) / count) * dur))
-    );
-
-    const out: Thumb[] = [];
-    let i = 0,
-      decoded = 0;
-    for await (const sample of sink.samplesAtTimestamps(times)) {
-      if (sample) {
-        const tw = Math.max(2, Math.round(THUMB_H * (sample.displayWidth / sample.displayHeight)));
-        const canvas = new OffscreenCanvas(tw, THUMB_H);
-        const c2d = canvas.getContext('2d')!;
-        sample.draw(c2d, 0, 0, tw, THUMB_H);
-        sample.close();
-        // Some browsers reject webp from OffscreenCanvas — fall back to PNG so a single
-        // unsupported format can't silently abort the whole strip.
-        const blob = await canvas
-          .convertToBlob({ type: 'image/webp', quality: 0.6 })
-          .catch(() => canvas.convertToBlob());
-        out.push({ url: URL.createObjectURL(blob), t: times[i] });
-        // Publish incrementally so the strip fills in as frames decode. No revoke here —
-        // every URL in `out` is still live; the stale set was already released above.
-        thumbs.set(assetId, [...out]);
-        console.log(
-          `[visuals] thumbnail ${++decoded}/${count} · asset ${assetId} · t=${times[i].toFixed(2)}s`
-        );
-      }
-      i++;
-      await new Promise<void>((r) => setTimeout(r, 0)); // yield to the UI between frames
-    }
-    console.log(
-      `[visuals] thumbnails done · asset ${assetId} · ${out.length}/${count} frame(s) · ${(performance.now() - t0) | 0} ms`
-    );
-  } catch (err) {
-    console.warn('[visuals] thumbnail generation failed for', assetId, err);
-  } finally {
-    generating.delete(assetId);
-  }
+  if (count < 1 || duration <= 0) return;
+  const state = getState(assetId, file, duration);
+  const times = Array.from({ length: count }, (_, i) => ((i + 0.5) / count) * duration);
+  times.forEach((time) => state.overview.add(normalizeTime(state, time)));
+  refreshPending(state);
+  enqueue(state);
+  if (state.running || state.queued)
+    await new Promise<void>((resolve) => state.waiters.push(resolve));
 }
 
-// ── Cleanup ──────────────────────────────────────────────────────────────────────
-/** Drop cached waveform + thumbnails for the given assets (or all). Mirrors the raw
- *  File / audio-buffer release so visuals don't outlive their media. */
+/** Debounced by visible clips. Never sample the entire zoomed timeline. */
+export function requestThumbnails(
+  assetId: string,
+  file: File,
+  duration: number,
+  times: number[],
+  consumer = 'preview'
+) {
+  if (isLowPower() || duration <= 0 || !times.length) return;
+  requestWindow(getState(assetId, file, duration), consumer, times);
+}
+
 export function releaseVisuals(ids?: Iterable<string>): void {
-  if (ids) {
-    for (const id of ids) {
-      wavePeaks.delete(id);
-      revoke(thumbs.get(id));
-      thumbs.delete(id);
-    }
-  } else {
-    wavePeaks.clear();
-    for (const list of thumbs.values()) revoke(list);
-    thumbs.clear();
+  const targets = ids ? [...ids] : [...new Set([...states.keys(), ...wavePeaks.keys()])];
+  for (const id of targets) {
+    const state = states.get(id);
+    if (state) dropState(state);
+    states.delete(id);
+    generating.delete(id);
+    wavePeaks.delete(id);
+    thumbs.delete(id);
   }
 }

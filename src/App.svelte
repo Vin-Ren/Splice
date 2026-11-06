@@ -35,6 +35,8 @@
     seek,
     getTimelineEnd,
     getLoopRange,
+    getPlaybackBounds,
+    getPreviousNavigationMarker,
     getDuration,
     flash,
     askConfirm,
@@ -42,9 +44,10 @@
     RESOLUTION_HEIGHTS
   } from './state/ui.svelte.js';
   import { APP_VERSION, LAST_VERSION_KEY, isNewerVersion } from './version.js';
+  import { trimToExportRange } from './utils/exportRange.js';
   import { uid, FRAME, detectKind } from './utils/helpers.js';
   import type { Asset, ExportSettings, Marker } from './utils/helpers.js';
-  import { findMarkerNear, nextMarker, prevMarker, nextMarkerColor } from './utils/editing.js';
+  import { findMarkerNear, nextMarker, nextMarkerColor } from './utils/editing.js';
   import { setWorker, engineSend } from './engine/bridge.js';
   import { AudioMixer, type AudioClipDesc } from './engine/AudioMixer.js';
   import { audibleClips } from './engine/audioTimeline.js';
@@ -228,6 +231,7 @@
   onMount(() => {
     let rafId = 0;
     function tick() {
+      ui.playbackPreparing = ui.playing && !ui.scrubbing && !!mixer?.preparing;
       // While scrubbing, the playhead follows the cursor — don't let the audio clock
       // overwrite it (the drag would be erased every frame). Audio resumes on release.
       if (ui.playing && mixer && !ui.scrubbing) {
@@ -317,6 +321,8 @@
     projectLoad.epoch;
     untrack(() => {
       ui.loopMarkerIds = null;
+      ui.markerNavigationAnchorId = null;
+      ui.exportRangeOnly = false;
       if (assets.some((a: Asset) => a.missing && !a.unsupported)) ui.relinkPromptOpen = true;
     });
   });
@@ -554,6 +560,7 @@
   // EXPORT button opens the dialog in its settings step; the user picks options then starts.
   function openExport() {
     if (ui.exportJob?.status === 'running') return;
+    ui.exportRangeOnly = false;
     ui.exportJob = { status: 'setup', pct: 0, etaSec: null };
   }
 
@@ -595,7 +602,7 @@
   }
 
   function buildExportClips(): ExportClip[] {
-    return doc.clips
+    const clips: ExportClip[] = doc.clips
       .filter((c) => !isClipMissing(c))
       .map((c) => {
         const track = doc.tracks.find((t) => t.id === c.trackId);
@@ -616,6 +623,13 @@
           muted: track?.muted ?? false
         };
       });
+    const range = ui.exportRangeOnly ? getLoopRange() : null;
+    return range ? trimToExportRange(clips, range) : clips;
+  }
+
+  function exportDuration() {
+    const range = ui.exportRangeOnly ? getLoopRange() : null;
+    return range ? range.end - range.start : getDuration();
   }
 
   async function refineExportEstimate(
@@ -685,7 +699,19 @@
   async function startExport() {
     if (ui.exportJob?.status === 'running') return;
 
-    if (doc.clips.some((c) => assets.find((a: Asset) => a.id === c.sourceId)?.loading)) {
+    const range = ui.exportRangeOnly ? getLoopRange() : null;
+    if (ui.exportRangeOnly && !range) {
+      ui.exportJob = {
+        status: 'error',
+        pct: 0,
+        etaSec: null,
+        message:
+          'The selected marker range is no longer available. Select a valid range and try again.'
+      };
+      return;
+    }
+    const relevantClips = range ? trimToExportRange(doc.clips, range) : doc.clips;
+    if (relevantClips.some((c) => assets.find((a: Asset) => a.id === c.sourceId)?.loading)) {
       ui.exportJob = {
         status: 'error',
         pct: 0,
@@ -694,20 +720,21 @@
       };
       return;
     }
-
-    const onlineClips = doc.clips.filter((c) => !isClipMissing(c));
+    const onlineClips = relevantClips.filter((c) => !isClipMissing(c));
     if (!onlineClips.length) {
       ui.exportJob = {
         status: 'error',
         pct: 0,
         etaSec: null,
-        message: 'Nothing to export — add online clips to the timeline first.'
+        message: range
+          ? 'No online clips overlap the selected marker range.'
+          : 'Nothing to export — add online clips to the timeline first.'
       };
       return;
     }
 
     const { width, height } = projectDimensions();
-    const totalDuration = getDuration() || 0;
+    const totalDuration = exportDuration() || 0;
     const exportFiles = new Map(fileStore);
 
     const exportClips = buildExportClips();
@@ -720,6 +747,11 @@
     logExport(
       `Export started · ${project.settings.format.toUpperCase()} · ${width}×${height} · ${onlineClips.length} clip(s)`
     );
+
+    if (range)
+      logExport(
+        `Marker range · ${range.start.toFixed(3)}s → ${range.end.toFixed(3)}s · ${totalDuration.toFixed(3)}s duration`
+      );
 
     // Throttle the per-frame progress into the log: one line per ~20% step plus any
     // stage message change, so the log narrates without flooding.
@@ -752,22 +784,7 @@
       // error we catch to fall back silently to the re-encoder.
       if (project.settings.fastConcat) {
         logExport('Trying ⚡ Fast Remux (stream copy, no re-encode)…');
-        const fastClips: FastClip[] = onlineClips.map((c) => {
-          const track = doc.tracks.find((t) => t.id === c.trackId);
-          return {
-            clipId: c.id,
-            assetId: c.sourceId,
-            trackId: c.trackId,
-            trackKind: track?.kind ?? 'video',
-            trackStart: c.trackStart,
-            in: c.in,
-            out: c.out,
-            speed: c.speed,
-            pitchSemitones: c.pitchSemitones ?? 0,
-            gain: c.gain,
-            muted: track?.muted ?? false
-          };
-        });
+        const fastClips: FastClip[] = exportClips.map((c) => ({ ...c, trackId: c.trackId ?? '' }));
         try {
           blob = await fastConcatExport({
             clips: fastClips,
@@ -835,6 +852,7 @@
           .trim()
           .replace(/[^\w.-]+/g, '_')
           .replace(/^[_.]+|_+$/g, '') || 'export';
+      const filename = `${base}${range ? '_range' : ''}.${ext}`;
       let note: string | undefined;
 
       // Asked for MP4 but got WebM → both the native and software H.264 paths failed.
@@ -852,14 +870,14 @@
 
       const url = URL.createObjectURL(blob);
       const sizeMB = (blob.size / 1_000_000).toFixed(1);
-      logExport(`✓ Complete · ${base}.${ext} · ${sizeMB} MB`);
+      logExport(`✓ Complete · ${filename} · ${sizeMB} MB`);
       if (note) logExport(`⚠ ${note}`);
       ui.exportJob = {
         status: 'done',
         pct: 100,
         etaSec: 0,
         url,
-        filename: `${base}.${ext}`,
+        filename,
         note,
         sizeBytes: blob.size
       };
@@ -889,6 +907,7 @@
       setTimeout(() => URL.revokeObjectURL(url), 5_000);
     }
     ui.exportJob = null;
+    ui.exportRangeOnly = false;
   }
 
   function _handleNewProject() {
@@ -910,13 +929,15 @@
   function stepFrame(dir: number) {
     ui.playing = false;
     ui.previewMode = 'timeline';
-    seek(Math.max(0, Math.min(getTimelineEnd() || 0, ui.playhead + dir * FRAME)));
+    const bounds = getPlaybackBounds();
+    seek(Math.max(bounds.start, Math.min(bounds.end, ui.playhead + dir * FRAME)));
   }
 
   function jump(where: 'start' | 'end') {
     ui.playing = false;
     ui.previewMode = 'timeline';
-    seek(where === 'start' ? 0 : getTimelineEnd() || 0);
+    const bounds = getPlaybackBounds();
+    seek(where === 'start' ? bounds.start : bounds.end);
   }
 
   // J/K/L shuttle: K pauses, L plays/faster, J slower (no reverse playback support).
@@ -1041,7 +1062,7 @@
           if (near) dispatch({ type: 'DELETE_MARKER', id: near.id });
         } else if (e.shiftKey && (mod || e.altKey)) {
           e.preventDefault();
-          const prev = prevMarker(doc.markers, ui.playhead);
+          const prev = getPreviousNavigationMarker();
           if (prev) {
             seek(prev.time);
             flash(prev.id);
@@ -1291,7 +1312,7 @@
     onClose={closeExport}
     onRefine={refineExportEstimate}
     dimensions={projectDimensions()}
-    totalDuration={getDuration()}
+    totalDuration={exportDuration()}
     clips={buildExportClips()}
   />
   <ProjectSettings />

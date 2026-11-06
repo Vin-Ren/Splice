@@ -12,7 +12,15 @@ import {
   MARKER_COLORS
 } from './editing.js';
 import { doc, docReducer, dispatch } from '../state/document.svelte.js';
-import { getTimelineEnd, getLoopRange, loopBetweenMarkers, ui } from '../state/ui.svelte.js';
+import {
+  getTimelineEnd,
+  getLoopRange,
+  getPlaybackBounds,
+  getPreviousNavigationMarker,
+  seek,
+  loopBetweenMarkers,
+  ui
+} from '../state/ui.svelte.js';
 import type { Clip, Asset, Marker, Doc } from './helpers.js';
 const c = {
   id: 'c',
@@ -108,11 +116,11 @@ describe('marker editing utilities', () => {
   const sampleMarkers: Marker[] = [
     { id: 'm1', time: 1.0, label: 'Intro', color: 'cyan' },
     { id: 'm2', time: 4.5, label: 'Verse', color: 'yellow' },
-    { id: 'm3', time: 8.0, label: 'Chorus', color: 'red' }
+    { id: 'm3', time: 8.0, label: 'Chorus', color: 'purple' }
   ];
 
   it('exposes defined marker color palette', () => {
-    expect(MARKER_COLORS).toEqual(['cyan', 'yellow', 'green', 'red', 'purple', 'blue']);
+    expect(MARKER_COLORS).toEqual(['cyan', 'yellow', 'green', 'purple', 'blue']);
   });
 
   describe('findMarkerNear', () => {
@@ -144,6 +152,15 @@ describe('marker editing utilities', () => {
   });
 
   describe('prevMarker', () => {
+    it('skips the current marker within playback tolerance and supports precise lookups', () => {
+      expect(prevMarker(sampleMarkers, 8.03)?.id).toBe('m2');
+      expect(prevMarker(sampleMarkers, 8.1)?.id).toBe('m2');
+      expect(prevMarker(sampleMarkers, 8.101)?.id).toBe('m3');
+      expect(prevMarker(sampleMarkers, 1.03)).toBeNull();
+      expect(prevMarker(sampleMarkers, 8.03, 1e-9)?.id).toBe('m3');
+      expect(prevMarker([], 8.03)).toBeNull();
+      expect(prevMarker(sampleMarkers, NaN)).toBeNull();
+    });
     it('finds previous marker behind playhead', () => {
       expect(prevMarker(sampleMarkers, 10.0)?.id).toBe('m3');
       expect(prevMarker(sampleMarkers, 8.0)?.id).toBe('m2');
@@ -221,13 +238,23 @@ describe('document marker actions', () => {
 
   it('automatically distributes colors and reuses deleted colors without changing explicit choices', () => {
     let d = initialDoc;
-    for (let i = 0; i < 7; i++) d = docReducer(d, { type: 'ADD_MARKER', id: `auto-${i}`, time: i });
+    for (let i = 0; i < MARKER_COLORS.length + 1; i++)
+      d = docReducer(d, { type: 'ADD_MARKER', id: `auto-${i}`, time: i });
     expect(d.markers.map((m) => m.color)).toEqual([...MARKER_COLORS, 'cyan']);
     d = docReducer(d, { type: 'DELETE_MARKER', id: 'auto-1' });
     d = docReducer(d, { type: 'ADD_MARKER', id: 'replacement', time: 8 });
     expect(d.markers.find((m) => m.id === 'replacement')?.color).toBe('yellow');
-    d = docReducer(d, { type: 'ADD_MARKER', id: 'explicit', time: 9, color: 'red' });
-    expect(d.markers.find((m) => m.id === 'explicit')?.color).toBe('red');
+    d = docReducer(d, { type: 'ADD_MARKER', id: 'explicit', time: 9, color: 'purple' });
+    expect(d.markers.find((m) => m.id === 'explicit')?.color).toBe('purple');
+  });
+
+  it('migrates legacy red markers to blue without losing timing or labels', () => {
+    const legacy = { id: 'legacy', time: 4, label: 'Note', color: 'red' };
+    const reset = docReducer(initialDoc, {
+      type: 'RESET',
+      doc: { ...initialDoc, markers: [legacy] } as unknown as Doc
+    });
+    expect(reset.markers[0]).toEqual({ ...legacy, color: 'blue' });
   });
 
   it('updates marker label, color, and position with chronological sorting', () => {
@@ -248,13 +275,13 @@ describe('document marker actions', () => {
       type: 'UPDATE_MARKER',
       id: 'm1',
       label: 'New Label',
-      color: 'red',
+      color: 'purple',
       time: 10
     });
 
     expect(d.markers[1].id).toBe('m1');
     expect(d.markers[1].label).toBe('New Label');
-    expect(d.markers[1].color).toBe('red');
+    expect(d.markers[1].color).toBe('purple');
     expect(d.markers[1].time).toBe(10);
     expect(d.markers[0].id).toBe('m2');
   });
@@ -329,10 +356,12 @@ describe('document marker actions', () => {
     expect(ui.playhead).toBe(2);
     expect(ui.loop).toBe(true);
     expect(getLoopRange()).toEqual({ start: 2, end: 8 });
+    expect(getPlaybackBounds()).toEqual({ start: 2, end: 8 });
     dispatch({ type: 'MOVE_MARKER', id: 'a', time: 10 });
     expect(getLoopRange()).toEqual({ start: 8, end: 10 });
     dispatch({ type: 'MOVE_MARKER', id: 'a', time: 8 });
     expect(getLoopRange()).toBeNull();
+    expect(getPlaybackBounds()).toEqual({ start: 0, end: getTimelineEnd() });
     dispatch({ type: 'DELETE_MARKER', id: 'b' });
     expect(getLoopRange()).toBeNull();
     dispatch({ type: 'UNDO' });
@@ -340,6 +369,28 @@ describe('document marker actions', () => {
     expect(getLoopRange()).toEqual({ start: 2, end: 8 });
     ui.loopMarkerIds = null;
     ui.loop = false;
+  });
+
+  it('skips the last marker jump as playback advances, including faster rates', () => {
+    dispatch({ type: 'RESET', doc: initialDoc });
+    for (const time of [0, 5, 10, 20]) dispatch({ type: 'ADD_MARKER', id: `nav-${time}`, time });
+    ui.playing = true;
+    seek(10);
+    ui.playhead = 11.2;
+    expect(getPreviousNavigationMarker()?.time).toBe(5);
+    seek(5);
+    ui.playhead = 6.2;
+    expect(getPreviousNavigationMarker()?.time).toBe(0);
+    ui.playbackRate = 4;
+    seek(10);
+    ui.playhead = 14;
+    expect(getPreviousNavigationMarker()?.time).toBe(5);
+    seek(15);
+    expect(ui.markerNavigationAnchorId).toBeNull();
+    expect(getPreviousNavigationMarker()?.time).toBe(10);
+    ui.playing = false;
+    ui.playbackRate = 1;
+    ui.markerNavigationAnchorId = null;
   });
 
   it('groups marker dragging into one undo step and restores canceled drags', () => {

@@ -2,6 +2,7 @@ import { canSplit, resolveTrim, EDIT_EPS, nextMarkerColor } from '../utils/editi
 import { validProjectData } from '../utils/projectValidation.js';
 import {
   uid,
+  markerColor,
   clipDur,
   clampToGap,
   computePaste,
@@ -368,11 +369,10 @@ export function docReducer(doc: Doc, a: Action): Doc {
       const time = Math.max(0, src?.time ?? a.time ?? a.t ?? a.playhead ?? 0);
       const label = (src?.label ?? a.label ?? a.name ?? '').trim();
       const rawColor = src?.color ?? a.color;
-      const color = (
-        ['cyan', 'yellow', 'green', 'red', 'purple', 'blue'].includes(rawColor as string)
-          ? rawColor!
-          : nextMarkerColor((doc.markers ?? []).filter((m) => m.id !== id))
-      ) as MarkerColor;
+      const color = markerColor(
+        rawColor,
+        nextMarkerColor((doc.markers ?? []).filter((m) => m.id !== id))
+      );
       const marker: Marker = { id, time, label, color };
       const current = (doc.markers ?? []).filter((m) => m.id !== id);
       const next = [...current, marker].sort((x, y) => x.time - y.time);
@@ -386,10 +386,7 @@ export function docReducer(doc: Doc, a: Action): Doc {
         .map((m) => {
           if (m.id !== a.id) return m;
           const rawColor = u?.color ?? a.color;
-          const nextColor =
-            rawColor && ['cyan', 'yellow', 'green', 'red', 'purple', 'blue'].includes(rawColor)
-              ? (rawColor as MarkerColor)
-              : m.color;
+          const nextColor = markerColor(rawColor ?? m.color);
           const nextLabel =
             u?.label !== undefined
               ? u.label.trim()
@@ -430,7 +427,10 @@ export function docReducer(doc: Doc, a: Action): Doc {
     }
     case 'RESET': {
       const incoming = a.doc ?? INITIAL_DOC;
-      return { ...incoming, markers: incoming.markers ?? [] };
+      return {
+        ...incoming,
+        markers: (incoming.markers ?? []).map((m) => ({ ...m, color: markerColor(m.color) }))
+      };
     }
     default:
       return doc;
@@ -505,9 +505,7 @@ function parseProjectBlob(id: string, raw: string | null): LoadedProject | null 
             id: m.id,
             time: Math.max(0, m.time),
             label: typeof m.label === 'string' ? m.label.slice(0, 100) : '',
-            color: (['cyan', 'yellow', 'green', 'red', 'purple', 'blue'].includes(m.color)
-              ? m.color
-              : 'cyan') as MarkerColor
+            color: markerColor(m.color)
           }))
           .sort((x: Marker, y: Marker) => x.time - y.time)
       : [];
