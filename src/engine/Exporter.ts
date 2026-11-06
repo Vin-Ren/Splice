@@ -31,11 +31,18 @@ import { prepareAudioRegion } from './audioRegions.js';
 import { audibleClips } from './audioTimeline.js';
 import { waitForAudio } from './audioAsync.js';
 
-export type Quality = 'high' | 'medium' | 'low';
+import {
+  audioBitrate,
+  loadSourceRates,
+  resolveVideoBitrate,
+  type Quality
+} from './exportBitrate.js';
+export type { Quality } from './exportBitrate.js';
 export type Container = 'mp4' | 'webm';
 
 export interface ExportClip {
   clipId: string;
+  trackId?: string;
   assetId: string;
   kind: 'video' | 'audio' | 'image';
   trackKind: 'video' | 'audio';
@@ -75,20 +82,10 @@ export class ExportCanceled extends Error {
 }
 
 // ── Encoding parameters ─────────────────────────────────────────────────────────
-// Explicit bitrates (a bits-per-pixel budget) instead of mediabunny's QUALITY_*
-// presets, which produced visibly soft, too-small files.
-function videoBitrate(width: number, height: number, fps: number, quality: Quality): number {
-  const bpp = quality === 'high' ? 0.15 : quality === 'medium' ? 0.08 : 0.045;
-  const bps = width * height * Math.max(1, fps) * bpp;
-  return Math.round(Math.min(120_000_000, Math.max(1_000_000, bps)));
-}
-function audioBitrate(quality: Quality): number {
-  return quality === 'high' ? 256_000 : quality === 'medium' ? 160_000 : 96_000;
-}
 // openh264 (CPU) speed preset by quality: faster presets for lower quality trade visual
 // fidelity for a shorter encode — the software MP4 path's main speed lever (0…10).
 function softwareH264Speed(quality: Quality): number {
-  return quality === 'high' ? 4 : quality === 'medium' ? 6 : 9;
+  return quality === 'high' ? 4 : quality === 'low' ? 9 : 6;
 }
 
 // AAC isn't reliably encodable on every browser: some Chrome builds report native AAC
@@ -159,6 +156,7 @@ interface EncodeContext {
   videoClips: ExportClip[];
   src: VideoSources;
   audioBuf: AudioBuffer | null;
+  videoBitrate: number;
 }
 
 /** object-fit: contain rect (letterbox), shared by preview and export. */
@@ -499,7 +497,7 @@ class CanvasEncoder implements Encoder {
 
   async encode(ctx: EncodeContext): Promise<Blob> {
     const { opts, audioBuf } = ctx;
-    const { width, height, frameRate, quality, onProgress, shouldCancel } = opts;
+    const { width, height, quality, onProgress, shouldCancel } = opts;
     const { frameDur, totalFrames } = frameCounts(opts);
     const isMp4 = this.container === 'mp4';
 
@@ -517,7 +515,7 @@ class CanvasEncoder implements Encoder {
     const c2d = canvas.getContext('2d')!;
     const video = new CanvasSource(canvas, {
       codec: videoCodec,
-      bitrate: videoBitrate(width, height, frameRate, quality)
+      bitrate: ctx.videoBitrate
     });
     output.addVideoTrack(video);
 
@@ -528,7 +526,7 @@ class CanvasEncoder implements Encoder {
     if (audio) output.addAudioTrack(audio);
     await output.start();
     console.log(
-      `[Exporter] ${this.label} starting · ${width}×${height} · ${videoCodec}${audio ? '+' + audioCodec : ' (no audio)'} · ${(videoBitrate(width, height, frameRate, quality) / 1e6).toFixed(1)} Mbps · ${totalFrames} frames`
+      `[Exporter] ${this.label} starting · ${width}×${height} · ${videoCodec}${audio ? '+' + audioCodec : ' (no audio)'} · ${(ctx.videoBitrate / 1e6).toFixed(1)} Mbps · ${totalFrames} frames`
     );
 
     const comp = createCompositor(ctx, frameDur, totalFrames);
@@ -590,7 +588,7 @@ class SoftwareMp4Encoder implements Encoder {
       width,
       height,
       frameRate,
-      videoBitrate(width, height, frameRate, quality) / 1000,
+      ctx.videoBitrate / 1000,
       softwareH264Speed(quality)
     );
     console.log(
@@ -707,7 +705,25 @@ export async function exportTimeline(opts: ExportOptions): Promise<Blob> {
     opts.signal
   );
   const src = await prepareVideoSources(videoClips, opts.files);
-  const ctx: EncodeContext = { opts, videoClips, src, audioBuf };
+  const rates =
+    opts.quality === 'source'
+      ? await loadSourceRates(
+          videoClips.filter(
+            (c) => c.trackStart < opts.totalDuration && c.trackStart + (c.out - c.in) / c.speed > 0
+          ),
+          opts.files
+        )
+      : new Map();
+  const resolved = resolveVideoBitrate(
+    opts.width,
+    opts.height,
+    opts.frameRate,
+    opts.quality,
+    videoClips,
+    opts.totalDuration,
+    rates
+  );
+  const ctx: EncodeContext = { opts, videoClips, src, audioBuf, videoBitrate: resolved.bitrate };
 
   const chain = await selectChain(opts);
   const { totalFrames } = frameCounts(opts);

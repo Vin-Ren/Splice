@@ -332,6 +332,7 @@
         <label class="export-field">
           <span class="export-label mono">QUALITY</span>
           <select class="export-select mono" bind:value={project.settings.quality}>
+            <option value="source">Match source bitrate</option>
             <option value="high">High</option>
             <option value="medium">Medium</option>
             <option value="low">Low</option>

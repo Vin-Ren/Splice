@@ -582,6 +582,30 @@
     return { width: w - (w % 2), height: targetH - (targetH % 2) };
   }
 
+  function buildExportClips(): ExportClip[] {
+    return doc.clips
+      .filter((c) => !isClipMissing(c))
+      .map((c) => {
+        const track = doc.tracks.find((t) => t.id === c.trackId);
+        const asset = assets.find((a: Asset) => a.id === c.sourceId);
+        return {
+          clipId: c.id,
+          trackId: c.trackId,
+          assetId: c.sourceId,
+          kind: asset?.kind ?? 'video',
+          trackKind: track?.kind ?? 'video',
+          trackIndex: doc.tracks.findIndex((t) => t.id === c.trackId),
+          trackStart: c.trackStart,
+          in: c.in,
+          out: c.out,
+          speed: c.speed,
+          pitchSemitones: c.pitchSemitones ?? 0,
+          gain: c.gain,
+          muted: track?.muted ?? false
+        };
+      });
+  }
+
   async function startExport() {
     if (ui.exportJob?.status === 'running') return;
 
@@ -610,24 +634,7 @@
     const totalDuration = getDuration() || 0;
     const exportFiles = new Map(fileStore);
 
-    const exportClips: ExportClip[] = onlineClips.map((c) => {
-      const track = doc.tracks.find((t) => t.id === c.trackId);
-      const asset = assets.find((a: Asset) => a.id === c.sourceId);
-      return {
-        clipId: c.id,
-        assetId: c.sourceId,
-        kind: asset?.kind ?? 'video',
-        trackKind: track?.kind ?? 'video',
-        trackIndex: doc.tracks.findIndex((t) => t.id === c.trackId),
-        trackStart: c.trackStart,
-        in: c.in,
-        out: c.out,
-        speed: c.speed,
-        pitchSemitones: c.pitchSemitones ?? 0,
-        gain: c.gain,
-        muted: track?.muted ?? false
-      };
-    });
+    const exportClips = buildExportClips();
 
     exportCancelFlag = false;
     exportController = new AbortController();
@@ -1166,7 +1173,14 @@
   <ShortcutsModal />
   <OnboardingGuide />
   <ConfirmDialog />
-  <ExportDialog onStart={startExport} onCancel={cancelExport} onClose={closeExport} />
+  <ExportDialog
+    onStart={startExport}
+    onCancel={cancelExport}
+    onClose={closeExport}
+    dimensions={projectDimensions()}
+    totalDuration={getDuration()}
+    clips={buildExportClips()}
+  />
   <ProjectSettings />
   <ReportIssue />
   <NewProjectDialog onCreated={afterNewProject} />

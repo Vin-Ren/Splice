@@ -325,7 +325,7 @@ export type ExportResolution = 'source' | '480p' | '720p' | '1080p' | '1440p' | 
 export interface ExportSettings {
   resolution: ExportResolution;
   fps: number;
-  quality: 'high' | 'medium' | 'low';
+  quality: 'source' | 'high' | 'medium' | 'low';
   format: 'auto' | 'mp4' | 'webm';
   // When true, a compatible timeline is exported by stream-copy (no re-encode):
   // faster, lossless, and keeps the source codec (e.g. real H.264 MP4 even when the
@@ -353,7 +353,7 @@ export const RESOLUTION_HEIGHTS: Record<Exclude<ExportResolution, 'source' | 'cu
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   resolution: 'source',
   fps: 30,
-  quality: 'medium',
+  quality: 'source',
   format: 'auto',
   fastConcat: true,
   duration: 0,

@@ -1,6 +1,9 @@
 <script lang="ts">
   import { ui } from '../state/ui.svelte.js';
   import { project } from '../state/document.svelte.js';
+  import { fileStore } from '../engine/mediaStore.js';
+  import { estimateExport, type ExportEstimate } from '../engine/exportEstimate.js';
+  import type { ExportClip } from '../engine/Exporter.js';
   import type { ExportResolution } from '../state/ui.svelte.js';
   import { canEncodeVideo, canEncodeAudio } from 'mediabunny';
 
@@ -22,6 +25,7 @@
 
   function fmtSize(bytes: number | undefined): string {
     if (!bytes) return '';
+    if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
     return bytes >= 1024 * 1024
       ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
       : `${(bytes / 1024).toFixed(0)} KB`;
@@ -30,8 +34,52 @@
   let {
     onStart,
     onCancel,
-    onClose
-  }: { onStart: () => void; onCancel: () => void; onClose: () => void } = $props();
+    onClose,
+    dimensions,
+    totalDuration,
+    clips
+  }: {
+    onStart: () => void;
+    onCancel: () => void;
+    onClose: () => void;
+    dimensions: { width: number; height: number };
+    totalDuration: number;
+    clips: ExportClip[];
+  } = $props();
+
+  let estimate = $state<ExportEstimate | null>(null);
+  let estimating = $state(false);
+  $effect(() => {
+    if (ui.exportJob?.status !== 'setup') return;
+    const settings = { ...project.settings };
+    const size = { ...dimensions };
+    const duration = totalDuration;
+    const plan = clips.map((c) => ({ ...c }));
+    const files = new Map(fileStore);
+    let stale = false;
+    estimate = null;
+    estimating = true;
+    // Debounce edits and ignore results from superseded settings or closed dialogs.
+    const timer = setTimeout(() => {
+      estimateExport(settings, size, plan, duration, files)
+        .then((result) => {
+          if (!stale) {
+            estimate = result;
+            estimating = false;
+          }
+        })
+        .catch(() => {
+          if (!stale) {
+            estimate = null;
+            estimating = false;
+          }
+        });
+    }, 150);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  });
 
   // Keep the log scrolled to the newest line as it grows.
   let logEl: HTMLDivElement | undefined = $state();
@@ -147,6 +195,7 @@
             <label class="export-field">
               <span class="export-label mono">QUALITY</span>
               <select class="export-select mono" bind:value={project.settings.quality}>
+                <option value="source">Match source bitrate</option>
                 <option value="high">High</option>
                 <option value="medium">Medium</option>
                 <option value="low">Low</option>
@@ -173,6 +222,20 @@
               copied without re-encoding — fast, lossless, and keeps the source format (a real MP4
               from MP4 sources, even when this browser can't encode H.264). Anything else re-encodes
               automatically.
+            </div>
+            <div class="export-field" aria-live="polite">
+              <span class="export-label mono">ESTIMATED SIZE</span>
+              <span class="mono"
+                >{estimating
+                  ? 'Calculating…'
+                  : estimate
+                    ? `≈ ${fmtSize(estimate.bytes)}`
+                    : 'Unavailable'}</span
+              >
+            </div>
+            <div class="export-note mono">
+              {estimate?.note ??
+                'Estimate includes video, audio and approximate container overhead.'}
             </div>
             {#if mp4Cap === false}
               <div class="export-cap mono">

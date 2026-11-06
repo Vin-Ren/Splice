@@ -136,58 +136,62 @@ export async function analyzeFastConcat(opts: FastConcatOptions): Promise<Analys
       return { eligible: false, reason: 'some media is offline — re-import to fast-export' };
 
     const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
-    const vt = await input.getPrimaryVideoTrack();
-    if (!vt) return { eligible: false, reason: 'a source has no copyable video track' };
+    try {
+      const vt = await input.getPrimaryVideoTrack();
+      if (!vt) return { eligible: false, reason: 'a source has no copyable video track' };
 
-    const vCodec = await vt.getCodec();
-    if (!vCodec) return { eligible: false, reason: 'unrecognised source video codec' };
-    if (videoCodec === null) videoCodec = vCodec;
-    else if (videoCodec !== vCodec)
-      return { eligible: false, reason: 'clips use different video codecs' };
+      const vCodec = await vt.getCodec();
+      if (!vCodec) return { eligible: false, reason: 'unrecognised source video codec' };
+      if (videoCodec === null) videoCodec = vCodec;
+      else if (videoCodec !== vCodec)
+        return { eligible: false, reason: 'clips use different video codecs' };
 
-    const w = await vt.getDisplayWidth(),
-      h = await vt.getDisplayHeight();
-    if (!dims) dims = { w, h };
-    else if (dims.w !== w || dims.h !== h)
-      return { eligible: false, reason: 'clips have different dimensions' };
+      const w = await vt.getDisplayWidth(),
+        h = await vt.getDisplayHeight();
+      if (!dims) dims = { w, h };
+      else if (dims.w !== w || dims.h !== h)
+        return { eligible: false, reason: 'clips have different dimensions' };
 
-    // Audio must be consistently present (or absent) across all clips.
-    const at = await input.getPrimaryAudioTrack();
-    const aCodec = at ? await at.getCodec() : null;
-    if (audioCodec === undefined) audioCodec = aCodec;
-    else if (audioCodec !== aCodec)
-      return { eligible: false, reason: 'clips have mismatched audio tracks' };
+      // Audio must be consistently present (or absent) across all clips.
+      const at = await input.getPrimaryAudioTrack();
+      const aCodec = at ? await at.getCodec() : null;
+      if (audioCodec === undefined) audioCodec = aCodec;
+      else if (audioCodec !== aCodec)
+        return { eligible: false, reason: 'clips have mismatched audio tracks' };
 
-    if (at) {
-      const sink = new EncodedPacketSink(at);
-      for (const boundary of [c.in, c.out]) {
-        if (boundary <= EPS) continue;
-        const packet = await sink.getPacket(boundary, { metadataOnly: true });
-        if (
-          packet &&
-          packet.timestamp < boundary - EPS &&
-          packet.timestamp + packet.duration > boundary + EPS
-        )
+      if (at) {
+        const sink = new EncodedPacketSink(at);
+        for (const boundary of [c.in, c.out]) {
+          if (boundary <= EPS) continue;
+          const packet = await sink.getPacket(boundary, { metadataOnly: true });
+          if (
+            packet &&
+            packet.timestamp < boundary - EPS &&
+            packet.timestamp + packet.duration > boundary + EPS
+          )
+            return {
+              eligible: false,
+              reason: 'an audio trim falls inside an encoded packet — re-encode for an exact cut'
+            };
+        }
+      }
+
+      // Trimmed in-point must sit on a keyframe (can't start decode mid-GOP on a copy).
+      if (c.in > EPS) {
+        const sink = new EncodedPacketSink(vt);
+        const kp = await sink.getKeyPacket(c.in, { metadataOnly: true });
+        if (!kp || Math.abs(kp.timestamp - c.in) > KEYFRAME_TOL) {
           return {
             eligible: false,
-            reason: 'an audio trim falls inside an encoded packet — re-encode for an exact cut'
+            reason: 'a trim start is not on a keyframe — re-encode for frame-accurate cuts'
           };
+        }
       }
-    }
 
-    // Trimmed in-point must sit on a keyframe (can't start decode mid-GOP on a copy).
-    if (c.in > EPS) {
-      const sink = new EncodedPacketSink(vt);
-      const kp = await sink.getKeyPacket(c.in, { metadataOnly: true });
-      if (!kp || Math.abs(kp.timestamp - c.in) > KEYFRAME_TOL) {
-        return {
-          eligible: false,
-          reason: 'a trim start is not on a keyframe — re-encode for frame-accurate cuts'
-        };
-      }
+      segments.push({ file, trackStart: c.trackStart, in: c.in, out: c.out });
+    } finally {
+      input.dispose();
     }
-
-    segments.push({ file, trackStart: c.trackStart, in: c.in, out: c.out });
   }
 
   // Honour an explicit container choice: stream copy preserves the source codec, so

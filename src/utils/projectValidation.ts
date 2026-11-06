@@ -68,7 +68,10 @@ export function validProjectData(value: unknown): boolean {
       )
     )
       return false;
-    if (s.quality !== undefined && !['high', 'medium', 'low'].includes(s.quality as string))
+    if (
+      s.quality !== undefined &&
+      !['source', 'high', 'medium', 'low'].includes(s.quality as string)
+    )
       return false;
     if (s.format !== undefined && !['auto', 'mp4', 'webm'].includes(s.format as string))
       return false;
