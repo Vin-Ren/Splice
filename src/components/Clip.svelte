@@ -1,7 +1,15 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { resolveCut, resolveTrim } from '../utils/editing.js';
-  import { posterColor, clipDur, snapValue, type Clip, type Asset } from '../utils/helpers.js';
+  import { resolveCut, resolveTrim, findMarkerNear } from '../utils/editing.js';
+  import {
+    posterColor,
+    clipDur,
+    snapValue,
+    formatRuler,
+    type Clip,
+    type Asset,
+    type Marker
+  } from '../utils/helpers.js';
   import { ui, openMenu } from '../state/ui.svelte.js';
   import { doc, dispatch, copySelection, hasClipboard } from '../state/document.svelte.js';
   import { longpress } from '../utils/longpress.js';
@@ -455,6 +463,9 @@
     deletePress = null;
     const here = resolveCut(clip, xToTime(x), ui.playhead, ui.zoom, bypass, doc.markers);
     onSelect(clip.id);
+    const targetTime = Number((here.snapped ? here.value : xToTime(x)).toFixed(3));
+    const near = here.marker ?? findMarkerNear(doc.markers, targetTime, 8 / ui.zoom);
+    const isNearPlayhead = Math.abs(targetTime - ui.playhead) * ui.zoom <= 10;
     openMenu(x, y, [
       {
         label: 'Split here',
@@ -468,6 +479,40 @@
         disabled: !resolveCut(clip, ui.playhead, ui.playhead, ui.zoom).valid,
         onClick: () => onSplit(clip.id, ui.playhead)
       },
+      { divider: true },
+      near
+        ? {
+            label: `Edit marker "${near.label || 'Marker'}"`,
+            hint: 'M',
+            onClick: () => {
+              ui.editingMarkerId = near.id;
+            }
+          }
+        : {
+            label: isNearPlayhead
+              ? `Add marker at playhead (${formatRuler(ui.playhead)})`
+              : `Add marker at cursor (${formatRuler(targetTime)})`,
+            hint: 'M',
+            onClick: () => {
+              const newMarker: Marker = {
+                id: `m${Date.now()}`,
+                time: isNearPlayhead ? Number(ui.playhead.toFixed(3)) : targetTime,
+                label: '',
+                color: 'cyan'
+              };
+              dispatch({ type: 'ADD_MARKER', marker: newMarker });
+            }
+          },
+      ...(near
+        ? [
+            {
+              label: 'Delete marker',
+              hint: 'Alt+M',
+              danger: true,
+              onClick: () => dispatch({ type: 'DELETE_MARKER', id: near.id })
+            }
+          ]
+        : []),
       { label: 'Duplicate', hint: 'D', onClick: () => onDuplicate(clip.id) },
       { divider: true },
       { label: 'Copy', hint: '⌘C', onClick: () => copySelection() },

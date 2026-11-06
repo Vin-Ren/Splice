@@ -388,6 +388,26 @@ try {
   });
   console.log('✓ playhead scrubbing snaps to marker');
 
+  // Right-click playhead grip opens menu to add marker
+  await page.evaluate(async () => {
+    const { dispatch } = await import('/src/state/document.svelte.ts');
+    const { seek } = await import('/src/state/ui.svelte.ts');
+    dispatch({ type: 'CLEAR_MARKERS' });
+    seek(4);
+  });
+  const grip = page.locator('.playhead-grip');
+  await grip.click({ button: 'right' });
+  await page.waitForTimeout(100);
+  const playheadMenuItem = page.locator('.ctx-item', { hasText: 'Add marker at playhead' });
+  await playheadMenuItem.waitFor();
+  await playheadMenuItem.click();
+  markers = await page.evaluate(
+    async () => (await import('/src/state/document.svelte.ts')).doc.markers
+  );
+  assert.equal(markers.length, 1);
+  assert.equal(markers[0].time, 4);
+  console.log('✓ right-clicking playhead cursor grip adds marker at cursor position');
+
   await page.evaluate(async () => {
     (await import('/src/state/ui.svelte.ts')).ui.mobilePanel = 'timeline';
   });

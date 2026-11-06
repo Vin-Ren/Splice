@@ -7,7 +7,7 @@
     snapToMarker
   } from '../utils/editing.js';
   import { onMount, untrack } from 'svelte';
-  import { doc, dispatch, assets, project } from '../state/document.svelte.js';
+  import { doc, dispatch, assets, project, hasClipboard } from '../state/document.svelte.js';
   import {
     ui,
     seek,
@@ -739,21 +739,111 @@
     openTrackMenu(e.clientX, e.clientY, t);
   }
 
-  function openBgMenu(x: number, y: number) {
+  function openPlayheadMenu(x: number, y: number) {
+    const near = findMarkerNear(doc.markers, ui.playhead, 8 / ui.zoom);
     openMenu(x, y, [
+      near
+        ? {
+            label: `Edit marker "${near.label || 'Marker'}"`,
+            hint: 'M',
+            onClick: () => {
+              ui.editingMarkerId = near.id;
+            }
+          }
+        : {
+            label: `Add marker at playhead (${formatRuler(ui.playhead)})`,
+            hint: 'M',
+            onClick: () => addMarkerAtPlayhead()
+          },
+      ...(near
+        ? [
+            {
+              label: 'Delete marker',
+              hint: 'Alt+M',
+              danger: true,
+              onClick: () => dispatch({ type: 'DELETE_MARKER', id: near.id })
+            }
+          ]
+        : []),
+      { divider: true },
       {
-        label: 'Add marker at playhead',
+        label: 'Split selected at playhead',
+        hint: 'S',
+        disabled: !doc.clips.some((c) => c.id === doc.selectedClipId && canSplit(c, ui.playhead)),
+        onClick: () => {
+          if (doc.selectedClipId) {
+            dispatch({ type: 'SPLIT', clipId: doc.selectedClipId, t: ui.playhead });
+          }
+        }
+      },
+      {
+        label: 'Paste at playhead',
+        hint: '⌘V',
+        disabled: !hasClipboard(),
+        onClick: () => dispatch({ type: 'PASTE', playhead: ui.playhead })
+      },
+      ...(doc.markers.length
+        ? [
+            { divider: true },
+            {
+              label: 'Clear all markers',
+              danger: true,
+              onClick: () => dispatch({ type: 'CLEAR_MARKERS' })
+            }
+          ]
+        : [])
+    ]);
+  }
+
+  function openBgMenu(x: number, y: number) {
+    const clickTime = xToTime(x);
+    const snap = snapToMarker(clickTime, doc.markers, ui.zoom, 8);
+    const targetTime = snap.snapped ? snap.value : Number(clickTime.toFixed(3));
+    const near = snap.snapped ? snap.marker : findMarkerNear(doc.markers, targetTime, 8 / ui.zoom);
+    const isNearPlayhead = Math.abs(targetTime - ui.playhead) * ui.zoom <= 10;
+
+    const markerActions = [];
+    if (near) {
+      markerActions.push({
+        label: `Edit marker "${near.label || 'Marker'}"`,
+        hint: 'M',
+        onClick: () => {
+          ui.editingMarkerId = near.id;
+        }
+      });
+      markerActions.push({
+        label: 'Delete marker',
+        hint: 'Alt+M',
+        danger: true,
+        onClick: () => dispatch({ type: 'DELETE_MARKER', id: near.id })
+      });
+    } else {
+      markerActions.push({
+        label: isNearPlayhead
+          ? `Add marker at playhead (${formatRuler(ui.playhead)})`
+          : `Add marker at cursor (${formatRuler(targetTime)})`,
         hint: 'M',
         onClick: () => {
           const newMarker: Marker = {
             id: `m${Date.now()}`,
-            time: Number(ui.playhead.toFixed(3)),
+            time: isNearPlayhead ? Number(ui.playhead.toFixed(3)) : targetTime,
             label: '',
             color: 'cyan'
           };
           dispatch({ type: 'ADD_MARKER', marker: newMarker });
+          flash(newMarker.id);
         }
-      },
+      });
+      if (!isNearPlayhead) {
+        markerActions.push({
+          label: `Add marker at playhead (${formatRuler(ui.playhead)})`,
+          onClick: () => addMarkerAtPlayhead()
+        });
+      }
+    }
+
+    openMenu(x, y, [
+      ...markerActions,
       ...(doc.markers.length
         ? [
             {
@@ -978,21 +1068,45 @@
               e.preventDefault();
               e.stopPropagation();
               const t = xToTime(e.clientX);
+              const near = findMarkerNear(doc.markers, t, 8 / ui.zoom);
+              const isNearPlayhead = Math.abs(t - ui.playhead) * ui.zoom <= 8;
               openMenu(e.clientX, e.clientY, [
-                {
-                  label: `Add marker at ${formatRuler(t)}`,
-                  hint: 'M',
-                  onClick: () => {
-                    const newMarker: Marker = {
-                      id: `m${Date.now()}`,
-                      time: Number(t.toFixed(3)),
-                      label: '',
-                      color: 'cyan'
-                    };
-                    dispatch({ type: 'ADD_MARKER', marker: newMarker });
-                    flash(newMarker.id);
-                  }
-                },
+                near
+                  ? {
+                      label: `Edit marker "${near.label || 'Marker'}"`,
+                      hint: 'M',
+                      onClick: () => {
+                        ui.editingMarkerId = near.id;
+                      }
+                    }
+                  : {
+                      label: isNearPlayhead
+                        ? `Add marker at playhead (${formatRuler(ui.playhead)})`
+                        : `Add marker at ${formatRuler(t)}`,
+                      hint: 'M',
+                      onClick: () => {
+                        const newMarker: Marker = {
+                          id: `m${Date.now()}`,
+                          time: isNearPlayhead
+                            ? Number(ui.playhead.toFixed(3))
+                            : Number(t.toFixed(3)),
+                          label: '',
+                          color: 'cyan'
+                        };
+                        dispatch({ type: 'ADD_MARKER', marker: newMarker });
+                        flash(newMarker.id);
+                      }
+                    },
+                ...(near
+                  ? [
+                      {
+                        label: 'Delete marker',
+                        hint: 'Alt+M',
+                        danger: true,
+                        onClick: () => dispatch({ type: 'DELETE_MARKER', id: near.id })
+                      }
+                    ]
+                  : []),
                 ...(doc.markers.length
                   ? [
                       {
@@ -1194,10 +1308,19 @@
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class="playhead-grip"
+            data-tip="Playhead cursor · right-click to add marker or edit"
             onpointerdown={(e) => {
-              e.stopPropagation();
-              startSeek(e);
+              if (e.button === 0) {
+                e.stopPropagation();
+                startSeek(e);
+              }
             }}
+            oncontextmenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              openPlayheadMenu(e.clientX, e.clientY);
+            }}
+            use:longpress={(x, y) => openPlayheadMenu(x, y)}
           ></div>
           <div class="playhead-line"></div>
         </div>
