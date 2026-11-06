@@ -39,6 +39,15 @@ export interface Clip {
   missing?: boolean;
 }
 
+export type MarkerColor = 'cyan' | 'yellow' | 'green' | 'red' | 'purple' | 'blue';
+
+export interface Marker {
+  id: string;
+  time: number;
+  label: string;
+  color: MarkerColor;
+}
+
 export interface Doc {
   clips: Clip[];
   tracks: Track[];
@@ -48,6 +57,7 @@ export interface Doc {
   // Full multi-selection set (includes the primary). Lets the timeline select and
   // drag several clips at once, across tracks.
   selectedClipIds: string[];
+  markers: Marker[];
 }
 
 export interface Interval {

@@ -1,6 +1,19 @@
 import { describe, it, expect } from 'vitest';
-import { canSplit, resolveCut, resolveTrim, fitZoom, rulerInterval } from './editing.js';
-import type { Clip, Asset } from './helpers.js';
+import {
+  canSplit,
+  resolveCut,
+  resolveTrim,
+  fitZoom,
+  rulerInterval,
+  findMarkerNear,
+  nextMarker,
+  prevMarker,
+  snapToMarker,
+  MARKER_COLORS
+} from './editing.js';
+import { docReducer, dispatch } from '../state/document.svelte.js';
+import { getTimelineEnd } from '../state/ui.svelte.js';
+import type { Clip, Asset, Marker, Doc } from './helpers.js';
 const c = {
   id: 'c',
   sourceId: 'a',
@@ -58,4 +71,211 @@ describe('editing rules', () => {
 it('keeps ruler spacing readable at extreme zoom levels', () => {
   for (const zoom of [0.00001, 0.001, 0.01, 1, 40, 320])
     expect(rulerInterval(zoom) * zoom).toBeGreaterThanOrEqual(84 - 1e-8);
+});
+
+describe('marker editing utilities', () => {
+  const sampleMarkers: Marker[] = [
+    { id: 'm1', time: 1.0, label: 'Intro', color: 'cyan' },
+    { id: 'm2', time: 4.5, label: 'Verse', color: 'yellow' },
+    { id: 'm3', time: 8.0, label: 'Chorus', color: 'red' }
+  ];
+
+  it('exposes defined marker color palette', () => {
+    expect(MARKER_COLORS).toEqual(['cyan', 'yellow', 'green', 'red', 'purple', 'blue']);
+  });
+
+  describe('findMarkerNear', () => {
+    it('finds marker within tolerance', () => {
+      expect(findMarkerNear(sampleMarkers, 1.05, 0.1)?.id).toBe('m1');
+      expect(findMarkerNear(sampleMarkers, 4.48, 0.05)?.id).toBe('m2');
+      expect(findMarkerNear(sampleMarkers, 4.4, 0.05)).toBeNull();
+    });
+
+    it('returns null on empty list or non-finite time', () => {
+      expect(findMarkerNear([], 1.0)).toBeNull();
+      expect(findMarkerNear(sampleMarkers, NaN)).toBeNull();
+    });
+  });
+
+  describe('nextMarker', () => {
+    it('finds next marker ahead of playhead', () => {
+      expect(nextMarker(sampleMarkers, 0)?.id).toBe('m1');
+      expect(nextMarker(sampleMarkers, 1.0)?.id).toBe('m2');
+      expect(nextMarker(sampleMarkers, 5.0)?.id).toBe('m3');
+      expect(nextMarker(sampleMarkers, 8.0)).toBeNull();
+      expect(nextMarker(sampleMarkers, 10.0)).toBeNull();
+    });
+
+    it('handles unsorted input correctly', () => {
+      const unsorted = [sampleMarkers[2], sampleMarkers[0], sampleMarkers[1]];
+      expect(nextMarker(unsorted, 2.0)?.id).toBe('m2');
+    });
+  });
+
+  describe('prevMarker', () => {
+    it('finds previous marker behind playhead', () => {
+      expect(prevMarker(sampleMarkers, 10.0)?.id).toBe('m3');
+      expect(prevMarker(sampleMarkers, 8.0)?.id).toBe('m2');
+      expect(prevMarker(sampleMarkers, 4.0)?.id).toBe('m1');
+      expect(prevMarker(sampleMarkers, 1.0)).toBeNull();
+      expect(prevMarker(sampleMarkers, 0.5)).toBeNull();
+    });
+  });
+
+  describe('snapToMarker', () => {
+    it('snaps within pixel threshold and respects zoom', () => {
+      // at zoom = 20, 10px threshold = 0.5 seconds
+      const res1 = snapToMarker(4.3, sampleMarkers, 20, 10);
+      expect(res1.snapped).toBe(true);
+      expect(res1.value).toBe(4.5);
+      expect(res1.marker?.id).toBe('m2');
+
+      // at zoom = 20, distance 0.7s > 0.5s threshold
+      const res2 = snapToMarker(3.8, sampleMarkers, 20, 10);
+      expect(res2.snapped).toBe(false);
+      expect(res2.value).toBe(3.8);
+
+      // bypass disables snapping
+      const resBypass = snapToMarker(4.3, sampleMarkers, 20, 10, true);
+      expect(resBypass.snapped).toBe(false);
+      expect(resBypass.value).toBe(4.3);
+    });
+  });
+});
+
+describe('document marker actions', () => {
+  const initialDoc: Doc = {
+    clips: [],
+    tracks: [{ id: 't1', name: 'Track 1', kind: 'video', muted: false }],
+    selectedClipId: null,
+    selectedClipIds: [],
+    markers: []
+  };
+
+  it('adds markers, sorts chronologically, and defaults color', () => {
+    let d = docReducer(initialDoc, {
+      type: 'ADD_MARKER',
+      id: 'm-mid',
+      time: 5,
+      label: 'Middle'
+    });
+    expect(d.markers).toHaveLength(1);
+    expect(d.markers[0]).toEqual({
+      id: 'm-mid',
+      time: 5,
+      label: 'Middle',
+      color: 'cyan'
+    });
+
+    // Add earlier marker
+    d = docReducer(d, {
+      type: 'ADD_MARKER',
+      id: 'm-early',
+      time: 1,
+      label: 'Early',
+      color: 'yellow'
+    });
+    expect(d.markers.map((m) => m.id)).toEqual(['m-early', 'm-mid']);
+
+    // Clamps negative time to 0
+    d = docReducer(d, {
+      type: 'ADD_MARKER',
+      id: 'm-zero',
+      time: -3,
+      label: 'Zero'
+    });
+    expect(d.markers[0].time).toBe(0);
+    expect(d.markers[0].id).toBe('m-zero');
+  });
+
+  it('updates marker label, color, and position with chronological sorting', () => {
+    let d = docReducer(initialDoc, {
+      type: 'ADD_MARKER',
+      id: 'm1',
+      time: 2,
+      label: 'Old'
+    });
+    d = docReducer(d, {
+      type: 'ADD_MARKER',
+      id: 'm2',
+      time: 6,
+      label: 'Second'
+    });
+
+    d = docReducer(d, {
+      type: 'UPDATE_MARKER',
+      id: 'm1',
+      label: 'New Label',
+      color: 'red',
+      time: 10
+    });
+
+    expect(d.markers[1].id).toBe('m1');
+    expect(d.markers[1].label).toBe('New Label');
+    expect(d.markers[1].color).toBe('red');
+    expect(d.markers[1].time).toBe(10);
+    expect(d.markers[0].id).toBe('m2');
+  });
+
+  it('moves marker position interactively', () => {
+    let d = docReducer(initialDoc, {
+      type: 'ADD_MARKER',
+      id: 'm1',
+      time: 3
+    });
+    d = docReducer(d, {
+      type: 'MOVE_MARKER',
+      id: 'm1',
+      time: 7.5
+    });
+    expect(d.markers[0].time).toBe(7.5);
+
+    // Negative moves clamped to 0
+    d = docReducer(d, {
+      type: 'MOVE_MARKER',
+      id: 'm1',
+      time: -4
+    });
+    expect(d.markers[0].time).toBe(0);
+  });
+
+  it('deletes marker by id and clears all markers', () => {
+    let d = docReducer(initialDoc, { type: 'ADD_MARKER', id: 'm1', time: 1 });
+    d = docReducer(d, { type: 'ADD_MARKER', id: 'm2', time: 2 });
+    expect(d.markers).toHaveLength(2);
+
+    d = docReducer(d, { type: 'DELETE_MARKER', id: 'm1' });
+    expect(d.markers).toHaveLength(1);
+    expect(d.markers[0].id).toBe('m2');
+
+    d = docReducer(d, { type: 'CLEAR_MARKERS' });
+    expect(d.markers).toEqual([]);
+  });
+
+  it('preserves or initializes markers on RESET', () => {
+    const d1 = docReducer(initialDoc, {
+      type: 'RESET',
+      doc: {
+        ...initialDoc,
+        markers: [{ id: 'm1', time: 3, label: 'Saved', color: 'green' }]
+      }
+    });
+    expect(d1.markers).toHaveLength(1);
+    expect(d1.markers[0].label).toBe('Saved');
+
+    // RESET without markers field defaults to empty array
+    const legacyDoc: Partial<Doc> = { ...initialDoc };
+    delete legacyDoc.markers;
+    const d2 = docReducer(initialDoc, { type: 'RESET', doc: legacyDoc as Doc });
+    expect(d2.markers).toEqual([]);
+  });
+
+  it('extends getTimelineEnd when markers exist beyond clip content', () => {
+    dispatch({ type: 'RESET', doc: initialDoc });
+    const before = getTimelineEnd();
+    dispatch({ type: 'ADD_MARKER', id: 'm-far', time: 75, label: 'End Marker' });
+    expect(getTimelineEnd()).toBeGreaterThanOrEqual(75);
+    dispatch({ type: 'DELETE_MARKER', id: 'm-far' });
+    expect(getTimelineEnd()).toBe(before);
+  });
 });

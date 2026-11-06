@@ -58,6 +58,22 @@ export function validProjectData(value: unknown): boolean {
       assetIds.add(a.id);
     }
   }
+  if (value.markers != null) {
+    if (!Array.isArray(value.markers)) return false;
+    const markerIds = new Set<string>();
+    for (const m of value.markers) {
+      if (
+        !record(m) ||
+        !id(m.id) ||
+        markerIds.has(m.id) ||
+        !nonnegative(m.time) ||
+        (m.label !== undefined && typeof m.label !== 'string') ||
+        (m.color !== undefined && typeof m.color !== 'string')
+      )
+        return false;
+      markerIds.add(m.id);
+    }
+  }
   if (value.settings != null) {
     const s = value.settings;
     if (!record(s)) return false;

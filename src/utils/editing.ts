@@ -1,6 +1,21 @@
-import { clipDur, clipInterval, type Clip, type Asset } from './helpers.js';
+import {
+  clipDur,
+  clipInterval,
+  type Clip,
+  type Asset,
+  type Marker,
+  type MarkerColor
+} from './helpers.js';
 export const MIN_CLIP_DURATION = 0.1;
 export const EDIT_EPS = 1e-9;
+export const MARKER_COLORS: readonly MarkerColor[] = [
+  'cyan',
+  'yellow',
+  'green',
+  'red',
+  'purple',
+  'blue'
+] as const;
 export function canSplit(c: Clip, time: number) {
   const offset = time - c.trackStart;
   return (
@@ -82,4 +97,85 @@ export function rulerInterval(zoom: number) {
   for (const step of steps) if (step >= target) return step;
   const base = 10 ** Math.floor(Math.log10(target));
   return [1, 2, 5, 10].map((n) => n * base).find((n) => n >= target) ?? base * 10;
+}
+
+/**
+ * Finds a marker within `tolerance` seconds of `time`.
+ * Useful for checking if the playhead is currently positioned on/near a marker.
+ */
+export function findMarkerNear(markers: Marker[], time: number, tolerance = 0.1): Marker | null {
+  if (!markers || !markers.length || !Number.isFinite(time)) return null;
+  let closest: Marker | null = null;
+  let minDiff = tolerance;
+  for (const m of markers) {
+    const diff = Math.abs(m.time - time);
+    if (diff <= minDiff) {
+      minDiff = diff;
+      closest = m;
+    }
+  }
+  return closest;
+}
+
+/**
+ * Finds the nearest marker positioned strictly after `time`.
+ * Used for Shift+M ("Go to Next Marker").
+ */
+export function nextMarker(markers: Marker[], time: number, epsilon = EDIT_EPS): Marker | null {
+  if (!markers || !markers.length || !Number.isFinite(time)) return null;
+  let candidate: Marker | null = null;
+  for (const m of markers) {
+    if (m.time > time + epsilon) {
+      if (!candidate || m.time < candidate.time) {
+        candidate = m;
+      }
+    }
+  }
+  return candidate;
+}
+
+/**
+ * Finds the nearest marker positioned strictly before `time`.
+ * Used for Cmd/Ctrl+Shift+M ("Go to Previous Marker").
+ */
+export function prevMarker(markers: Marker[], time: number, epsilon = EDIT_EPS): Marker | null {
+  if (!markers || !markers.length || !Number.isFinite(time)) return null;
+  let candidate: Marker | null = null;
+  for (const m of markers) {
+    if (m.time < time - epsilon) {
+      if (!candidate || m.time > candidate.time) {
+        candidate = m;
+      }
+    }
+  }
+  return candidate;
+}
+
+/**
+ * Snaps a target time to the nearest marker within pixel threshold.
+ */
+export function snapToMarker(
+  time: number,
+  markers: Marker[],
+  zoom: number,
+  thresholdPx = 10,
+  bypass = false
+): { value: number; snapped: boolean; marker: Marker | null } {
+  if (bypass || !markers || !markers.length || !Number.isFinite(time) || zoom <= 0) {
+    return { value: time, snapped: false, marker: null };
+  }
+  const maxSec = thresholdPx / zoom;
+  let closest: Marker | null = null;
+  let minDiff = maxSec;
+  for (const m of markers) {
+    const diff = Math.abs(m.time - time);
+    if (diff <= minDiff) {
+      minDiff = diff;
+      closest = m;
+    }
+  }
+  if (closest) {
+    return { value: closest.time, snapped: true, marker: closest };
+  }
+  return { value: time, snapped: false, marker: null };
 }

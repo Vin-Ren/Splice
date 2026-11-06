@@ -28,7 +28,8 @@ const emptyDoc = (clips: Clip[] = [], trackIds = ['t1']): Doc => ({
   clips,
   tracks: trackIds.map((id) => makeTrack(id)),
   selectedClipId: null,
-  selectedClipIds: []
+  selectedClipIds: [],
+  markers: []
 });
 
 describe('computePaste', () => {
@@ -69,7 +70,8 @@ describe('computePaste', () => {
       clips: [],
       tracks: [makeTrack('audio-only', 'audio')],
       selectedClipId: null,
-      selectedClipIds: []
+      selectedClipIds: [],
+      markers: []
     };
     const result = computePaste([entry(clip, 'video')], 0, doc);
     expect(result).toEqual([]);

@@ -1,5 +1,5 @@
 import { fitZoom } from '../utils/editing.js';
-import { clipDur, type Asset, type Clip } from '../utils/helpers.js';
+import { clipDur, type Asset, type Clip, type Marker } from '../utils/helpers.js';
 import { doc, assets, project, setValidEditHandler } from './document.svelte.js';
 import { APP_VERSION } from '../version.js';
 
@@ -46,12 +46,14 @@ const ZMIN = 2;
 const ZMAX = 320;
 
 function loadTheme(): 'system' | 'light' | 'dark' {
+  if (typeof localStorage === 'undefined') return 'system';
   const v = localStorage.getItem('splice_theme');
   if (v === 'dark' || v === 'light' || v === 'system') return v;
   return 'system';
 }
 
 function applyTheme(t: string) {
+  if (typeof document === 'undefined') return;
   if (t === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
   else if (t === 'light') document.documentElement.setAttribute('data-theme', 'light');
   else document.documentElement.removeAttribute('data-theme');
@@ -87,8 +89,8 @@ export const ui = $state({
   menu: null as MenuState | null,
   flashId: null as string | null,
   shortcutsOpen: false,
-  welcomeDone: !!localStorage.getItem('splice_welcome'),
-  onboardingVisible: !localStorage.getItem('splice_onboard'),
+  welcomeDone: typeof localStorage !== 'undefined' && !!localStorage.getItem('splice_welcome'),
+  onboardingVisible: typeof localStorage === 'undefined' || !localStorage.getItem('splice_onboard'),
   theme: loadTheme() as 'system' | 'light' | 'dark',
   // resizable layout
   timelineHVh: 38,
@@ -168,10 +170,13 @@ export function getDuration(): number {
   return project.settings.duration > 0 ? project.settings.duration : getTotal();
 }
 
-// Visible/navigable timeline extent: never shorter than the clips, so a sequence length
-// set below the content still shows (and lets you reach) the overhanging clips.
+// Visible/navigable timeline extent: never shorter than the clips or markers, so a sequence length
+// set below the content still shows (and lets you reach) the overhanging clips and markers.
 export function getTimelineEnd(): number {
-  return Math.max(getDuration(), getTotal());
+  const markerMax = doc.markers?.length
+    ? doc.markers.reduce((m: number, x: Marker) => Math.max(m, x.time), 0)
+    : 0;
+  return Math.max(getDuration(), getTotal(), markerMax);
 }
 
 export function getFitZoom(): number {

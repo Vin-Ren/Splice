@@ -4,7 +4,7 @@
 // time a user loads a version newer than the one they last saw (tracked in
 // localStorage under LAST_VERSION_KEY), then records the new version.
 
-export const APP_VERSION = '0.1.3';
+export const APP_VERSION = '0.1.4';
 
 // localStorage key holding the last version the user has been shown the changelog for.
 export const LAST_VERSION_KEY = 'splice_last_version';
@@ -19,6 +19,21 @@ export interface ChangelogEntry {
 // Most recent first — the dialog renders them in this order. Add a new entry (and bump
 // APP_VERSION) on each release; the changelog pops up for users on an older version.
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.1.4',
+    date: '2026-11-06',
+    title: 'Audio pitch control, delete tool, smart export sizing & timeline markers',
+    changes: [
+      'Audio speed & independent pitch control: Integrated high-quality time-stretching in a dedicated worker, letting you change clip speed with pitch correction or adjust pitch from -12 to +12 semitones.',
+      'Dedicated Delete tool: Added a toolbar DELETE cursor tool with gap-preserving gestures (Shift-click or Alt/Shift+Del keeps the gap, plain click ripple-deletes) and touch release safeguards.',
+      'Cancelable trim & blade cut polish: Press Escape during an active trim to cancel and restore original clip geometry without polluting undo history, with playhead-snapped blade cutting.',
+      'Fixed ripple insertion: Oversized clip drops, drags, and clipboard pastes now shift downstream clips cleanly without drift or shift accumulation.',
+      'Playback & project stability: Added project JSON schema validation to guard against corrupt .splice files, and eliminated audio/video desync and lockups during rapid seeks.',
+      'Smarter export size estimation: Instant upfront size estimation on dialog open, source audio bitrate matching, and 5-window sample encoding for accurate predictions on real footage.',
+      'Timeline marker foundation: Added sequence marker state with full undo/redo, project file persistence, Shift+M next marker navigation, screen-space snapping, and dynamic timeline extent expansion.',
+      'Resilient environment loading: Guarded theme and UI storage access so tests, SSR, and headless runners execute cleanly without window/localStorage errors.'
+    ]
+  },
   {
     version: '0.1.3',
     date: '2026-06-16',

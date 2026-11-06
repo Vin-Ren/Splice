@@ -57,4 +57,48 @@ describe('project file validation', () => {
   ])('rejects malformed structures and render settings %#', (value) => {
     expect(validProjectData(value)).toBe(false);
   });
+
+  describe('marker validation', () => {
+    it('accepts projects with valid markers or omitted markers', () => {
+      const p: Record<string, unknown> = project();
+      p.markers = [
+        { id: 'm1', time: 0, label: 'Start', color: 'cyan' },
+        { id: 'm2', time: 3.5, label: 'Drop', color: 'yellow' },
+        { id: 'm3', time: 10 }
+      ];
+      expect(validProjectData(p)).toBe(true);
+      p.markers = [];
+      expect(validProjectData(p)).toBe(true);
+      delete p.markers;
+      expect(validProjectData(p)).toBe(true);
+    });
+
+    it('rejects duplicate marker IDs', () => {
+      const p: Record<string, unknown> = project();
+      p.markers = [
+        { id: 'm1', time: 1 },
+        { id: 'm1', time: 2 }
+      ];
+      expect(validProjectData(p)).toBe(false);
+    });
+
+    it.each([
+      'not-an-array',
+      {},
+      123,
+      [null],
+      [{ id: '', time: 1 }],
+      [{ id: 123, time: 1 }],
+      [{ id: 'm1', time: -1 }],
+      [{ id: 'm1', time: Infinity }],
+      [{ id: 'm1', time: NaN }],
+      [{ id: 'm1', time: '1' }],
+      [{ id: 'm1', time: 1, label: 123 }],
+      [{ id: 'm1', time: 1, color: {} }]
+    ])('rejects invalid markers %#', (invalidMarkers) => {
+      const p: Record<string, unknown> = project();
+      p.markers = invalidMarkers;
+      expect(validProjectData(p)).toBe(false);
+    });
+  });
 });

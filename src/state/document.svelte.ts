@@ -12,13 +12,15 @@ import {
   type Clip,
   type Track,
   type Asset,
+  type Marker,
+  type MarkerColor,
   type ExportSettings,
   type PasteEntry
 } from '../utils/helpers.js';
 import { fileStore, bufferReleaser } from '../engine/mediaStore.js';
 import { releaseVisuals } from '../engine/visuals.svelte.js';
 
-export type { Doc, Clip, Track, Asset };
+export type { Doc, Clip, Track, Asset, Marker, MarkerColor };
 
 // ── Clipboard (module-level — not in undo history, survives doc changes) ──────
 let clipboard: PasteEntry[] = [];
@@ -73,10 +75,20 @@ export const INITIAL_DOC: Doc = {
   clips: [],
   tracks: [],
   selectedClipId: null,
-  selectedClipIds: []
+  selectedClipIds: [],
+  markers: []
 };
 
-const NON_HISTORY = new Set(['SELECT', 'MOVE', 'MOVE_MANY', 'SPEED', 'GAIN', 'PITCH', 'TRIM']);
+const NON_HISTORY = new Set([
+  'SELECT',
+  'MOVE',
+  'MOVE_MANY',
+  'SPEED',
+  'GAIN',
+  'PITCH',
+  'TRIM',
+  'MOVE_MARKER'
+]);
 
 // Convenience: build the selection fields from a single primary id (or none).
 function selOne(id: string | null): { selectedClipId: string | null; selectedClipIds: string[] } {
@@ -105,9 +117,12 @@ export interface Action {
   name?: string;
   dir?: 'up' | 'down';
   doc?: Doc;
+  time?: number;
+  label?: string;
+  color?: MarkerColor;
 }
 
-function docReducer(doc: Doc, a: Action): Doc {
+export function docReducer(doc: Doc, a: Action): Doc {
   const { clips, tracks } = doc;
   switch (a.type) {
     case 'SELECT': {
@@ -345,10 +360,60 @@ function docReducer(doc: Doc, a: Action): Doc {
     }
     case 'TOGGLE_MUTE':
       return { ...doc, tracks: tracks.map((t) => (t.id === a.id ? { ...t, muted: !t.muted } : t)) };
-    case 'RENAME_TRACK':
-      return { ...doc, tracks: tracks.map((t) => (t.id === a.id ? { ...t, name: a.name! } : t)) };
-    case 'RESET':
-      return a.doc ?? INITIAL_DOC;
+    case 'ADD_MARKER': {
+      const id = a.id || uid('m');
+      const time = Math.max(0, a.time ?? a.t ?? a.playhead ?? 0);
+      const label = (a.label ?? a.name ?? '').trim();
+      const color = (
+        ['cyan', 'yellow', 'green', 'red', 'purple', 'blue'].includes(a.color as string)
+          ? a.color!
+          : 'cyan'
+      ) as MarkerColor;
+      const marker: Marker = { id, time, label, color };
+      const current = (doc.markers ?? []).filter((m) => m.id !== id);
+      const next = [...current, marker].sort((x, y) => x.time - y.time);
+      return { ...doc, markers: next };
+    }
+    case 'UPDATE_MARKER': {
+      const current = doc.markers ?? [];
+      if (!a.id) return doc;
+      const next = current
+        .map((m) => {
+          if (m.id !== a.id) return m;
+          const nextColor =
+            a.color && ['cyan', 'yellow', 'green', 'red', 'purple', 'blue'].includes(a.color)
+              ? a.color
+              : m.color;
+          return {
+            ...m,
+            label: a.label !== undefined ? a.label.trim() : m.label,
+            color: nextColor,
+            time: a.time !== undefined ? Math.max(0, a.time) : m.time
+          };
+        })
+        .sort((x, y) => x.time - y.time);
+      return { ...doc, markers: next };
+    }
+    case 'DELETE_MARKER': {
+      const current = doc.markers ?? [];
+      if (!a.id) return doc;
+      return { ...doc, markers: current.filter((m) => m.id !== a.id) };
+    }
+    case 'CLEAR_MARKERS':
+      return { ...doc, markers: [] };
+    case 'MOVE_MARKER': {
+      const current = doc.markers ?? [];
+      if (!a.id) return doc;
+      const time = Math.max(0, a.time ?? a.t ?? 0);
+      const next = current
+        .map((m) => (m.id === a.id ? { ...m, time } : m))
+        .sort((x, y) => x.time - y.time);
+      return { ...doc, markers: next };
+    }
+    case 'RESET': {
+      const incoming = a.doc ?? INITIAL_DOC;
+      return { ...incoming, markers: incoming.markers ?? [] };
+    }
     default:
       return doc;
   }
@@ -416,6 +481,18 @@ function parseProjectBlob(id: string, raw: string | null): LoadedProject | null 
           loading: false
         }))
       : [];
+    const markers: Marker[] = Array.isArray(parsed.markers)
+      ? parsed.markers
+          .map((m: Marker): Marker => ({
+            id: m.id,
+            time: Math.max(0, m.time),
+            label: typeof m.label === 'string' ? m.label.slice(0, 100) : '',
+            color: (['cyan', 'yellow', 'green', 'red', 'purple', 'blue'].includes(m.color)
+              ? m.color
+              : 'cyan') as MarkerColor
+          }))
+          .sort((x: Marker, y: Marker) => x.time - y.time)
+      : [];
     return {
       id,
       name: typeof parsed.name === 'string' && parsed.name ? parsed.name : DEFAULT_PROJECT_NAME,
@@ -426,7 +503,8 @@ function parseProjectBlob(id: string, raw: string | null): LoadedProject | null 
         selectedClipId: clipIds.has(selectedClipId)
           ? selectedClipId
           : (selectedClipIds.at(-1) ?? null),
-        selectedClipIds
+        selectedClipIds,
+        markers
       },
       assets: restoredAssets
     };
@@ -540,6 +618,7 @@ function persistNow() {
         tracks: p.tracks,
         selectedClipId: p.selectedClipId,
         selectedClipIds: p.selectedClipIds,
+        markers: p.markers ?? [],
         assets: manifest
       })
     );
@@ -682,6 +761,8 @@ export function exportProjectJSON(): string {
       clips: p.clips,
       tracks: p.tracks,
       selectedClipId: p.selectedClipId,
+      selectedClipIds: p.selectedClipIds,
+      markers: p.markers ?? [],
       assets: manifest
     },
     null,
@@ -827,6 +908,9 @@ export const doc = {
   },
   get selectedClipIds() {
     return hist.present.selectedClipIds;
+  },
+  get markers() {
+    return hist.present.markers ?? [];
   }
 };
 
