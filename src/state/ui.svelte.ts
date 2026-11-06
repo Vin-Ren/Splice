@@ -59,6 +59,17 @@ function applyTheme(t: string) {
   else document.documentElement.removeAttribute('data-theme');
 }
 
+function loadPlaybackVolumePercent(): number {
+  try {
+    const saved = localStorage.getItem('splice_playback_volume');
+    if (saved === null) return 100;
+    const value = Number(saved);
+    return Number.isFinite(value) ? Math.round(Math.max(0, Math.min(200, value))) : 100;
+  } catch {
+    return 100;
+  }
+}
+
 applyTheme(loadTheme());
 
 // ── single mutable state object — properties are reactive via $state ──
@@ -67,6 +78,7 @@ export const ui = $state({
   // User seeks re-cue audio; normal clock ticks only update playhead.
   seekRevision: 0,
   playbackRate: 1,
+  playbackVolumePercent: loadPlaybackVolumePercent(),
   zoom: 8,
   viewportW: 800,
   bladeMode: false,
@@ -131,6 +143,18 @@ export const ui = $state({
   // in-page confirm dialog (replaces native confirm())
   confirm: null as { message: string; title: string; confirmLabel: string; danger: boolean } | null
 });
+
+export function setPlaybackVolumePercent(percent: number, persist = false) {
+  const next = Number.isFinite(percent) ? Math.round(Math.max(0, Math.min(200, percent))) : 100;
+  ui.playbackVolumePercent = next;
+  if (persist) {
+    try {
+      localStorage.setItem('splice_playback_volume', String(next));
+    } catch {
+      /* private mode */
+    }
+  }
+}
 
 // ── in-page confirm dialog ──
 let _confirmResolve: ((v: boolean) => void) | null = null;

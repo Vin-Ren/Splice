@@ -8,12 +8,17 @@
  */
 export const fileStore = new Map<string, File>();
 
+export interface AudioMeterLevels {
+  rms: [number, number];
+  peak: [number, number];
+}
+
 /**
  * Live audio meter reader, set by App once the AudioMixer exists. Preview polls it
- * for real [L, R] output levels (0..1) instead of a simulated animation.
+ * for real RMS and sample peak levels after monitor gain.
  */
-export let meterReader: () => [number, number] = () => [0, 0];
-export function setMeterReader(fn: () => [number, number]) {
+export let meterReader: () => AudioMeterLevels = () => ({ rms: [0, 0], peak: [0, 0] });
+export function setMeterReader(fn: () => AudioMeterLevels) {
   meterReader = fn;
 }
 

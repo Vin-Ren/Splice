@@ -71,7 +71,8 @@
       ui.playing = false;
       void askConfirm(error.message, { title: 'Audio playback failed' });
     });
-    setMeterReader(() => mixer?.getLevels() ?? [0, 0]);
+    mixer.setPlaybackVolume(ui.playbackVolumePercent / 100);
+    setMeterReader(() => mixer?.getLevels() ?? { rms: [0, 0], peak: [0, 0] });
     setBufferReleaser((ids) => {
       const released = ids ? [...ids] : undefined;
       mixer?.releaseBuffers(released);
@@ -295,6 +296,11 @@
     } else {
       mixer.pause();
     }
+  });
+
+  $effect(() => {
+    const volume = ui.playbackVolumePercent / 100;
+    mixer?.setPlaybackVolume(volume);
   });
 
   // ── Relink prompt ──

@@ -6,7 +6,7 @@
     findMarkerNear,
     snapToMarker
   } from '../utils/editing.js';
-  import { onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { doc, dispatch, assets, project, hasClipboard } from '../state/document.svelte.js';
   import {
     ui,
@@ -51,6 +51,15 @@
   // A marker at timeline time `t` sits inside the gutter overlap when its on-screen x
   // (t * zoom − scrollX) would be negative, i.e. behind the track-info column.
   const inGutter = (t: number) => t * ui.zoom < scrollX;
+  let pendingMarkerSeek: ReturnType<typeof setTimeout> | null = null;
+  let markerLongPressTriggered = false;
+
+  function clearPendingMarkerSeek() {
+    if (pendingMarkerSeek !== null) clearTimeout(pendingMarkerSeek);
+    pendingMarkerSeek = null;
+  }
+
+  onDestroy(clearPendingMarkerSeek);
 
   // inline track rename state
   let editingTrackId = $state<string | null>(null);
@@ -265,6 +274,7 @@
   function startSeek(e: PointerEvent) {
     if (e.button !== 0) return;
     if (!e.isPrimary) return;
+    clearPendingMarkerSeek();
     ui.scrubbing = true; // suspend the playback clock so the drag isn't overwritten
     let t0 = xToTime(e.clientX);
     if (!e.altKey) {
@@ -311,15 +321,16 @@
     if (e.button !== 0) return;
     if (!e.isPrimary) return;
     e.stopPropagation();
+    clearPendingMarkerSeek();
+    markerLongPressTriggered = false;
     const pid = e.pointerId;
     const startX = e.clientX;
     const initialTime = marker.time;
     let didMove = false;
-    seek(marker.time);
 
     const move = (ev: PointerEvent) => {
       if (ev.pointerId !== pid) return;
-      if (!didMove && Math.abs(ev.clientX - startX) > 2) {
+      if (!didMove && Math.abs(ev.clientX - startX) > 4) {
         didMove = true;
         draggingMarkerId = marker.id;
         dispatch({ type: 'BEGIN_MARKER_DRAG' });
@@ -377,6 +388,18 @@
       }
       if (didMove) {
         dispatch({ type: 'COMMIT_MARKER_DRAG' });
+      } else if (markerLongPressTriggered) {
+        markerLongPressTriggered = false;
+      } else if (ev.pointerType === 'touch') {
+        seek(marker.time);
+      } else {
+        // Delay marker seek until the double-click window passes so click-to-seek
+        // does not steal the edit gesture.
+        pendingMarkerSeek = setTimeout(() => {
+          pendingMarkerSeek = null;
+          const current = doc.markers.find((m) => m.id === marker.id);
+          if (current) seek(current.time);
+        }, 250);
       }
     };
 
@@ -1138,10 +1161,12 @@
                   : ''}"
                 data-tip="{marker.label
                   ? marker.label + ' · '
-                  : ''}Double-click to edit · drag to move"
+                  : ''}Click to seek · double-click to edit · drag to move"
                 onpointerdown={(e) => startMarkerDrag(e, marker)}
                 ondblclick={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
+                  clearPendingMarkerSeek();
                   ui.editingMarkerId = marker.id;
                 }}
                 oncontextmenu={(e) => {
@@ -1149,7 +1174,10 @@
                   e.stopPropagation();
                   openMarkerMenu(e.clientX, e.clientY, marker);
                 }}
-                use:longpress={(x, y) => openMarkerMenu(x, y, marker)}
+                use:longpress={(x, y) => {
+                  markerLongPressTriggered = true;
+                  openMarkerMenu(x, y, marker);
+                }}
               >
                 <div class="tl-marker-flag marker--{marker.color ?? 'cyan'}"></div>
                 {#if marker.label}

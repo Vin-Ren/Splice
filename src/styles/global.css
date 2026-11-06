@@ -1247,6 +1247,76 @@ body {
   color: var(--muted);
   white-space: nowrap;
 }
+.meter-scale .meter-ch-label {
+  font-size: 7px;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+.meter-over-active {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.monitor-volume {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 7px;
+  border-left: 1px solid var(--divider);
+  flex: 0 0 auto;
+}
+.monitor-volume-label {
+  color: var(--muted);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+}
+.monitor-volume-dial {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  position: relative;
+  border: 1px solid var(--ink);
+  border-radius: 50%;
+  background: conic-gradient(
+    from 225deg,
+    var(--ink) 0deg var(--volume-sweep),
+    var(--divider) var(--volume-sweep) 270deg,
+    transparent 270deg
+  );
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+}
+.monitor-volume-dial::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--divider);
+}
+.monitor-volume-dial:focus-visible {
+  outline: 2px solid var(--danger);
+  outline-offset: 2px;
+}
+.monitor-volume-needle {
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  width: 2px;
+  height: 7px;
+  background: var(--ink);
+  transform: translateX(-50%) rotate(var(--volume-angle));
+  transform-origin: 50% 10px;
+  z-index: 1;
+  pointer-events: none;
+}
+.monitor-volume-value {
+  min-width: 26px;
+  color: var(--muted);
+  font-size: 9px;
+  text-align: right;
+}
 
 /* - TIMELINE - */
 .timeline {
@@ -2617,6 +2687,22 @@ body {
     flex-wrap: nowrap;
     gap: 4px;
   }
+  .monitor-volume {
+    gap: 3px;
+    padding-left: 4px;
+  }
+  .monitor-volume-label {
+    display: none;
+  }
+  .monitor-volume-dial {
+    width: 23px;
+    height: 23px;
+    flex-basis: 23px;
+  }
+  .monitor-volume-value {
+    min-width: 24px;
+    font-size: 8px;
+  }
   /* Speed select is a desktop affordance; JKL shuttle doesn't apply on touch */
   .speed-select {
     display: none;
@@ -2909,4 +2995,27 @@ body {
 .tl-content.is-delete .clip:hover {
   outline: 2px solid var(--danger);
   outline-offset: -2px;
+}
+
+@media (max-width: 360px) {
+  .transport-controls {
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+  .transport-controls .btn--glyph {
+    padding-right: 3px;
+    padding-left: 3px;
+  }
+  .monitor-volume {
+    margin-left: auto;
+  }
+  .monitor-volume-value {
+    display: none;
+  }
+  .transport-tc {
+    flex: 1 0 100%;
+    margin-left: 0;
+    font-size: 10px;
+    text-align: right;
+  }
 }

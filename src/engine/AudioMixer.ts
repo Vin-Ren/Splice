@@ -2,6 +2,7 @@ import { prepareAudioRegion, releaseAudioRegions, type AudioRegion } from './aud
 import { decodeSourceAudio } from './audioDecode.js';
 import { audioAbortError, waitForAudio } from './audioAsync.js';
 import { audibleClips } from './audioTimeline.js';
+import type { AudioMeterLevels } from './mediaStore.js';
 
 export interface AudioClipDesc {
   clipId: string;
@@ -42,7 +43,6 @@ export class AudioMixer {
   private _playing = false;
   /** Global playback-rate multiplier (preview speed). 1 = realtime. */
   private _rate = 1;
-
   constructor(private onPlaybackError?: (error: Error) => void) {
     this.ctx = new AudioContext();
     this.masterGain = this.ctx.createGain();
@@ -60,18 +60,34 @@ export class AudioMixer {
     this.meterBufR = new Float32Array(new ArrayBuffer(this.analyserR.fftSize * 4));
   }
 
-  /** Real-time output levels [L, R] in 0..1 (RMS), read from analyser taps. */
-  getLevels(): [number, number] {
-    if (!this._playing) return [0, 0];
+  /** Real-time RMS and sample peak levels after preview-only monitor gain. */
+  getLevels(): AudioMeterLevels {
+    if (!this._playing) return { rms: [0, 0], peak: [0, 0] };
     this.analyserL.getFloatTimeDomainData(this.meterBufL);
     this.analyserR.getFloatTimeDomainData(this.meterBufR);
-    const rms = (buf: Float32Array) => {
+    const measure = (buf: Float32Array) => {
       let sum = 0;
-      for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-      // True RMS amplitude (0..1). The meter maps this to dBFS, so no visual fudge here.
-      return Math.min(1, Math.sqrt(sum / buf.length));
+      let peak = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const sample = buf[i];
+        sum += sample * sample;
+        peak = Math.max(peak, Math.abs(sample));
+      }
+      return { rms: Math.sqrt(sum / buf.length), peak };
     };
-    return [rms(this.meterBufL), rms(this.meterBufR)];
+    const left = measure(this.meterBufL);
+    const right = measure(this.meterBufR);
+    return {
+      rms: [left.rms, right.rms],
+      peak: [left.peak, right.peak]
+    };
+  }
+
+  /** Set preview-only output gain. Values are clamped to the UI's 0–200% range. */
+  setPlaybackVolume(volume: number) {
+    if (!Number.isFinite(volume)) return;
+    const target = Math.max(0, Math.min(2, volume));
+    this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.015);
   }
 
   /**

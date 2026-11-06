@@ -1,6 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ui, seek, getTimelineEnd, getPreviewFrame } from '../state/ui.svelte.js';
+  import {
+    ui,
+    seek,
+    getTimelineEnd,
+    getPreviewFrame,
+    setPlaybackVolumePercent
+  } from '../state/ui.svelte.js';
   import { formatTC } from '../utils/helpers.js';
   import { engineSend, getWorker } from '../engine/bridge.js';
   import { meterReader } from '../engine/mediaStore.js';
@@ -24,6 +30,59 @@
   let peakR = $state(0);
   let peakHoldL = 0;
   let peakHoldR = 0;
+  let hasOver = $state(false);
+
+  function startVolumeDial(e: PointerEvent) {
+    if (e.button !== 0 || !e.isPrimary) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const pointerId = e.pointerId;
+    const startY = e.clientY;
+    const startVolume = ui.playbackVolumePercent;
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const sensitivity = ev.shiftKey ? 0.5 : 2;
+      setPlaybackVolumePercent(startVolume + (startY - ev.clientY) * sensitivity);
+    };
+    const finish = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      if (ev.type === 'pointercancel') {
+        setPlaybackVolumePercent(startVolume);
+      } else {
+        setPlaybackVolumePercent(ui.playbackVolumePercent, true);
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  }
+
+  function onVolumeDialKeydown(e: KeyboardEvent) {
+    const step = e.shiftKey ? 10 : 2;
+    let next: number | null = null;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowRight' || e.key === 'PageUp') {
+      next = ui.playbackVolumePercent + step;
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'PageDown') {
+      next = ui.playbackVolumePercent - step;
+    } else if (e.key === 'Home') {
+      next = 0;
+    } else if (e.key === 'End') {
+      next = 200;
+    }
+    if (next === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setPlaybackVolumePercent(next, true);
+  }
+
+  function resetVolumeDial(e: MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    setPlaybackVolumePercent(100, true);
+  }
 
   onMount(() => {
     // Canvas must be transferred to the worker once. Wait for the worker to be set
@@ -54,23 +113,31 @@
   // Real audio meter — reads RMS levels from the AudioMixer's analyser taps.
   onMount(() => {
     let raf = 0;
+    let overUntil = 0;
     function tick() {
-      const [vL, vR] = meterReader();
+      const {
+        rms: [vL, vR],
+        peak: [pL, pR]
+      } = meterReader();
       // Smooth attack/decay so the bars don't jitter at frame rate.
       meterL = vL > meterL ? vL : meterL + (vL - meterL) * 0.3;
       meterR = vR > meterR ? vR : meterR + (vR - meterR) * 0.3;
-      if (meterL > peakHoldL) {
-        peakHoldL = meterL;
+      if (pL > peakHoldL) {
+        peakHoldL = pL;
       } else {
         peakHoldL = Math.max(0, peakHoldL - 0.006);
       }
-      if (meterR > peakHoldR) {
-        peakHoldR = meterR;
+      if (pR > peakHoldR) {
+        peakHoldR = pR;
       } else {
         peakHoldR = Math.max(0, peakHoldR - 0.006);
       }
       peakL = peakHoldL;
       peakR = peakHoldR;
+      const now = performance.now();
+      if (pL > 1 || pR > 1) overUntil = now + 750;
+      const isOver = now < overUntil;
+      if (hasOver !== isOver) hasOver = isOver;
       raf = requestAnimationFrame(tick);
     }
     raf = requestAnimationFrame(tick);
@@ -173,33 +240,32 @@
     }
   }
 
-  // Color by position on the dB scale (0..1): red near 0 dB (~-7), orange (~-17), else green.
+  // The meter is dBFS: 0 is full scale; any excess is shown as an over indication.
   function meterColor(pos: number): string {
-    if (pos > 0.85) return '#c0392b';
-    if (pos > 0.65) return '#e67e22';
-    return '#27ae60';
+    if (pos >= dbPos(-3)) return 'var(--danger)';
+    if (pos >= dbPos(-12)) return '#e67e22';
+    return 'var(--success)';
   }
 
-  // dBFS scale for the meters. The raw level is a linear amplitude (0..1); mapping it
-  // to a dB position spreads the useful range and lets the tick labels (0, -10, -20…)
-  // sit at even intervals like a real meter. METER_MIN_DB is the bottom of the scale.
+  // dBFS scale: the visible range tops out at digital full scale (0 dBFS).
   const METER_MIN_DB = -48;
+  const METER_MAX_DB = 0;
   const METER_TICKS = [0, -10, -20, -30, -40]; // dBFS labels, top → bottom
   // Level zones drawn as darker bands behind the meter: a mid band for conversational
   // levels and a darker high band for loud/peaking levels.
   const METER_REGIONS = [
     { fromDb: -24, toDb: -12, cls: 'region-mid' }, // talking
-    { fromDb: -12, toDb: 0, cls: 'region-high' } // shouting / near clipping
+    { fromDb: -12, toDb: 0, cls: 'region-high' } // loud / near clipping
   ];
   /** Vertical position (0..1) for an amplitude on the dB scale. */
   function ampToPos(amp: number): number {
     if (amp <= 0) return 0;
     const db = 20 * Math.log10(amp);
-    return Math.max(0, Math.min(1, (db - METER_MIN_DB) / -METER_MIN_DB));
+    return dbPos(db);
   }
   /** Vertical position (0..1) for a dBFS value on the scale. */
   function dbPos(db: number): number {
-    return Math.max(0, Math.min(1, (db - METER_MIN_DB) / -METER_MIN_DB));
+    return Math.max(0, Math.min(1, (db - METER_MIN_DB) / (METER_MAX_DB - METER_MIN_DB)));
   }
 </script>
 
@@ -228,7 +294,12 @@
         >
       </div>
     </div>
-    <div class="audio-meter" aria-label="Audio level meter" aria-hidden="true">
+    <div
+      class="audio-meter"
+      aria-label="Audio level meter"
+      aria-hidden="true"
+      title="dBFS: 0 is full scale. OVER indicates signal above 0 dBFS."
+    >
       <div class="meter-scale mono">
         <div class="meter-scale-track">
           {#each METER_TICKS as t}
@@ -236,11 +307,13 @@
               class="meter-tick"
               style="bottom:{dbPos(t) * 100}%; transform: translateY({t === METER_TICKS[0]
                 ? '100%'
-                : '50%'})">{t}</span
+                : '50%'})">{t > 0 ? `+${t}` : t}</span
             >
           {/each}
         </div>
-        <div class="meter-ch-label mono">dB</div>
+        <div class="meter-ch-label mono" class:meter-over-active={hasOver}>
+          {hasOver ? 'OVER' : 'dBFS'}
+        </div>
       </div>
       <div class="meter-ch">
         <div class="meter-track">
@@ -325,6 +398,28 @@
         }}
         data-tip="Loop playback">↻</button
       >
+      <div class="monitor-volume">
+        <span class="monitor-volume-label mono">VOL</span>
+        <div
+          class="monitor-volume-dial"
+          role="slider"
+          aria-label="Playback volume"
+          aria-valuemin="0"
+          aria-valuemax="200"
+          aria-valuenow={ui.playbackVolumePercent}
+          aria-valuetext="{ui.playbackVolumePercent}%"
+          tabindex="0"
+          style="--volume-sweep:{(ui.playbackVolumePercent / 200) * 270}deg;--volume-angle:{-135 +
+            (ui.playbackVolumePercent / 200) * 270}deg"
+          data-tip="Playback volume {ui.playbackVolumePercent}% · 100% is unity · above 100% may clip · double-click resets"
+          onpointerdown={startVolumeDial}
+          onkeydown={onVolumeDialKeydown}
+          ondblclick={resetVolumeDial}
+        >
+          <span class="monitor-volume-needle"></span>
+        </div>
+        <span class="monitor-volume-value mono">{ui.playbackVolumePercent}%</span>
+      </div>
       <div class="transport-tc mono">
         <span>{formatTC(ui.playhead)}</span>
         <span class="tc-sep">/</span>
