@@ -1,23 +1,20 @@
 import assert from 'node:assert/strict';
 import { chromium, firefox } from 'playwright';
-import { createServer } from 'vite';
+import {
+  closeCheckHarness,
+  createCheckServer,
+  listenCheckServer,
+  launchCheckBrowser,
+  createIsolatedPage
+} from './check-harness.mjs';
 
-const server = await createServer({
-  server: { host: '127.0.0.1', port: 0 },
-  optimizeDeps: { include: ['mediabunny', '@soundtouchjs/core'] }
-});
+const server = await createCheckServer();
 let browser;
 try {
-  await server.listen();
+  await listenCheckServer(server);
   const useFirefox = process.env.SPLICE_TEST_BROWSER === 'firefox';
-  browser = await (useFirefox ? firefox : chromium).launch({
-    headless: true,
-    executablePath: useFirefox
-      ? undefined
-      : process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
-        '/home/ren/.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'
-  });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  browser = await launchCheckBrowser(useFirefox ? firefox : chromium);
+  const page = await createIsolatedPage(browser, { viewport: { width: 1440, height: 1000 } });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => {
@@ -251,6 +248,7 @@ try {
   await page.locator('.playback-preparing').waitFor();
   await page.locator('.btn--play').click();
   await page.locator('.playback-preparing').waitFor({ state: 'hidden' });
+  // Keep this slow-start interval to catch a preparing overlay that reappears after decoding settles.
   await page.waitForTimeout(650);
   assert.equal(await page.locator('.playback-preparing').count(), 0);
   await page.locator('.btn--play').click();
@@ -276,7 +274,15 @@ try {
       doc.tracks.push({ id: `extra-${i}`, name: 'Extra', kind: 'audio', muted: false });
   });
   const horizontalBar = page.getByRole('scrollbar', { name: 'Timeline horizontal scroll' });
-  await page.waitForTimeout(50);
+  await page.waitForFunction(() => {
+    const el = document.querySelector('.tl-scroll');
+    const thumb = document.querySelector(
+      '.timeline-scrollbar[aria-label="Timeline horizontal scroll"] .thumb'
+    );
+    return (
+      el && thumb && el.scrollWidth > el.clientWidth && thumb.getBoundingClientRect().width > 0
+    );
+  });
   const initialExtent = await page.locator('.tl-scroll').evaluate((el) => el.scrollWidth);
   const initialThumb = await horizontalBar.locator('.thumb').boundingBox();
   const horizontalBounds = await horizontalBar.boundingBox();
@@ -290,7 +296,10 @@ try {
     initialThumb.y + initialThumb.height / 2,
     { steps: 8 }
   );
-  await page.waitForTimeout(100);
+  await page.waitForFunction(() => {
+    const el = document.querySelector('.tl-scroll');
+    return el && Math.abs(el.scrollLeft - (el.scrollWidth - el.clientWidth)) <= 1;
+  });
   const draggedEnd = await page.locator('.tl-scroll').evaluate((el) => ({
     extent: el.scrollWidth,
     max: el.scrollWidth - el.clientWidth,
@@ -317,11 +326,23 @@ try {
     const bar = page.getByRole('scrollbar', { name: label });
     await bar.focus();
     await page.keyboard.press('End');
-    await page.waitForTimeout(50);
+    await page.waitForFunction(
+      (accessibleName) =>
+        Number(
+          document.querySelector(`[aria-label="${accessibleName}"]`)?.getAttribute('aria-valuenow')
+        ) > 0,
+      label
+    );
     assert.ok(Number(await bar.getAttribute('aria-valuenow')) > 0);
     await page.keyboard.press('Home');
     await bar.dispatchEvent('wheel', { deltaY: 80, deltaMode: 0 });
-    await page.waitForTimeout(50);
+    await page.waitForFunction(
+      (accessibleName) =>
+        Number(
+          document.querySelector(`[aria-label="${accessibleName}"]`)?.getAttribute('aria-valuenow')
+        ) > 0,
+      label
+    );
     assert.ok(Number(await bar.getAttribute('aria-valuenow')) > 0);
     await page.keyboard.press('Home');
     const thumb = await bar.locator('.thumb').boundingBox();
@@ -334,11 +355,17 @@ try {
       { steps: 5 }
     );
     await page.mouse.up();
-    await page.waitForTimeout(50);
+    await page.waitForFunction(
+      (accessibleName) =>
+        Number(
+          document.querySelector(`[aria-label="${accessibleName}"]`)?.getAttribute('aria-valuenow')
+        ) > 0,
+      label
+    );
     assert.ok(Number(await bar.getAttribute('aria-valuenow')) > 0);
   }
-  await page.locator('.topbar [aria-haspopup="menu"]').click();
-  await page.getByRole('menuitem', { name: "What's new" }).click();
+  await page.getByRole('button', { name: 'More options' }).click();
+  await page.getByRole('button', { name: "What's new" }).click();
   await page.locator('.cl-dialog').waitFor();
   await page.getByRole('button', { name: 'GOT IT' }).click();
   console.log('✓ both custom scrollbars support drag/keyboard and More reopens changelog');
@@ -396,13 +423,21 @@ try {
   });
   const lane = await page.locator('.tl-lane').boundingBox();
   await page.mouse.move(lane.x + 2 * 40 + 5, lane.y + 30);
-  await page.waitForTimeout(100);
+  await page
+    .locator('.cut-preview')
+    .getByText(/Playhead/)
+    .waitFor();
   assert.match(await page.locator('.cut-preview').innerText(), /Playhead/);
   await page.keyboard.down('Alt');
-  await page.waitForTimeout(50);
+  await page.waitForFunction(
+    () => !document.querySelector('.cut-preview')?.textContent?.includes('Playhead')
+  );
   assert.doesNotMatch(await page.locator('.cut-preview').innerText(), /Playhead/);
   await page.keyboard.up('Alt');
-  await page.waitForTimeout(50);
+  await page
+    .locator('.cut-preview')
+    .getByText(/Playhead/)
+    .waitFor();
   assert.match(await page.locator('.cut-preview').innerText(), /Playhead/);
   await page.mouse.click(lane.x + 85, lane.y + 30);
   const split = await page.evaluate(async () => {
@@ -510,15 +545,23 @@ try {
     ui.playhead = 0;
     ui.zoom = 40;
   });
-  await page.waitForTimeout(50);
+  await page.waitForFunction(
+    () => document.querySelector('.tl-lane')?.getBoundingClientRect().width > 0
+  );
   const scrollLane = await page.locator('.tl-lane').boundingBox();
   await page.mouse.move(scrollLane.x + 200, scrollLane.y + 30);
-  await page.waitForTimeout(50);
+  await page
+    .locator('.cut-preview')
+    .getByText(/5\.000s/)
+    .waitFor();
   assert.match(await page.locator('.cut-preview').innerText(), /5.000s/);
   await page.evaluate(() => {
     document.querySelector('.tl-scroll').scrollLeft = 400;
   });
-  await page.waitForTimeout(100);
+  await page
+    .locator('.cut-preview')
+    .getByText(/15\.000s/)
+    .waitFor();
   assert.match(await page.locator('.cut-preview').innerText(), /15.000s/);
   await page.screenshot({ path: '/tmp/splice-cut-preview.png' });
   console.log('✓ scrolling updates the cut preview without pointer movement');
@@ -555,7 +598,16 @@ try {
     ui.playhead = 18000;
   });
   await page.keyboard.press('f');
-  await page.waitForTimeout(100);
+  await page.waitForFunction(async () => {
+    const { ui, getTimelineEnd, getZoomMin } = await import('/src/state/ui.svelte.ts');
+    const el = document.querySelector('.tl-scroll');
+    return (
+      el &&
+      getTimelineEnd() * ui.zoom + 28 <= ui.viewportW + 1 &&
+      el.scrollLeft === 0 &&
+      getZoomMin() < ui.zoom
+    );
+  });
   const fitted = await page.evaluate(async () => {
     const { ui, getTimelineEnd, getZoomMin } = await import('/src/state/ui.svelte.ts');
     const el = document.querySelector('.tl-scroll');
@@ -591,11 +643,15 @@ try {
     ui.zoom = 50;
     seek(5);
   });
-  await page.waitForTimeout(50);
+  await page.waitForFunction(
+    async () => (await import('/src/state/ui.svelte.ts')).ui.playhead === 5
+  );
 
   // Press 'm' to add a marker at 5s
   await page.keyboard.press('m');
-  await page.waitForTimeout(100);
+  await page.waitForFunction(
+    async () => (await import('/src/state/document.svelte.ts')).doc.markers.length === 1
+  );
   let markers = await page.evaluate(async () => {
     const { doc } = await import('/src/state/document.svelte.ts');
     return doc.markers.map((m) => ({ time: m.time, color: m.color, label: m.label }));
@@ -613,7 +669,10 @@ try {
   assert.equal(await page.locator('.marker-color-btn.marker--red').count(), 0);
   await page.click('.marker-color-btn.marker--yellow');
   await page.click('.marker-actions .btn--solid');
-  await page.waitForTimeout(100);
+  await page.waitForFunction(async () => {
+    const marker = (await import('/src/state/document.svelte.ts')).doc.markers[0];
+    return marker?.label === 'Chorus' && marker.color === 'yellow';
+  });
 
   markers = await page.evaluate(async () => {
     const { doc } = await import('/src/state/document.svelte.ts');
@@ -629,7 +688,9 @@ try {
     seek(10);
   });
   await page.keyboard.press('m');
-  await page.waitForTimeout(100);
+  await page.waitForFunction(
+    async () => (await import('/src/state/document.svelte.ts')).doc.markers.length === 2
+  );
 
   // Jump back to 0s, test Shift+M (next) and Alt+Shift+M (prev)
   await page.evaluate(async () => {
@@ -637,22 +698,28 @@ try {
     seek(0);
   });
   await page.keyboard.press('Shift+KeyM');
-  await page.waitForTimeout(50);
+  await page.waitForFunction(
+    async () => (await import('/src/state/ui.svelte.ts')).ui.playhead === 5
+  );
   let ph = await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playhead);
   assert.equal(ph, 5);
 
   await page.keyboard.press('Shift+KeyM');
-  await page.waitForTimeout(50);
+  await page.waitForFunction(
+    async () => (await import('/src/state/ui.svelte.ts')).ui.playhead === 10
+  );
   ph = await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playhead);
   assert.equal(ph, 10);
 
   await page.keyboard.press('Alt+Shift+KeyM');
-  await page.waitForTimeout(50);
+  await page.waitForFunction(
+    async () => (await import('/src/state/ui.svelte.ts')).ui.playhead === 5
+  );
   ph = await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playhead);
   assert.equal(ph, 5);
   console.log('✓ Shift+M and Alt+Shift+M navigate between markers accurately');
   await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).seek(10.03));
-  await page.getByRole('button', { name: '‹ M', exact: true }).click();
+  await page.getByRole('button', { name: 'Previous marker' }).click();
   assert.equal(
     await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playhead),
     5
@@ -678,7 +745,7 @@ try {
     ui.playing = true;
   });
   await page.waitForFunction(() => window.timelineTestUi.playhead > 10.8);
-  await page.getByRole('button', { name: '‹ M', exact: true }).click();
+  await page.getByRole('button', { name: 'Previous marker' }).click();
   const runningBack = await page.evaluate(
     async () => (await import('/src/state/ui.svelte.ts')).ui.playhead
   );
@@ -791,7 +858,9 @@ try {
 
   // Alt+M deletes marker at playhead (5s)
   await page.keyboard.press('Alt+KeyM');
-  await page.waitForTimeout(100);
+  await page.waitForFunction(
+    async () => (await import('/src/state/document.svelte.ts')).doc.markers.length === 1
+  );
   markers = await page.evaluate(
     async () => (await import('/src/state/document.svelte.ts')).doc.markers
   );
@@ -809,9 +878,10 @@ try {
   assert.ok(rulerBox);
   // Move to ~6.05s (near 6.00s cut point at zoom 50) -> snaps to exactly 6.000s
   await page.mouse.move(rulerBox.x + 6.05 * 50, rulerBox.y + 10);
-  await page.waitForTimeout(50);
   await page.mouse.up();
-  await page.waitForTimeout(50);
+  await page.waitForFunction(async () => {
+    return (await import('/src/state/document.svelte.ts')).doc.markers[0]?.time === 6;
+  });
   markers = await page.evaluate(
     async () => (await import('/src/state/document.svelte.ts')).doc.markers
   );
@@ -890,7 +960,10 @@ try {
   const currentLane = await page.locator('.tl-lane').boundingBox();
   // Hover blade near 2s marker (within 10px snap radius at zoom 50: 2.05s = +2.5px)
   await page.mouse.move(currentLane.x + 2.05 * 50, currentLane.y + 30);
-  await page.waitForTimeout(100);
+  await page
+    .locator('.cut-preview')
+    .getByText(/Marker: CutHere/)
+    .waitFor();
   const cutPreviewText = await page.locator('.cut-preview').innerText();
   assert.match(cutPreviewText, /Marker: CutHere/);
   const guideX = await page.locator('.cut-preview').evaluate((el) => el.getBoundingClientRect().x);
@@ -915,7 +988,9 @@ try {
   await page.mouse.move(rulerZone.x + 50, rulerZone.y + 10);
   await page.mouse.down();
   await page.mouse.move(rulerZone.x + 2.08 * 50, rulerZone.y + 10);
-  await page.waitForTimeout(50);
+  await page.waitForFunction(
+    async () => (await import('/src/state/ui.svelte.ts')).ui.playhead === 2
+  );
   const scrubbedPlayhead = await page.evaluate(
     async () => (await import('/src/state/ui.svelte.ts')).ui.playhead
   );
@@ -973,7 +1048,6 @@ try {
   });
   const grip = page.locator('.playhead-grip');
   await grip.click({ button: 'right' });
-  await page.waitForTimeout(100);
   const playheadMenuItem = page.locator('.ctx-item', { hasText: 'Add marker at playhead' });
   await playheadMenuItem.waitFor();
   await playheadMenuItem.click();
@@ -988,9 +1062,11 @@ try {
     (await import('/src/state/ui.svelte.ts')).ui.mobilePanel = 'timeline';
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForTimeout(100);
   await page.keyboard.press('f');
-  await page.waitForTimeout(100);
+  await page.waitForFunction(async () => {
+    const { ui, getTimelineEnd } = await import('/src/state/ui.svelte.ts');
+    return getTimelineEnd() * ui.zoom + 28 <= ui.viewportW + 1;
+  });
   assert.ok(
     await page.evaluate(async () => {
       const { ui, getTimelineEnd } = await import('/src/state/ui.svelte.ts');
@@ -999,7 +1075,6 @@ try {
   );
   for (const width of [320, 390, 768]) {
     await page.setViewportSize({ width, height: 844 });
-    await page.waitForTimeout(50);
     const controlBounds = await page
       .getByRole('button', { name: 'Faster playback', exact: true })
       .boundingBox();
@@ -1013,7 +1088,9 @@ try {
   console.log('✓ mobile viewport fits the complete timeline');
   assert.deepEqual(errors, []);
 
-  const upgradePage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const upgradePage = await createIsolatedPage(browser, {
+    viewport: { width: 1440, height: 1000 }
+  });
   const upgradeErrors = [];
   upgradePage.on('pageerror', (error) => upgradeErrors.push(error.message));
   await upgradePage.addInitScript(() => {
@@ -1039,6 +1116,5 @@ try {
   assert.deepEqual(upgradeErrors, []);
   console.log('✓ 0.1.5 users see the 0.1.6 changelog and its NEW badge');
 } finally {
-  await browser?.close();
-  await server.close();
+  await closeCheckHarness(server, browser);
 }

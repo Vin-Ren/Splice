@@ -3,6 +3,7 @@
   import { project, doc, assets } from '../state/document.svelte.js';
   import { APP_VERSION } from '../version.js';
   import { feedback } from '../feedback/index.js';
+  import { X, CircleCheck, TriangleAlert } from '@lucide/svelte';
 
   type Status = 'idle' | 'sending' | 'done' | 'error';
 
@@ -26,6 +27,9 @@
   function close() {
     if (status === 'sending') return;
     ui.reportOpen = false;
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLButtonElement>('[aria-label="More options"]')?.focus()
+    );
     // Reset for next time, but only once the dialog is actually dismissed.
     setTimeout(() => {
       if (!ui.reportOpen) {
@@ -78,12 +82,16 @@
     >
       <div class="shortcuts-head">
         <span class="mono-caps">Report an Issue</span>
-        {#if status !== 'sending'}<button class="btn btn--icon" onclick={close}>✕</button>{/if}
+        {#if status !== 'sending'}<button
+            class="btn btn--icon"
+            aria-label="Close report"
+            onclick={close}><X size={16} /></button
+          >{/if}
       </div>
 
       <div class="export-body">
         {#if status === 'done'}
-          <div class="ri-status mono">✓ THANKS — REPORT SENT</div>
+          <div class="ri-status mono"><CircleCheck size={14} /> THANKS — REPORT SENT</div>
           <div class="ri-note mono">We'll take a look. You can close this window.</div>
           <div class="export-actions">
             <button class="btn btn--mono btn--solid" onclick={close}>CLOSE</button>
@@ -140,7 +148,8 @@
 
           {#if status === 'error'}
             <div class="ri-error mono">
-              ⚠ Couldn't send ({errorText}). The report was logged to the console.
+              <TriangleAlert size={14} /> Couldn't send ({errorText}). The report was logged to the
+              console.
             </div>
           {/if}
 

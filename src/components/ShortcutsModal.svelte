@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ui } from '../state/ui.svelte.js';
+  import { X } from '@lucide/svelte';
 
   let closeButton = $state<HTMLButtonElement | undefined>();
   let previousFocus: HTMLElement | null = null;
@@ -15,6 +16,7 @@
     ui.shortcutsOpen = false;
     requestAnimationFrame(() => {
       if (previousFocus?.isConnected) previousFocus.focus();
+      else document.querySelector<HTMLButtonElement>('[aria-label="More options"]')?.focus();
       previousFocus = null;
     });
   }
@@ -135,7 +137,7 @@
           bind:this={closeButton}
           class="btn btn--icon"
           onclick={close}
-          aria-label="Close shortcuts">✕</button
+          aria-label="Close shortcuts"><X size={16} /></button
         >
       </div>
       <div class="shortcuts-scroll">

@@ -38,6 +38,7 @@
   import { longpress } from '../utils/longpress.js';
   import TimelineScrollbars from './TimelineScrollbars.svelte';
   import ClipComponent from './Clip.svelte';
+  import { ChevronLeft, ChevronRight, Repeat, X, Plus, ZoomIn, ZoomOut } from '@lucide/svelte';
 
   const selectedRange = $derived(getLoopRange());
   const loopRange = $derived(ui.loop ? selectedRange : null);
@@ -1086,15 +1087,17 @@
       >
       <button
         class="btn btn--mono"
+        aria-label="Previous marker"
         onclick={() => jumpMarker(-1)}
         disabled={!getPreviousNavigationMarker()}
-        data-tip="Previous marker ( Alt+Shift+M )">‹ M</button
+        data-tip="Previous marker ( Alt+Shift+M )"><ChevronLeft size={14} /> M</button
       >
       <button
         class="btn btn--mono"
+        aria-label="Next marker"
         onclick={() => jumpMarker(1)}
         disabled={!nextMarker(doc.markers, ui.playhead)}
-        data-tip="Next marker ( Shift+M )">M ›</button
+        data-tip="Next marker ( Shift+M )">M <ChevronRight size={14} /></button
       >
       <div class="tl-range-controls">
         <button
@@ -1113,19 +1116,21 @@
             : sectionStart && sectionEnd
               ? `Loop between markers: ${formatRuler(sectionStart.time)} → ${formatRuler(sectionEnd.time)}`
               : 'Add two markers and place the playhead between them to select a loop'}
-          ><span class="loop-markers-icon">{ui.loopMarkerIds ? '×' : '↻'}</span> LOOP MARKERS</button
+          ><span class="loop-markers-icon"
+            >{#if ui.loopMarkerIds}<X size={14} />{:else}<Repeat size={14} />{/if}</span
+          > LOOP MARKERS</button
         >
       </div>
       <span class="tl-div mobile-hide"></span>
       <button
         class="btn btn--mono mobile-hide"
         onclick={() => addTrack('video')}
-        data-tip="Add a new video track">+ VIDEO TRACK</button
+        data-tip="Add a new video track"><Plus size={14} /> VIDEO TRACK</button
       >
       <button
         class="btn btn--mono mobile-hide"
         onclick={() => addTrack('audio')}
-        data-tip="Add a new audio track">+ AUDIO TRACK</button
+        data-tip="Add a new audio track"><Plus size={14} /> AUDIO TRACK</button
       >
     </div>
     <div class="tl-zoom">
@@ -1133,14 +1138,15 @@
         class="btn btn--icon"
         onclick={() => zoomAtPlayhead(ui.zoom / 1.3)}
         disabled={ui.zoom <= getZoomMin()}
-        data-tip="Zoom out ( − )">−</button
+        aria-label="Zoom out"
+        data-tip="Zoom out ( − )"><ZoomOut size={14} /></button
       >
-      <span class="zoom-meter mono mobile-hide">▭▭▭</span>
       <button
         class="btn btn--icon"
         onclick={() => zoomAtPlayhead(ui.zoom * 1.3)}
         disabled={ui.zoom >= zoomMax}
-        data-tip="Zoom in ( + )">+</button
+        aria-label="Zoom in"
+        data-tip="Zoom in ( + )"><ZoomIn size={14} /></button
       >
       <button
         class="btn btn--icon{atFit ? ' is-active' : ''}"
@@ -1334,9 +1340,11 @@
                   >
                   <button
                     class="th-btn th-del"
+                    aria-label={`Remove ${track.name}`}
                     data-tip="Remove track"
                     disabled={doc.tracks.length <= 1}
-                    onclick={() => dispatch({ type: 'REMOVE_TRACK', id: track.id })}>×</button
+                    onclick={() => dispatch({ type: 'REMOVE_TRACK', id: track.id })}
+                    ><X size={14} aria-hidden="true" /></button
                   >
                 </div>
               </div>

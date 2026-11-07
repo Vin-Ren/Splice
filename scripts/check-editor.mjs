@@ -1,21 +1,22 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { createServer } from 'vite';
+import {
+  closeCheckHarness,
+  createCheckServer,
+  listenCheckServer,
+  launchCheckBrowser,
+  createIsolatedPage
+} from './check-harness.mjs';
 
-const server = await createServer({
-  server: { host: '127.0.0.1', port: 0 },
-  optimizeDeps: { include: ['mediabunny', '@soundtouchjs/core'] }
-});
+const server = await createCheckServer();
 let browser;
 try {
-  await server.listen();
-  browser = await chromium.launch({
-    headless: true,
-    executablePath:
-      process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
-      '/home/ren/.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'
+  await listenCheckServer(server);
+  browser = await launchCheckBrowser(chromium);
+  const page = await createIsolatedPage(browser, {
+    viewport: { width: 1440, height: 1000 },
+    hasTouch: true
   });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, hasTouch: true });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => {
@@ -430,6 +431,5 @@ try {
   );
   assert.deepEqual(errors, [], 'Unexpected editor errors');
 } finally {
-  await browser?.close();
-  await server.close();
+  await closeCheckHarness(server, browser);
 }

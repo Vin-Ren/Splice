@@ -6,6 +6,8 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import SkipForward from '@lucide/svelte/icons/skip-forward';
   import Repeat from '@lucide/svelte/icons/repeat';
+  import Minus from '@lucide/svelte/icons/minus';
+  import Plus from '@lucide/svelte/icons/plus';
   import { onMount } from 'svelte';
   import {
     ui,
@@ -548,7 +550,7 @@
             aria-label="Slower playback"
             disabled={ui.playbackRate <= 0.25}
             onclick={() => changeSpeed(-1)}
-            data-tip="Slower preview playback">−</button
+            data-tip="Slower preview playback"><Minus size={14} aria-hidden="true" /></button
           >
           <button
             class="btn btn--mono playback-speed-value"
@@ -563,7 +565,7 @@
             aria-label="Faster playback"
             disabled={ui.playbackRate >= 4}
             onclick={() => changeSpeed(1)}
-            data-tip="Faster preview playback">+</button
+            data-tip="Faster preview playback"><Plus size={14} aria-hidden="true" /></button
           >
         </div>
       </div>

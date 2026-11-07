@@ -1,9 +1,13 @@
 <script lang="ts">
   import { ui } from '../state/ui.svelte.js';
   import { APP_VERSION, CHANGELOG, isNewerVersion } from '../version.js';
+  import { X } from '@lucide/svelte';
 
   function close() {
     ui.changelogOpen = false;
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLButtonElement>('[aria-label="More options"]')?.focus()
+    );
   }
 
   // Releases newer than the version the user last saw get a NEW badge. On a manual
@@ -40,7 +44,9 @@
           <span class="mono-caps">What’s New</span>
           <span class="cl-version mono">v{APP_VERSION}</span>
         </span>
-        <button class="btn btn--icon" onclick={close}>✕</button>
+        <button class="btn btn--icon" aria-label="Close changelog" onclick={close}
+          ><X size={16} /></button
+        >
       </div>
 
       <div class="cl-body">

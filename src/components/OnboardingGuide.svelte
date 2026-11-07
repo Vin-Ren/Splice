@@ -3,6 +3,26 @@
   import { doc, assets, canRedo } from '../state/document.svelte.js';
   import type { Asset, Clip } from '../utils/helpers.js';
   import { onMount } from 'svelte';
+  import {
+    FolderOpen,
+    Film,
+    Move,
+    Scissors,
+    Square,
+    Trash2,
+    Timer,
+    Search,
+    Grip,
+    MapPin,
+    SlidersHorizontal,
+    Download,
+    FolderKanban,
+    Package,
+    Command,
+    CircleCheck,
+    ChevronLeft,
+    ChevronRight
+  } from '@lucide/svelte';
 
   type Step = {
     icon: string;
@@ -16,6 +36,24 @@
     panel?: 'media' | 'timeline' | 'props';
   };
 
+  const stepIcons: Record<string, typeof FolderOpen> = {
+    'folder-open': FolderOpen,
+    film: Film,
+    move: Move,
+    scissors: Scissors,
+    square: Square,
+    trash: Trash2,
+    timer: Timer,
+    search: Search,
+    grip: Grip,
+    'map-pin': MapPin,
+    sliders: SlidersHorizontal,
+    download: Download,
+    'folder-kanban': FolderKanban,
+    package: Package,
+    command: Command
+  };
+
   const z0 = ui.zoom;
 
   const isTrimmed = (c: Clip) => {
@@ -27,28 +65,28 @@
   // Desktop steps — keyboard-centric
   const steps: Step[] = [
     {
-      icon: '📂',
+      icon: 'folder-open',
       title: 'IMPORT MEDIA',
       text: 'Click + IMPORT in the asset rail, or drag video, audio & image files straight onto it.',
       target: '.rail-head-import',
       done: () => assets.length > 0
     },
     {
-      icon: '🎬',
+      icon: 'film',
       title: 'ADD TO THE TIMELINE',
       text: 'Drag an asset from the rail down onto a track lane. Drop it below all the lanes to auto-create a new track for it.',
       target: '.rail-list',
       done: () => doc.clips.length > 0
     },
     {
-      icon: '↔',
+      icon: 'move',
       title: 'MOVE CLIPS',
       text: 'Drag a clip sideways to slide it along its track, or up/down onto another track. Edges snap to nearby clips and the playhead.',
       target: '.tl-scroll',
       done: () => ui.tour.moved
     },
     {
-      icon: '✂',
+      icon: 'scissors',
       title: 'TRIM & SPLIT',
       text: "Drag a clip's left or right edge to trim it. Press B for blade mode then click to cut, or move the playhead and press S to split there. Cuts and trim edges snap nearby; hold Alt to bypass. Escape cancels a trim.",
       keys: ['B', 'S'],
@@ -56,7 +94,7 @@
       done: () => doc.clips.some(isTrimmed)
     },
     {
-      icon: '▢',
+      icon: 'square',
       title: 'SELECT & DUPLICATE',
       text: 'With CUT and DELETE off, click a clip to select it and edit it in Properties. Shift-click adds or removes clips from the selection. D duplicates the selected clip.',
       keys: ['D', 'Shift-click'],
@@ -64,14 +102,14 @@
       done: () => doc.selectedClipId != null
     },
     {
-      icon: '⌫',
+      icon: 'trash',
       title: 'DELETE CLIPS',
       text: 'Click DELETE in the toolbar to turn on the delete tool. Left-click a clip to remove it and close the gap; Shift-click removes it and keeps the space. Only the clicked clip is deleted. Click DELETE again or press Esc to exit. For selected clips, Del closes the gap; Alt+Del or Shift+Del keeps it. Alt-click DELETE to remove the selection and keep the space.',
       keys: ['Shift-click', 'Esc', 'Del', 'Alt+Del'],
       target: '.tl-tools'
     },
     {
-      icon: '⏱',
+      icon: 'timer',
       title: 'SCRUB & PLAY',
       text: 'Click or drag the ruler (or a lane) to move the red playhead. Space plays, J K L shuttle, , and . step one frame, Home/End jump to the ends.',
       keys: ['Space', 'J', 'K', 'L'],
@@ -79,37 +117,37 @@
       done: () => ui.playing || ui.playhead > 0.01
     },
     {
-      icon: '🔍',
+      icon: 'search',
       title: 'ZOOM & PAN',
-      text: 'Ctrl/⌘+scroll (or scroll over the ruler) to zoom; Shift+scroll to pan sideways. F fits the whole sequence, + and − step the zoom.',
+      text: 'Ctrl/command+scroll (or scroll over the ruler) to zoom; Shift+scroll to pan sideways. F fits the whole sequence, + and − step the zoom.',
       keys: ['F', '+', '−'],
       target: '.tl-zoom',
       done: () => Math.abs(ui.zoom - z0) > 0.01
     },
     {
-      icon: '⠿',
+      icon: 'grip',
       title: 'RESIZE THE LAYOUT',
       text: "Drag the dividers to resize panels: the asset rail's right edge, the split between Properties and the preview, and the bar above the timeline.",
       target: '.resize-handle--v',
       done: () => ui.tour.resized
     },
     {
-      icon: '🎞',
+      icon: 'film',
       title: 'TRACKS',
       text: 'Add video/audio tracks, click M on a track header to mute, double-click a head to rename, and right-click to reorder or remove. Upper tracks composite over lower ones.',
       target: '.tl-tools',
       done: () => ui.tour.tracks
     },
     {
-      icon: '📍',
+      icon: 'map-pin',
       title: 'TIMELINE MARKERS',
-      text: 'Press M to drop a marker at the playhead (or click + MARKER in the toolbar). Press M again on a marker or double-click its flag to edit label & color. Drag flags along the ruler to snap to cuts. Jump with Shift+M and ⌥/⌘+Shift+M, or delete with ⌥M.',
+      text: 'Press M to drop a marker at the playhead (or click + MARKER in the toolbar). Press M again on a marker or double-click its flag to edit label & color. Drag flags along the ruler to snap to cuts. Jump with Shift+M and ⌥/command+Shift+M, or delete with ⌥M.',
       keys: ['M', 'Shift+M', 'Alt+M'],
       target: '.tl-tools',
       done: () => doc.markers.length > 0
     },
     {
-      icon: '🎚',
+      icon: 'sliders',
       title: 'CLIP PROPERTIES',
       text: 'With a clip selected, dial in speed, gain, and exact start / duration / end. Trim its edges to the playhead with I and O.',
       keys: ['I', 'O'],
@@ -118,31 +156,31 @@
         doc.clips.some((c) => Math.abs(c.speed - 1) > 0.001 || Math.abs(c.gain - 1) > 0.001)
     },
     {
-      icon: '⤓',
+      icon: 'download',
       title: 'EXPORT',
       text: 'Render to MP4 (H.264/AAC) or WebM at any resolution & fps. Fast Remux copies compatible clips losslessly — no re-encode. Watch the log for live progress detail.',
       target: '.btn.btn--solid',
       done: () => ui.tour.exported
     },
     {
-      icon: '🗂',
+      icon: 'folder-kanban',
       title: 'PROJECTS',
-      text: 'Switch projects from the title menu, or open Settings to rename, tweak export defaults, and export a portable .splice file.',
+      text: 'Open the project name to switch projects or manage .splice files. Use Project Settings for this project’s name and export defaults.',
       target: '.topbar-project',
       done: () => ui.tour.openedProjects
     },
     {
-      icon: '📦',
+      icon: 'package',
       title: 'SHARE A PROJECT',
-      text: 'Export a .splice from Settings, then zip it alongside the asset files. The recipient imports the .splice and re-imports the folder — clips relink by filename.',
+      text: 'Download a .splice from Projects, then zip it alongside the asset files. The recipient opens the .splice and re-imports the folder — clips relink by filename.',
       target: '.topbar-lead',
       done: () => ui.tour.sharedFile
     },
     {
-      icon: '⌘',
+      icon: 'command',
       title: 'UNDO ANYTHING',
-      text: 'Full undo / redo history (⌘Z / ⌘⇧Z), and your edit also survives a page reload — nothing is lost. Try an undo now.',
-      keys: ['⌘Z', '⌘⇧Z'],
+      text: 'Full undo / redo history (commandZ / command⇧Z), and your edit also survives a page reload — nothing is lost. Try an undo now.',
+      keys: ['commandZ', 'command⇧Z'],
       target: '.topbar-actions',
       done: () => canRedo.value
     }
@@ -151,7 +189,7 @@
   // Mobile steps — touch-centric, no keyboard shortcuts
   const mobileSteps: Step[] = [
     {
-      icon: '📂',
+      icon: 'folder-open',
       title: 'IMPORT MEDIA',
       text: 'Tap + IMPORT to pick video, audio & image files from your device.',
       target: '.rail-head-actions',
@@ -159,7 +197,7 @@
       done: () => assets.length > 0
     },
     {
-      icon: '🎬',
+      icon: 'film',
       title: 'ADD TO TIMELINE',
       text: 'Tap + ADD on any asset, or long-press it for more options. The clip lands at the current playhead position.',
       target: '.rail-list',
@@ -167,7 +205,7 @@
       done: () => doc.clips.length > 0
     },
     {
-      icon: '↔',
+      icon: 'move',
       title: 'MOVE CLIPS',
       text: 'Drag a clip left or right to reposition it, or up/down onto another track. Edges snap to nearby clips.',
       target: '.tl-scroll',
@@ -175,7 +213,7 @@
       done: () => ui.tour.moved
     },
     {
-      icon: '✂',
+      icon: 'scissors',
       title: 'TRIM & SPLIT',
       text: "Drag a clip's left or right edge to trim it. Tap a clip to select it, then tap Split in the action bar to cut at the playhead.",
       target: '.tl-scroll',
@@ -183,7 +221,7 @@
       done: () => doc.clips.some(isTrimmed)
     },
     {
-      icon: '▢',
+      icon: 'square',
       title: 'SELECT & EDIT',
       text: 'With CUT and DELETE off, tap a clip to select it. The action bar shows Split, Dup (duplicate), Del (delete and close the gap), and Props (open Properties). To keep the space when deleting, long-press the clip and choose Delete · keep space. You can also tap DELETE in the timeline toolbar, then tap clips to delete and close their gaps. Tap DELETE again to exit.',
       target: '.tl-scroll',
@@ -191,14 +229,14 @@
       done: () => doc.selectedClipId != null
     },
     {
-      icon: '⏱',
+      icon: 'timer',
       title: 'SCRUB & PLAY',
       text: 'Drag the scrub bar or tap the ruler to move the playhead. Tap the play button in the transport controls to play/pause.',
       target: '.transport',
       done: () => ui.playing || ui.playhead > 0.01
     },
     {
-      icon: '🔍',
+      icon: 'search',
       title: 'ZOOM & PAN',
       text: 'Pinch on the timeline to zoom in and out. Drag sideways to pan. Tap + or − in the toolbar to step the zoom.',
       target: '.tl-zoom',
@@ -206,7 +244,7 @@
       done: () => Math.abs(ui.zoom - z0) > 0.01
     },
     {
-      icon: '🎞',
+      icon: 'film',
       title: 'TRACKS',
       text: 'Tap +VID or +AUD in the timeline footer to add tracks. Tap M to mute. Long-press a track header to rename or remove it.',
       target: '.tl-tools',
@@ -214,7 +252,7 @@
       done: () => ui.tour.tracks
     },
     {
-      icon: '📍',
+      icon: 'map-pin',
       title: 'MARKERS',
       text: 'Long-press the timeline or ruler to drop a marker. Tap a marker to seek, drag its flag to reposition, or long-press it to edit its label and color.',
       target: '.tl-scroll',
@@ -222,7 +260,7 @@
       done: () => doc.markers.length > 0
     },
     {
-      icon: '🎚',
+      icon: 'sliders',
       title: 'CLIP PROPERTIES',
       text: 'Tap a clip, then tap Props (or the Properties tab) to adjust speed, gain, and exact start / duration / end.',
       target: '.props.panel',
@@ -231,21 +269,21 @@
         doc.clips.some((c) => Math.abs(c.speed - 1) > 0.001 || Math.abs(c.gain - 1) > 0.001)
     },
     {
-      icon: '⤓',
+      icon: 'download',
       title: 'EXPORT',
-      text: 'Tap EXPORT in the top bar to render an MP4 or WebM. The log shows live progress. Set resolution & fps in Settings.',
+      text: 'Tap EXPORT in the top bar to render an MP4 or WebM. The log shows live progress. Set resolution & fps in Project Settings.',
       target: '.btn.btn--solid',
       done: () => ui.tour.exported
     },
     {
-      icon: '🗂',
+      icon: 'folder-kanban',
       title: 'PROJECTS',
-      text: 'Tap the project name at the top to switch projects. Open Settings to rename, tweak defaults, or save a .splice file.',
+      text: 'Tap the project name to switch projects or manage .splice files. Open Project Settings to rename this project or change its export defaults.',
       target: '.topbar-project',
       done: () => ui.tour.openedProjects
     },
     {
-      icon: '↩',
+      icon: 'command',
       title: 'UNDO ANYTHING',
       text: 'Tap the undo / redo buttons in the top bar. Your edits survive a page reload — nothing is lost.',
       target: '.topbar-actions',
@@ -282,6 +320,7 @@
 
   const completed = $derived(new Set(activeSteps.flatMap((s, i) => (s.done?.() ? [i] : []))));
   const curDone = $derived(completed.has(step));
+  const ActiveStepIcon = $derived(stepIcons[activeSteps[step]?.icon] ?? CircleCheck);
   const doneCount = $derived(completed.size);
 
   const doneOnArrival = new Set<number>();
@@ -299,6 +338,9 @@
   function dismiss() {
     ui.onboardingVisible = false;
     localStorage.setItem('splice_onboard', '1');
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLButtonElement>('[aria-label="More options"]')?.focus()
+    );
   }
 
   function next() {
@@ -511,7 +553,11 @@
       >
     </div>
     <div class="onboarding-body">
-      <div class="onboarding-icon">{curDone ? '✓' : activeSteps[step].icon}</div>
+      {#if curDone}
+        <div class="onboarding-icon"><CircleCheck size={22} /></div>
+      {:else}
+        <div class="onboarding-icon"><ActiveStepIcon size={22} /></div>
+      {/if}
       <div class="onboarding-copy">
         <div class="onboarding-title mono-caps">{activeSteps[step].title}</div>
         <div class="onboarding-text">{activeSteps[step].text}</div>
@@ -549,13 +595,18 @@
       </div>
       <div class="onboarding-nav">
         {#if step > 0}
-          <button class="btn btn--icon" onclick={prev} data-tip="Previous ( ← )">&#x2190;</button>
+          <button
+            class="btn btn--icon"
+            aria-label="Previous step"
+            onclick={prev}
+            data-tip="Previous ( ← )"><ChevronLeft size={16} aria-hidden="true" /></button
+          >
         {/if}
         <button
           class="btn btn--mono btn--solid{curDone && !isLast ? ' is-ready' : ''}"
           onclick={next}
         >
-          {isLast ? 'DONE' : 'NEXT →'}
+          {#if isLast}DONE{:else}NEXT <ChevronRight size={14} aria-hidden="true" />{/if}
         </button>
       </div>
     </div>

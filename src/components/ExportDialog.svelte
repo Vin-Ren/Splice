@@ -4,9 +4,10 @@
   import { fileStore } from '../engine/mediaStore.js';
   import { estimateExport, type ExportEstimate } from '../engine/exportEstimate.js';
   import type { ExportClip } from '../engine/Exporter.js';
-  import type { ExportResolution } from '../state/ui.svelte.js';
   import { formatRuler } from '../utils/helpers.js';
+  import ExportSettingsFields from './ExportSettingsFields.svelte';
   import { canEncodeVideo, canEncodeAudio } from 'mediabunny';
+  import { X, Zap, CircleCheck, TriangleAlert, Download } from '@lucide/svelte';
 
   // Probe whether this browser can ENCODE H.264/AAC *natively* (fast path). Many
   // Chromium builds can decode but not encode avc1/aac; when native encode is missing
@@ -139,26 +140,6 @@
     if (logEl) logEl.scrollTop = logEl.scrollHeight;
   });
 
-  const resolutions: { value: ExportResolution; label: string }[] = [
-    { value: 'source', label: 'Source' },
-    { value: '480p', label: '480p' },
-    { value: '720p', label: '720p' },
-    { value: '1080p', label: '1080p' },
-    { value: '1440p', label: '1440p' },
-    { value: '2160p', label: '2160p (4K)' },
-    { value: 'custom', label: 'Custom W×H' }
-  ];
-
-  function onCustomWidth(e: Event) {
-    const v = parseInt((e.target as HTMLInputElement).value, 10);
-    if (Number.isFinite(v) && v > 0) project.settings.customWidth = v;
-  }
-  function onCustomHeight(e: Event) {
-    const v = parseInt((e.target as HTMLInputElement).value, 10);
-    if (Number.isFinite(v) && v > 0) project.settings.customHeight = v;
-  }
-  const fpsOptions = [24, 25, 30, 60];
-
   function fmtEta(sec: number | null): string {
     if (sec == null) return 'estimating…';
     if (sec < 1) return 'almost done';
@@ -185,7 +166,9 @@
       <div class="shortcuts-head">
         <span class="mono-caps">Export</span>
         {#if ui.exportJob.status !== 'running'}
-          <button class="btn btn--icon" onclick={onClose}>✕</button>
+          <button class="btn btn--icon" aria-label="Close export" onclick={onClose}
+            ><X size={16} /></button
+          >
         {/if}
       </div>
 
@@ -215,75 +198,9 @@
               >
             </div>
 
-            <label class="export-field">
-              <span class="export-label mono">RESOLUTION</span>
-              <span class="export-res">
-                <select class="export-select mono" bind:value={project.settings.resolution}>
-                  {#each resolutions as r}<option value={r.value}>{r.label}</option>{/each}
-                </select>
-                <button
-                  class="btn btn--mono"
-                  onclick={() => {
-                    project.settings.resolution = 'source';
-                  }}
-                  disabled={project.settings.resolution === 'source'}
-                  data-tip="Match the first source clip's resolution">USE SOURCE</button
-                >
-              </span>
-            </label>
-
-            {#if project.settings.resolution === 'custom'}
-              <div class="export-field">
-                <span class="export-label mono">W × H</span>
-                <span class="export-res export-res--dims">
-                  <input
-                    class="export-select mono export-dim-input"
-                    type="number"
-                    min="2"
-                    step="2"
-                    value={project.settings.customWidth ?? 1920}
-                    onchange={onCustomWidth}
-                    data-tip="Output width in pixels (must be even)"
-                  />
-                  <span class="mono" style="color:var(--muted)">×</span>
-                  <input
-                    class="export-select mono export-dim-input"
-                    type="number"
-                    min="2"
-                    step="2"
-                    value={project.settings.customHeight ?? 1080}
-                    onchange={onCustomHeight}
-                    data-tip="Output height in pixels (must be even)"
-                  />
-                </span>
-              </div>
-            {/if}
-
-            <label class="export-field">
-              <span class="export-label mono">FRAME RATE</span>
-              <select class="export-select mono" bind:value={project.settings.fps}>
-                {#each fpsOptions as f}<option value={f}>{f} fps</option>{/each}
-              </select>
-            </label>
-            <label class="export-field">
-              <span class="export-label mono">QUALITY</span>
-              <select class="export-select mono" bind:value={project.settings.quality}>
-                <option value="source">Match source bitrate</option>
-                <option value="high">High</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
-              </select>
-            </label>
-            <label class="export-field">
-              <span class="export-label mono">FORMAT</span>
-              <select class="export-select mono" bind:value={project.settings.format}>
-                <option value="auto">Auto (MP4 if supported)</option>
-                <option value="mp4">MP4 · H.264/AAC</option>
-                <option value="webm">WebM · VP9/Opus</option>
-              </select>
-            </label>
+            <ExportSettingsFields />
             <label class="export-field export-field--check">
-              <span class="export-label mono">⚡ FAST REMUX</span>
+              <span class="export-label mono"><Zap size={14} /> FAST REMUX</span>
               <input
                 type="checkbox"
                 class="export-check"
@@ -319,12 +236,13 @@
                 This browser can't <b>natively</b> encode H.264/AAC. Choosing <b>MP4</b> uses a
                 built-in software H.264 encoder (single-pass, ~1.7 MB one-time download) plus AAC
                 audio — a real MP4, just slower (CPU-bound). For the <b>fastest</b> re-encode, pick
-                <b>WebM</b> (GPU-accelerated VP9), or use ⚡ Fast Remux to make an MP4 instantly from
-                compatible clips.
+                <b>WebM</b> (GPU-accelerated VP9), or use Fast Remux to make an MP4 instantly from compatible
+                clips.
               </div>
             {:else if mp4Cap === true}
               <div class="export-cap export-cap--ok mono">
-                ✓ This browser can natively encode H.264/AAC — fast MP4 export available.
+                <CircleCheck size={14} /> This browser can natively encode H.264/AAC — fast MP4 export
+                available.
               </div>
             {/if}
           </div>
@@ -337,6 +255,10 @@
             >
           </div>
         {:else if ui.exportJob.status === 'running'}
+          <div class="export-note mono">
+            Keep this tab open. Refreshing or leaving stops the export. Your media will need to be
+            re-imported after a reload.
+          </div>
           <div class="export-status mono">
             {ui.exportJob.message ?? 'ENCODING…'}
             {ui.exportJob.pct}%
@@ -349,16 +271,21 @@
             <button class="btn btn--mono btn--danger-ghost" onclick={onCancel}>CANCEL</button>
           </div>
         {:else if ui.exportJob.status === 'done'}
-          <div class="export-status mono">✓ EXPORT COMPLETE</div>
+          <div class="export-status mono"><CircleCheck size={16} /> EXPORT COMPLETE</div>
           <div class="export-sub">
             {ui.exportJob.filename}{ui.exportJob.sizeBytes
               ? ` · ${fmtSize(ui.exportJob.sizeBytes)}`
               : ''}
           </div>
-          {#if ui.exportJob.note}<div class="export-note mono">⚠ {ui.exportJob.note}</div>{/if}
+          {#if ui.exportJob.note}<div class="export-note mono">
+              <TriangleAlert size={14} />
+              {ui.exportJob.note}
+            </div>{/if}
           <div class="export-actions">
             <button class="btn btn--mono" onclick={onClose}>CLOSE</button>
-            <button class="btn btn--mono btn--solid" onclick={download}>↓ DOWNLOAD</button>
+            <button class="btn btn--mono btn--solid" onclick={download}
+              ><Download size={14} /> DOWNLOAD</button
+            >
           </div>
         {:else if ui.exportJob.status === 'canceled'}
           <div class="export-status mono">EXPORT CANCELED</div>
@@ -411,44 +338,6 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-  }
-  .export-field {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-  }
-  .export-label {
-    font-size: 10px;
-    letter-spacing: 0.1em;
-    color: var(--muted);
-  }
-  .export-select {
-    font-family: var(--mono);
-    font-size: 12px;
-    padding: 5px 8px;
-    border: 2px solid var(--ink);
-    background: var(--surface);
-    color: var(--ink);
-    min-width: 200px;
-    border-radius: 0;
-  }
-  .export-res {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-  }
-  .export-res .export-select {
-    min-width: 120px;
-  }
-  .export-res--dims {
-    align-items: center;
-    gap: 6px;
-  }
-  .export-dim-input {
-    min-width: 0;
-    width: 80px;
-    text-align: center;
   }
   .export-field--check {
     cursor: pointer;
@@ -539,28 +428,11 @@
      ~330px dialog, so stack each field (label above a full-width control) and let
      the wrapped controls fit the width instead of being clipped. */
   @media (max-width: 480px) {
-    .export-field {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 4px;
-    }
     /* the checkbox stays inline next to its label */
     .export-field--check {
       flex-direction: row;
       align-items: center;
       justify-content: space-between;
-    }
-    .export-select {
-      min-width: 0;
-      width: 100%;
-    }
-    .export-res {
-      flex-wrap: wrap;
-    }
-    .export-res .export-select {
-      min-width: 0;
-      flex: 1 1 140px;
-      width: auto;
     }
     .export-actions {
       flex-wrap: wrap;

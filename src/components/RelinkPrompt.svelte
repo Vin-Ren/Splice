@@ -3,6 +3,7 @@
   import { assets } from '../state/document.svelte.js';
   import { formatTC } from '../utils/helpers.js';
   import type { Asset } from '../utils/helpers.js';
+  import { X, CircleCheck } from '@lucide/svelte';
 
   // Re-importing relinks offline assets by filename — same handler the asset bin uses.
   let { onImport }: { onImport: (files: File[]) => void } = $props();
@@ -45,7 +46,9 @@
     >
       <div class="shortcuts-head">
         <span class="mono-caps">Relink Media</span>
-        <button class="btn btn--icon" onclick={close}>✕</button>
+        <button class="btn btn--icon" aria-label="Close relink prompt" onclick={close}
+          ><X size={16} /></button
+        >
       </div>
 
       <div class="export-body">
@@ -78,7 +81,9 @@
             <button class="btn btn--mono" onclick={close}>LATER</button>
           </div>
         {:else}
-          <div class="rl-done mono">✓ All media relinked — you're good to go.</div>
+          <div class="rl-done mono">
+            <CircleCheck size={14} /> All media relinked — you're good to go.
+          </div>
           <div class="rl-actions rl-actions--end">
             <button class="btn btn--mono rl-primary" onclick={close}>DONE</button>
           </div>

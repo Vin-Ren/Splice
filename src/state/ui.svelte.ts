@@ -58,6 +58,16 @@ function applyTheme(t: string) {
   else document.documentElement.removeAttribute('data-theme');
 }
 
+export function setTheme(theme: 'system' | 'light' | 'dark') {
+  ui.theme = theme;
+  try {
+    localStorage.setItem('splice_theme', theme);
+  } catch {
+    /* storage can be unavailable */
+  }
+  applyTheme(theme);
+}
+
 function loadPlaybackVolumePercent(): number {
   try {
     const saved = localStorage.getItem('splice_playback_volume');
@@ -104,6 +114,7 @@ export const ui = $state({
   menu: null as MenuState | null,
   flashId: null as string | null,
   shortcutsOpen: false,
+  aboutOpen: false,
   welcomeDone: typeof localStorage !== 'undefined' && !!localStorage.getItem('splice_welcome'),
   onboardingVisible: typeof localStorage === 'undefined' || !localStorage.getItem('splice_onboard'),
   theme: loadTheme() as 'system' | 'light' | 'dark',
@@ -119,6 +130,7 @@ export const ui = $state({
   exportLog: [] as string[],
   // project settings dialog visibility
   projectSettingsOpen: false,
+  projectManagerOpen: false,
   // "report an issue" dialog visibility
   reportOpen: false,
   // "new project" chooser (blank vs. import .splice) visibility

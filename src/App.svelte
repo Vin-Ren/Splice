@@ -18,6 +18,8 @@
   import RelinkPrompt from './components/RelinkPrompt.svelte';
   import ChangelogDialog from './components/ChangelogDialog.svelte';
   import MarkerDialog from './components/MarkerDialog.svelte';
+  import AboutDialog from './components/AboutDialog.svelte';
+  import ProjectManager from './components/ProjectManager.svelte';
 
   import {
     dispatch,
@@ -28,6 +30,7 @@
     addAssetToNewTrack,
     project,
     projectLoad,
+    flushProjectSave,
     copySelection
   } from './state/document.svelte.js';
   import {
@@ -551,6 +554,27 @@
   let exportCancelFlag = false;
   let exportController: AbortController | null = null;
 
+  // Native browser warning only while rendering. Browsers control its wording.
+  $effect(() => {
+    if (ui.exportJob?.status !== 'running') return;
+    const protectExport = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', protectExport);
+    return () => window.removeEventListener('beforeunload', protectExport);
+  });
+
+  onMount(() => {
+    const flush = () => flushProjectSave();
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', flush);
+    };
+  });
+
   // Append a timestamped line to the export log shown in the dialog.
   function logExport(msg: string) {
     const t = new Date().toLocaleTimeString([], { hour12: false });
@@ -736,6 +760,9 @@
     const { width, height } = projectDimensions();
     const totalDuration = exportDuration() || 0;
     const exportFiles = new Map(fileStore);
+
+    // Ensure the latest timeline/settings survive a refresh during rendering.
+    flushProjectSave();
 
     const exportClips = buildExportClips();
 
@@ -1316,6 +1343,8 @@
     clips={buildExportClips()}
   />
   <ProjectSettings />
+  <AboutDialog />
+  <ProjectManager />
   <ReportIssue />
   <NewProjectDialog onCreated={afterNewProject} />
   <RelinkPrompt onImport={handleImport} />

@@ -1,30 +1,26 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { chromium } from 'playwright';
-import { createServer } from 'vite';
+import {
+  closeCheckHarness,
+  createCheckServer,
+  listenCheckServer,
+  launchCheckBrowser,
+  createIsolatedPage
+} from './check-harness.mjs';
 
-const REAL_MEDIA_PATH =
-  process.env.SPLICE_TEST_MEDIA ||
-  path.join(os.homedir(), 'Downloads', 'Grow Together With COMPFEST [9CCkPeDKEPs].webm');
-const hasRealMedia = fs.existsSync(REAL_MEDIA_PATH);
+const REAL_MEDIA_PATH = process.env.SPLICE_TEST_MEDIA;
+const hasRealMedia = Boolean(REAL_MEDIA_PATH && fs.existsSync(REAL_MEDIA_PATH));
+if (REAL_MEDIA_PATH && !hasRealMedia)
+  throw new Error(`SPLICE_TEST_MEDIA does not exist: ${REAL_MEDIA_PATH}`);
 
-const server = await createServer({
-  server: { host: '127.0.0.1', port: 0 },
-  optimizeDeps: { include: ['mediabunny', '@soundtouchjs/core'] }
-});
+const server = await createCheckServer();
 
 let browser;
 try {
-  await server.listen();
-  browser = await chromium.launch({
-    headless: true,
-    executablePath:
-      process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
-      '/home/ren/.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'
-  });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+  await listenCheckServer(server);
+  browser = await launchCheckBrowser(chromium);
+  const page = await createIsolatedPage(browser, { viewport: { width: 1280, height: 1000 } });
   page.setDefaultTimeout(60000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -235,7 +231,7 @@ try {
 
     await page.waitForFunction(() => {
       const el = document.querySelector('.export-dialog');
-      return el?.textContent?.includes('SIZE ESTIMATE') && el?.textContent?.includes('≈');
+      return el?.textContent?.includes('SAMPLED SIZE') && el?.textContent?.includes('≈');
     });
     const estField = await dialog
       .locator('.export-field')
@@ -317,6 +313,5 @@ try {
 
   assert.deepEqual(errors, [], 'Expected no uncaught page errors');
 } finally {
-  await browser?.close();
-  await server.close();
+  await closeCheckHarness(server, browser);
 }

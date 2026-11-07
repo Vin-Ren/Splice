@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ui } from '../state/ui.svelte.js';
   import { APP_VERSION } from '../version.js';
+  import { LockKeyhole, Zap, HardDrive, Scissors, Smartphone } from '@lucide/svelte';
 
   function close() {
     ui.welcomeDone = true;
@@ -22,31 +23,31 @@
         </p>
         <ul class="welcome-list">
           <li>
-            <span class="w-icon">🔒</span><span
+            <span class="w-icon"><LockKeyhole size={16} /></span><span
               ><strong>Private</strong> — your media never leaves this browser. Nothing is uploaded.</span
             >
           </li>
           <li>
-            <span class="w-icon">⚡</span><span
+            <span class="w-icon"><Zap size={16} /></span><span
               ><strong>Runs on your device</strong> — playback &amp; MP4 export happen locally. Big files
               or long timelines can take a while.</span
             >
           </li>
           <li>
-            <span class="w-icon">💾</span><span
+            <span class="w-icon"><HardDrive size={16} /></span><span
               ><strong>Saved in this browser</strong> — clearing site data erases projects. Export a
               <em>.splice</em> file to keep one.</span
             >
           </li>
           <li>
-            <span class="w-icon">✂</span><span
+            <span class="w-icon"><Scissors size={16} /></span><span
               ><strong>Quick cuts, not effects</strong> — built for simple assembly, not colour grading.</span
             >
           </li>
         </ul>
         <p class="welcome-mobile mono">
-          📱 Built for desktop. It works on phones &amp; tablets, but a larger screen and a mouse
-          give the best experience.
+          <Smartphone size={14} aria-hidden="true" /> Built for desktop. It works on phones &amp; tablets,
+          but a larger screen and a mouse give the best experience.
         </p>
       </div>
       <div class="welcome-foot">

@@ -4,6 +4,7 @@
   import { MARKER_COLORS } from '../utils/editing.js';
   import type { MarkerColor } from '../utils/helpers.js';
   import TimecodeInput from './TimecodeInput.svelte';
+  import { X } from '@lucide/svelte';
 
   const marker = $derived(doc.markers.find((m) => m.id === ui.editingMarkerId));
 
@@ -63,7 +64,9 @@
     <div class="shortcuts-dialog marker-dialog">
       <div class="shortcuts-head">
         <span class="mono-caps">Edit Marker</span>
-        <button class="btn btn--icon" onclick={close}>✕</button>
+        <button class="btn btn--icon" aria-label="Close marker editor" onclick={close}
+          ><X size={16} /></button
+        >
       </div>
 
       <div class="marker-body">

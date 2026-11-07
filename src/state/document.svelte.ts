@@ -613,7 +613,7 @@ export const projectLoad = $state({ epoch: 0 });
 let _saveTimer = 0;
 
 // Synchronously write the active project blob + pointer + registry entry.
-function persistNow() {
+function persistNow(): boolean {
   const p = hist.present;
   try {
     const manifest: AssetManifestEntry[] = assets.map((a) => ({
@@ -643,9 +643,17 @@ function persistNow() {
     const reg = readRegistry().filter((e) => e.id !== project.id);
     reg.push({ id: project.id, name: project.name, updatedAt: Date.now() });
     writeRegistry(reg);
+    return true;
   } catch {
-    /* quota or private mode */
+    return false;
   }
+}
+
+// Flush pending autosave work before long-running exports or page lifecycle changes.
+export function flushProjectSave(): boolean {
+  clearTimeout(_saveTimer);
+  _saveTimer = 0;
+  return persistNow();
 }
 
 function scheduleSave() {

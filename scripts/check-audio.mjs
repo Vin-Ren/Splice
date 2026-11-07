@@ -1,27 +1,25 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { createServer } from 'vite';
+import {
+  closeCheckHarness,
+  createCheckServer,
+  listenCheckServer,
+  launchCheckBrowser,
+  createIsolatedPage
+} from './check-harness.mjs';
 
 // Run against actual Web Audio and the Vite worker bundle, without the editor UI.
 // Optionally set PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH to a local Chromium binary.
-const server = await createServer({
-  server: { host: '127.0.0.1', port: 0 },
-  optimizeDeps: { include: ['mediabunny', '@soundtouchjs/core'] }
-});
+const server = await createCheckServer();
 server.middlewares.use('/__audio-check', (_request, response) => {
   response.setHeader('Content-Type', 'text/html');
   response.end('<!doctype html><title>Splice audio checks</title>');
 });
 let browser;
 try {
-  await server.listen();
-  browser = await chromium.launch({
-    headless: true,
-    executablePath:
-      process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
-      '/home/ren/.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'
-  });
-  const page = await browser.newPage();
+  await listenCheckServer(server);
+  browser = await launchCheckBrowser(chromium);
+  const page = await createIsolatedPage(browser);
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await page.goto(`${server.resolvedUrls.local[0]}__audio-check`);
@@ -214,6 +212,7 @@ try {
       () => false,
       (error) => error.name === 'AbortError'
     );
+    // Let the expensive worker start before aborting so this exercises cancellation mid-processing.
     await new Promise((resolve) => setTimeout(resolve, 10));
     const abortTime = performance.now();
     controller.abort();
@@ -346,6 +345,7 @@ try {
       pausedMixer.pause();
       check(!pausedMixer.preparing, 'Paused playback still reports preparation');
       await prepareAudioRegion(pausedMixer.getBuffer('a'), 1, 5, 1.7);
+      // Allow the queued prepare callback to settle and verify it cannot restart paused audio.
       await new Promise((resolve) => setTimeout(resolve, 20));
       check(!pausedMixer.playing, 'Late audio preparation restarts a paused preview');
       check(
@@ -377,6 +377,7 @@ try {
       await releasedMixer.loadBuffer('a', wav(tone));
       releasedMixer.play([clip({ speed: 1.998877 })], 0);
       releasedMixer.releaseBuffers();
+      // Leave the queued playback preparation window open to catch a late start after release.
       await new Promise((resolve) => setTimeout(resolve, 30));
       check(
         !releasedMixer.playing && rms(await releasedContext.startRendering(), 0, 4) === 0,
@@ -413,6 +414,7 @@ try {
         collected = true;
         return value;
       });
+      // Keep decode blocked for an observation interval to verify export snapshots don't await it.
       await new Promise((resolve) => setTimeout(resolve, 20));
       check(!collected, 'Export does not wait for audio decode');
       finishDecode();
@@ -668,6 +670,5 @@ try {
   assert.deepEqual(pageErrors, [], 'Unexpected browser errors');
   for (const check of checks) console.log(`✓ ${check}`);
 } finally {
-  await browser?.close();
-  await server.close();
+  await closeCheckHarness(server, browser);
 }

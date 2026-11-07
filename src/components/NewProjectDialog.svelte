@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ui } from '../state/ui.svelte.js';
   import { newProject, importProjectJSON, doc, assets } from '../state/document.svelte.js';
+  import { X, Upload, TriangleAlert, Plus } from '@lucide/svelte';
 
   // Called after a blank project is created or a .splice is imported, so the host
   // can reset the playhead / preview / selection.
@@ -17,17 +18,20 @@
   }
 
   function createBlank() {
+    if (ui.exportJob?.status === 'running') return;
     newProject();
     onCreated?.();
     close();
   }
 
   function pickFile() {
+    if (ui.exportJob?.status === 'running') return;
     importError = '';
     fileInput?.click();
   }
 
   async function onFile(e: Event) {
+    if (ui.exportJob?.status === 'running') return;
     const input = e.target as HTMLInputElement;
     const file = (input.files ?? [])[0];
     input.value = '';
@@ -59,7 +63,9 @@
     >
       <div class="shortcuts-head">
         <span class="mono-caps">New Project</span>
-        <button class="btn btn--icon" onclick={close}>✕</button>
+        <button class="btn btn--icon" aria-label="Close new project" onclick={close}
+          ><X size={16} /></button
+        >
       </div>
 
       <div class="export-body">
@@ -71,12 +77,12 @@
 
         <div class="np-choices">
           <button class="np-choice" onclick={createBlank}>
-            <span class="np-icon">＋</span>
+            <span class="np-icon"><Plus size={18} /></span>
             <span class="np-choice-title mono-caps">Blank Project</span>
             <span class="np-choice-sub">Start with an empty timeline.</span>
           </button>
           <button class="np-choice" onclick={pickFile}>
-            <span class="np-icon">⬆</span>
+            <span class="np-icon"><Upload size={18} /></span>
             <span class="np-choice-title mono-caps">Import .splice</span>
             <span class="np-choice-sub"
               >Open a saved project file. Re-import its media folder to relink clips.</span
@@ -84,7 +90,10 @@
           </button>
         </div>
 
-        {#if importError}<div class="np-error mono">⚠ {importError}</div>{/if}
+        {#if importError}<div class="np-error mono">
+            <TriangleAlert size={14} />
+            {importError}
+          </div>{/if}
       </div>
     </div>
   </div>

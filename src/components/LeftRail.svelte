@@ -5,6 +5,7 @@
   import type { Asset } from '../utils/helpers.js';
   import { longpress } from '../utils/longpress.js';
   import { getThumbnails } from '../engine/visuals.svelte.js';
+  import { ChevronLeft, X } from '@lucide/svelte';
 
   let {
     onImport,
@@ -180,7 +181,8 @@
             ui.railOpen = false;
             ui.tour.resized = true;
           }}
-          data-tip="Collapse rail">‹</button
+          aria-label="Collapse asset rail"
+          data-tip="Collapse rail"><ChevronLeft size={14} /></button
         >
       </div>
       <div class="rail-head-actions">
@@ -265,9 +267,10 @@
             {/if}
             <button
               class="asset-remove th-btn"
+              aria-label={`Remove ${asset.name}`}
               data-tip="Remove asset (Shift-click to skip confirm)"
               onclick={(e) => discardAsset(e, asset.id)}
-              onmousedown={(e) => e.stopPropagation()}>×</button
+              onmousedown={(e) => e.stopPropagation()}><X size={14} /></button
             >
           </div>
         {/each}

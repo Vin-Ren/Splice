@@ -1,22 +1,19 @@
 import assert from 'node:assert/strict';
 import { chromium, firefox } from 'playwright';
-import { createServer } from 'vite';
-const server = await createServer({
-  server: { host: '127.0.0.1', port: 0 },
-  optimizeDeps: { include: ['mediabunny', '@soundtouchjs/core'] }
-});
+import {
+  closeCheckHarness,
+  createCheckServer,
+  listenCheckServer,
+  launchCheckBrowser,
+  createIsolatedPage
+} from './check-harness.mjs';
+const server = await createCheckServer();
 let browser;
 try {
-  await server.listen();
+  await listenCheckServer(server);
   const useFirefox = process.env.SPLICE_TEST_BROWSER === 'firefox';
-  browser = await (useFirefox ? firefox : chromium).launch({
-    headless: true,
-    executablePath: useFirefox
-      ? undefined
-      : process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
-        '/home/ren/.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'
-  });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  browser = await launchCheckBrowser(useFirefox ? firefox : chromium);
+  const page = await createIsolatedPage(browser, { viewport: { width: 1440, height: 1000 } });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => {
@@ -186,9 +183,11 @@ try {
       Array.from({ length: 200 }, (_, i) => i / 20),
       'stress'
     );
+    // Keep a fixed render window to load the initial thumbnail set before rapid zoom starts.
     await new Promise((resolve) => setTimeout(resolve, 250));
     for (const zoom of [300, 260, 200, 160, 100, 80, 40, 160, 320, 160, 80, 40]) {
       v.ui.zoom = zoom;
+      // This interval deliberately stresses redraw cadence while zoom changes faster than decoding.
       await new Promise((resolve) => setTimeout(resolve, 24));
       const urls = [...document.querySelectorAll('.film-cell')].map(
         (el) => getComputedStyle(el).backgroundImage.match(/url\(["']?(.*?)["']?\)/)?.[1]
@@ -211,6 +210,7 @@ try {
   });
   assert.deepEqual(rapidZoom, [], 'rapid zoom must retain valid decoded thumbnail backgrounds');
   await page.evaluate(() => window.visualTest.cancelThumbnailWindow('visual-video', 'stress'));
+  // Wait through the canceled request's processing window to catch late/revoked thumbnail URLs.
   await page.waitForTimeout(450);
   console.log('✓ rapid zoom-out keeps decoded frames visible without revoked or empty backgrounds');
   await page.evaluate(async () => {
@@ -252,6 +252,7 @@ try {
       gain: 1
     });
   });
+  // Observe a full background thumbnail request window to ensure offscreen clips stay unrequested.
   await page.waitForTimeout(500);
   assert.equal(
     await page.evaluate(() => window.visualTest.getThumbnails('hidden-video')),
@@ -269,6 +270,7 @@ try {
       Array.from({ length: 200 }, (_, i) => i / 20)
     );
   });
+  // This stress window lets the bounded-cache request finish before checking its cap.
   await page.waitForTimeout(500);
   assert.ok(
     await page.evaluate(() => window.visualTest.getThumbnails('visual-video').length <= 96)
@@ -279,6 +281,7 @@ try {
     v.fileStore.delete('visual-video');
     v.releaseVisuals(['visual-video']);
   });
+  // Keep the release test open long enough for an in-flight decode to attempt completion.
   await page.waitForTimeout(300);
   assert.equal(
     await page.evaluate(() => window.visualTest.getThumbnails('visual-video')),
@@ -294,11 +297,11 @@ try {
     await v.generateThumbnails('low-power', v.file, 10, v.thumbnailCount(10));
     v.requestThumbnails('low-power', v.file, 10, [0, 1, 2, 3]);
   });
+  // Give low-power thumbnail scheduling time to honor its one-poster policy.
   await page.waitForTimeout(250);
   assert.equal(await page.evaluate(() => window.visualTest.getThumbnails('low-power').length), 1);
   console.log('✓ low-power devices keep the single-poster policy');
   assert.deepEqual(errors, []);
 } finally {
-  await browser?.close();
-  await server.close();
+  await closeCheckHarness(server, browser);
 }
