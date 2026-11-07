@@ -1,5 +1,20 @@
 import { Stretch, SoundTouch } from '@soundtouchjs/core';
 
+/** Shared configuration for export and continuous preview processing. */
+export function createTempoProcessor(sampleRate: number, speed: number, pitchSemitones = 0) {
+  const processor =
+    pitchSemitones === 0
+      ? new Stretch({ sampleRate, createBuffers: true })
+      : new SoundTouch({ sampleRate });
+  if (processor instanceof SoundTouch) {
+    processor.pitchSemitones = pitchSemitones;
+    // These public pipeline stages combine tempo and deliberate pitch in one
+    // pass. Their rate product stays equal to the requested clip speed.
+    processor.stretch.tempo = speed / processor.virtualPitch;
+  } else processor.tempo = speed;
+  return processor;
+}
+
 /** Offline WSOLA tempo change. SoundTouch consumes interleaved stereo frames. */
 export function* stretchAudioSteps(
   channels: Float32Array[],
@@ -24,16 +39,7 @@ export function* stretchAudioSteps(
       'Audio at this speed is too large to prepare. Split the clip or increase its speed.'
     );
   const output = channels.map(() => new Float32Array(outputFrames));
-  const processor =
-    pitchSemitones === 0
-      ? new Stretch({ sampleRate, createBuffers: true })
-      : new SoundTouch({ sampleRate });
-  if (processor instanceof SoundTouch) {
-    processor.pitchSemitones = pitchSemitones;
-    // These public pipeline stages combine tempo and deliberate pitch in one
-    // pass. Their rate product stays equal to the requested clip speed.
-    processor.stretch.tempo = speed / processor.virtualPitch;
-  } else processor.tempo = speed;
+  const processor = createTempoProcessor(sampleRate, speed, pitchSemitones);
   const input = processor.inputBuffer!;
   const result = processor.outputBuffer!;
   const chunkSize = 4096;

@@ -131,9 +131,9 @@
     gap: 6px;
   }
   .marker-label {
-    font-size: 10px;
+    font-size: var(--font-size-label);
     letter-spacing: 0.08em;
-    color: var(--muted);
+    color: var(--ink);
   }
   .marker-input {
     background: var(--bg);

@@ -1,3 +1,4 @@
+import { connectStereoLevels } from './stereoLevels.js';
 /**
  * Exporter — main-thread, mediabunny-based, single-encode.
  *
@@ -52,6 +53,8 @@ export interface ExportClip {
   out: number;
   speed: number;
   gain: number;
+  leftGain?: number;
+  rightGain?: number;
   muted: boolean;
   pitchSemitones?: number;
 }
@@ -337,7 +340,8 @@ export async function mixAudio(
       node.buffer = region.buffer;
       const gain = octx.createGain();
       gain.gain.value = c.gain;
-      node.connect(gain).connect(master);
+      node.connect(gain);
+      connectStereoLevels(octx, gain, master, c.leftGain, c.rightGain);
       const elapsed = Math.max(0, -c.trackStart);
       if (elapsed >= region.duration) continue;
       node.start(Math.max(0, c.trackStart), region.offset + elapsed, region.duration - elapsed);
@@ -693,7 +697,7 @@ async function selectChain(opts: ExportOptions): Promise<Encoder[]> {
     !opts.forceSoftwareH264 &&
     (await canEncodeVideo('avc', { width: opts.width, height: opts.height }).catch(() => false));
   if (nativeAvc) return [nativeMp4Hardware, nativeMp4, softwareMp4, webmHardware, webm];
-  // No usable native H.264: explicit MP4 uses software; 'auto' stays WebM for speed.
+  // No usable native H.264: explicit MP4 tries software; Auto uses WebM.
   return opts.format === 'mp4' ? [softwareMp4, webmHardware, webm] : [webmHardware, webm];
 }
 

@@ -27,13 +27,13 @@
 {#if ui.menu}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div style="position:fixed;inset:0;z-index:1199" onpointerdown={closeMenu}></div>
-  <div class="ctxmenu" bind:this={menuEl} style="left:{pos.x}px;top:{pos.y}px">
+  <div class="ds-menu ctxmenu" bind:this={menuEl} style="left:{pos.x}px;top:{pos.y}px">
     {#each ui.menu.items as item}
       {#if item.divider}
         <div class="ctx-div"></div>
       {:else}
         <button
-          class="ctx-item{item.danger ? ' is-danger' : ''}"
+          class="ds-menu-item ctx-item{item.danger ? ' is-danger' : ''}"
           disabled={item.disabled}
           onclick={() => handleItem(item)}
         >

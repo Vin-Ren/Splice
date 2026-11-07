@@ -6,24 +6,7 @@
   import type { ExportClip } from '../engine/Exporter.js';
   import { formatRuler } from '../utils/helpers.js';
   import ExportSettingsFields from './ExportSettingsFields.svelte';
-  import { canEncodeVideo, canEncodeAudio } from 'mediabunny';
   import { X, Zap, CircleCheck, TriangleAlert, Download } from '@lucide/svelte';
-
-  // Probe whether this browser can ENCODE H.264/AAC *natively* (fast path). Many
-  // Chromium builds can decode but not encode avc1/aac; when native encode is missing
-  // MP4 still works via the bundled software encoder, just slower. Probed once, lazily.
-  let mp4Cap = $state<null | boolean>(null);
-  $effect(() => {
-    if (ui.exportJob?.status === 'setup' && mp4Cap === null) {
-      (async () => {
-        const v = await canEncodeVideo('avc', { width: 1920, height: 1080 }).catch(() => false);
-        const a = await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000 }).catch(
-          () => false
-        );
-        mp4Cap = v && a;
-      })();
-    }
-  });
 
   function fmtSize(bytes: number | undefined): string {
     if (!bytes) return '';
@@ -78,19 +61,19 @@
     const timer = setTimeout(async () => {
       if (stale || revision !== settingsRevision) return;
 
-      // 1. If fastConcat is enabled, check if fast remux can be used (instant lossless packet calculation).
-      if (settings.fastConcat) {
-        try {
-          const quick = await estimateExport(settings, size, plan, duration, files);
-          if (stale || revision !== settingsRevision) return;
-          if (quick?.note.startsWith('Fast Remux')) {
-            estimate = quick;
-            estimating = false;
-            return;
-          }
-        } catch {
-          /* continue to sample encode */
+      // Compatible remuxes use packet sizes; other exports wait for the sample.
+      try {
+        const quick = settings.fastConcat
+          ? await estimateExport(settings, size, plan, duration, files)
+          : null;
+        if (stale || revision !== settingsRevision) return;
+        if (quick?.note.startsWith('Fast Remux')) {
+          estimate = quick;
+          estimating = false;
+          return;
         }
+      } catch {
+        // Sampling can still provide an estimate if source metadata is unavailable.
       }
 
       // 2. Automatically run content-aware sample encode for re-encoded timeline.
@@ -109,22 +92,10 @@
           return;
         }
       } catch (err) {
-        console.warn('[Export] auto sample encode failed, falling back to bitrate estimate', err);
+        console.warn('[Export] sample size estimate failed', err);
       }
 
-      // 3. Fallback to analytical bitrate estimate if sample encode returned null or failed.
-      try {
-        const fallback = await estimateExport(settings, size, plan, duration, files);
-        if (!stale && revision === settingsRevision) {
-          estimate = fallback;
-          estimating = false;
-        }
-      } catch {
-        if (!stale && revision === settingsRevision) {
-          estimate = null;
-          estimating = false;
-        }
-      }
+      if (!stale && revision === settingsRevision) estimating = false;
     }, 150);
     return () => {
       stale = true;
@@ -162,9 +133,15 @@
 
 {#if ui.exportJob}
   <div class="shortcuts-overlay">
-    <div class="shortcuts-dialog export-dialog">
+    <div
+      class="shortcuts-dialog export-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="export-title"
+      tabindex="-1"
+    >
       <div class="shortcuts-head">
-        <span class="mono-caps">Export</span>
+        <span class="mono-caps" id="export-title">Export</span>
         {#if ui.exportJob.status !== 'running'}
           <button class="btn btn--icon" aria-label="Close export" onclick={onClose}
             ><X size={16} /></button
@@ -175,87 +152,80 @@
       <div class="export-body">
         {#if ui.exportJob.status === 'setup'}
           <div class="export-form">
-            {#if markerRange}
-              <label class="export-field export-field--check">
-                <span class="export-label mono">EXPORT SELECTED MARKER RANGE</span>
-                <input type="checkbox" class="export-check" bind:checked={ui.exportRangeOnly} />
-              </label>
-              <div class="export-note mono">
-                {formatRuler(markerRange.start)} → {formatRuler(markerRange.end)} · {formatRuler(
-                  markerRange.end - markerRange.start
-                )} duration. Video and audio start at 0 in the exported file.
+            <section class="export-section" aria-labelledby="export-output-title">
+              <h2 class="project-section-title" id="export-output-title">Output</h2>
+              {#if markerRange}
+                <label class="export-field export-field--check">
+                  <span class="export-label mono">EXPORT SELECTED MARKER RANGE</span>
+                  <input type="checkbox" class="export-check" bind:checked={ui.exportRangeOnly} />
+                </label>
+                <div class="export-note">
+                  {formatRuler(markerRange.start)} → {formatRuler(markerRange.end)} · {formatRuler(
+                    markerRange.end - markerRange.start
+                  )} duration. Video and audio start at 0 in the exported file.
+                </div>
+              {:else if ui.exportRangeOnly}
+                <div class="export-note">
+                  Selected range is unavailable. Close this dialog and select two distinct markers
+                  again.
+                </div>
+              {/if}
+              <div class="export-field">
+                <span class="export-label mono">EXPORT DURATION</span><span
+                  class="mono"
+                  data-testid="export-duration">{formatRuler(totalDuration)}</span
+                >
               </div>
-            {:else if ui.exportRangeOnly}
-              <div class="export-note mono">
-                Selected range is unavailable. Close this dialog and select two distinct markers
-                again.
-              </div>
-            {/if}
-            <div class="export-field">
-              <span class="export-label mono">EXPORT DURATION</span><span
-                class="mono"
-                data-testid="export-duration">{formatRuler(totalDuration)}</span
-              >
-            </div>
 
-            <ExportSettingsFields />
-            <label class="export-field export-field--check">
-              <span class="export-label mono"><Zap size={14} /> FAST REMUX</span>
-              <input
-                type="checkbox"
-                class="export-check"
-                bind:checked={project.settings.fastConcat}
-              />
-            </label>
-            <div class="export-note mono">
-              When clips share one codec &amp; size and only need joining or keyframe trims, they're
-              copied without re-encoding — fast, lossless, and keeps the source format (a real MP4
-              from MP4 sources, even when this browser can't encode H.264). Anything else re-encodes
-              automatically.
-            </div>
-            <div class="export-field" aria-live="polite">
-              <span class="export-label mono"
-                >{estimate?.note.startsWith('Sampled') ? 'SAMPLED SIZE' : 'SIZE ESTIMATE'}</span
-              >
-              <span class="mono"
-                >{estimating
-                  ? 'Computing...'
-                  : estimate
-                    ? `≈ ${fmtSize(estimate.bytes)}`
-                    : 'Unavailable'}</span
-              >
-            </div>
-            <div class="export-note mono">
-              {estimate?.note ??
-                (estimating
-                  ? 'Sampling timeline windows for content-aware size prediction…'
-                  : 'Estimate includes video, audio and approximate container overhead.')}
-            </div>
-            {#if mp4Cap === false}
-              <div class="export-cap mono">
-                This browser can't <b>natively</b> encode H.264/AAC. Choosing <b>MP4</b> uses a
-                built-in software H.264 encoder (single-pass, ~1.7 MB one-time download) plus AAC
-                audio — a real MP4, just slower (CPU-bound). For the <b>fastest</b> re-encode, pick
-                <b>WebM</b> (GPU-accelerated VP9), or use Fast Remux to make an MP4 instantly from compatible
-                clips.
+              <ExportSettingsFields />
+              <p class="export-note">
+                {#if project.settings.format === 'auto'}
+                  Auto prefers MP4 when H.264 video encoding is supported, with WebM as a fallback.
+                  AAC audio may use a software encoder.
+                {:else if project.settings.format === 'mp4'}
+                  MP4 uses H.264 video and AAC audio, with software encoders when needed. If MP4
+                  encoding fails, export falls back to WebM.
+                {:else}
+                  WebM uses VP9, VP8 or AV1 video with Opus audio, depending on browser support.
+                {/if}
+                Encoding speed depends on your browser, device and media.
+              </p>
+            </section>
+            <section class="export-section" aria-labelledby="export-remux-title">
+              <label class="export-field export-field--check">
+                <span class="project-section-title" id="export-remux-title"
+                  ><Zap size={14} aria-hidden="true" /> Fast Remux</span
+                >
+                <input
+                  type="checkbox"
+                  class="export-check"
+                  bind:checked={project.settings.fastConcat}
+                />
+              </label>
+              <div class="export-note">
+                Copy compatible clips without re-encoding, keeping their source quality and format.
+                Edits that need re-encoding use the output settings above.
               </div>
-            {:else if mp4Cap === true}
-              <div class="export-cap export-cap--ok mono">
-                <CircleCheck size={14} /> This browser can natively encode H.264/AAC — fast MP4 export
-                available.
-              </div>
-            {/if}
-          </div>
-          <div class="export-actions">
-            <button class="btn btn--mono" onclick={onClose}>CANCEL</button>
-            <button
-              class="btn btn--mono btn--solid"
-              disabled={ui.exportRangeOnly && !markerRange}
-              onclick={onStart}>START EXPORT</button
+            </section>
+            <section
+              class="export-section export-estimate"
+              aria-label="Estimated file size"
+              aria-live="polite"
             >
+              <div class="export-field">
+                <span class="export-label mono">SIZE ESTIMATE</span>
+                <span class="mono"
+                  >{estimate
+                    ? `≈ ${fmtSize(estimate.bytes)}`
+                    : estimating
+                      ? 'Estimating…'
+                      : 'Unavailable'}</span
+                >
+              </div>
+            </section>
           </div>
         {:else if ui.exportJob.status === 'running'}
-          <div class="export-note mono">
+          <div class="export-note">
             Keep this tab open. Refreshing or leaving stops the export. Your media will need to be
             re-imported after a reload.
           </div>
@@ -277,7 +247,7 @@
               ? ` · ${fmtSize(ui.exportJob.sizeBytes)}`
               : ''}
           </div>
-          {#if ui.exportJob.note}<div class="export-note mono">
+          {#if ui.exportJob.note}<div class="export-note">
               <TriangleAlert size={14} />
               {ui.exportJob.note}
             </div>{/if}
@@ -313,13 +283,23 @@
           </div>
         {/if}
       </div>
+      {#if ui.exportJob.status === 'setup'}
+        <footer class="project-dialog-footer export-footer">
+          <button class="btn btn--mono" onclick={onClose}>CANCEL</button>
+          <button
+            class="btn btn--mono btn--solid"
+            disabled={ui.exportRangeOnly && !markerRange}
+            onclick={onStart}>START EXPORT</button
+          >
+        </footer>
+      {/if}
     </div>
   </div>
 {/if}
 
 <style>
   .export-dialog {
-    width: min(440px, 92vw);
+    width: min(560px, 92vw);
   }
   .export-body {
     padding: 18px;
@@ -337,11 +317,46 @@
   .export-form {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 16px;
+  }
+  .export-section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+  .export-section + .export-section {
+    padding-top: 16px;
+    border-top: 1px solid var(--divider);
+  }
+  .export-field {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .export-label {
+    font-size: var(--font-size-label);
+    color: var(--ink);
+    letter-spacing: 0.06em;
+    color: var(--ink);
   }
   .export-field--check {
     cursor: pointer;
   }
+  .export-field--check .project-section-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .export-footer {
+    justify-content: flex-end;
+  }
+  .export-estimate .export-field > .mono:last-child {
+    font-size: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+
   .export-check {
     width: 16px;
     height: 16px;
@@ -349,19 +364,15 @@
     cursor: pointer;
   }
   .export-note {
-    font-size: 10px;
+    margin: 0;
+    font-size: 12px;
     line-height: 1.5;
-    color: var(--muted);
-  }
-  .export-cap {
-    font-size: 10px;
-    line-height: 1.5;
-    color: var(--danger);
-  }
-  .export-cap--ok {
     color: var(--muted);
   }
   .export-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     font-size: 13px;
     letter-spacing: 0.06em;
   }

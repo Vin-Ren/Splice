@@ -82,3 +82,9 @@ export async function closeCheckHarness(server, browser) {
     await server.close();
   }
 }
+
+// Exercise the shared select through its public keyboard/pointer UI.
+export async function selectSetting(root, label, value) {
+  await root.getByRole('combobox', { name: label, exact: true }).click();
+  await root.locator(`[role="option"][data-value=${JSON.stringify(String(value))}]`).click();
+}

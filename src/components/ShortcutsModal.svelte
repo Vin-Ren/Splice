@@ -51,7 +51,11 @@
     if (e.target === e.currentTarget) close();
   }
 
-  const sections = [
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+  const platformKey = (key: string) =>
+    key.replace(/⌘/g, isMac ? '⌘' : 'Ctrl + ').replace(/⇧/g, 'Shift + ');
+
+  const baseSections = [
     {
       label: 'PLAYBACK',
       rows: [
@@ -117,6 +121,17 @@
     },
     { label: 'APP', rows: [{ desc: 'Show shortcuts', keys: ['?'] }] }
   ];
+  const isGesture = (row: { keys: string[] }) =>
+    row.keys.some((key) => /click|drag|toolbar/i.test(key));
+  const sections = [
+    ...baseSections
+      .map((section) => ({ ...section, rows: section.rows.filter((row) => !isGesture(row)) }))
+      .filter((section) => section.rows.length),
+    {
+      label: 'MOUSE & TOUCH',
+      rows: baseSections.flatMap((section) => section.rows.filter(isGesture))
+    }
+  ];
 </script>
 
 <svelte:window onkeydown={onKeydown} />
@@ -125,7 +140,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="shortcuts-overlay" role="presentation" onpointerdown={onBackdropPointerdown}>
     <div
-      class="shortcuts-dialog"
+      class="shortcuts-dialog keyboard-dialog"
       role="dialog"
       aria-modal="true"
       aria-labelledby="shortcuts-title"
@@ -142,19 +157,66 @@
       </div>
       <div class="shortcuts-scroll">
         {#each sections as section}
-          <div class="shortcuts-section-label mono">{section.label}</div>
-          {#each section.rows as row}
-            <div class="shortcuts-row">
-              <span class="shortcut-desc">{row.desc}</span>
-              <div class="kbd-group">
-                {#each row.keys as key}
-                  <span class="kbd mono">{key}</span>
-                {/each}
+          <section class="shortcut-section">
+            <h2 class="shortcuts-section-label mono">{section.label}</h2>
+            {#each section.rows as row}
+              <div class="shortcuts-row">
+                <span class="shortcut-desc">{row.desc}</span>
+                <div class="kbd-group">
+                  {#each row.keys as key}
+                    <span class="kbd mono">{platformKey(key)}</span>
+                  {/each}
+                </div>
               </div>
-            </div>
-          {/each}
+            {/each}
+          </section>
         {/each}
       </div>
     </div>
   </div>
 {/if}
+
+<style>
+  .keyboard-dialog {
+    width: min(1150px, 94vw);
+  }
+  .shortcuts-scroll {
+    columns: 3 290px;
+    column-gap: 20px;
+    padding: 18px;
+  }
+  .shortcut-section {
+    break-inside: avoid;
+    margin: 0 0 20px;
+  }
+  .shortcuts-section-label {
+    font-size: 12px;
+    color: var(--ink);
+    margin: 0;
+    padding: 8px 0;
+    background: transparent;
+    border-bottom: 2px solid var(--ink);
+  }
+  .shortcuts-row {
+    padding: 9px 0;
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .shortcut-desc {
+    font-size: 12px;
+    flex: 1 1 130px;
+  }
+  .kbd-group {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 100%;
+  }
+  .kbd {
+    white-space: normal;
+  }
+  @media (max-width: 640px) {
+    .shortcuts-scroll {
+      columns: 1;
+    }
+  }
+</style>

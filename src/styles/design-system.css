@@ -1,0 +1,292 @@
+/* Splice design system. Semantic colors follow the active theme in global.css. */
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --border-width: 2px;
+  --control-height: 36px;
+  --control-height-compact: 28px;
+  --dialog-width: 560px;
+  --field-label-width: 130px;
+  --font-size-control: 12px;
+  --font-size-label: 12px;
+  --font-size-dialog-title: 16px;
+}
+
+/* - buttons - */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control-height-compact);
+  vertical-align: middle;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  background: var(--surface);
+  color: var(--ink);
+  border: var(--border-width) solid var(--ink);
+  border-radius: 0;
+  padding: 5px 9px;
+  cursor: pointer;
+  text-transform: uppercase;
+  line-height: 1;
+  transition:
+    background 0.08s,
+    color 0.08s;
+}
+.btn:hover {
+  background: var(--hover);
+}
+.btn--mono.is-active,
+.btn--solid {
+  background: var(--ink);
+  color: var(--bg);
+}
+.btn--mono.is-active:hover,
+.btn--solid:hover {
+  opacity: 0.88;
+}
+.btn--icon {
+  padding: 4px 8px;
+  min-width: 28px;
+}
+.btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+.btn:disabled:hover {
+  background: var(--surface);
+}
+.btn--danger-ghost:hover {
+  background: var(--danger);
+  color: var(--bg);
+}
+.btn--glyph {
+  border: var(--border-width) solid var(--ink);
+  background: var(--surface);
+  font-size: 13px;
+  padding: 6px 10px;
+  min-width: 38px;
+}
+.btn--glyph.is-active {
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
+}
+.btn--play {
+  min-width: 48px;
+}
+
+/* Project dialogs share the editor's borders, field rhythm and footer. */
+.shortcuts-dialog.project-dialog {
+  width: min(var(--dialog-width), 92vw);
+}
+.project-dialog-body {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.project-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.project-section + .project-section {
+  border-top: 1px solid var(--divider);
+  padding-top: 16px;
+}
+.project-section-title {
+  margin: 0;
+  font: 600 13px var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.project-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.project-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-top: 2px solid var(--ink);
+}
+.project-dialog-footer .project-note {
+  font-size: 11px;
+}
+.project-field {
+  display: grid;
+  grid-template-columns: var(--field-label-width) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.project-field-label {
+  font: 500 var(--font-size-label) var(--mono);
+  letter-spacing: 0.06em;
+  color: var(--ink);
+}
+.project-field-input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: 12px var(--mono);
+}
+.project-field-pair {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.project-field-pair input {
+  flex: 1;
+}
+.ps-file-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ps-file-row .btn {
+  flex: 1;
+}
+.ps-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.ps-error {
+  color: var(--danger);
+  font-size: 12px;
+}
+@media (max-width: 480px) {
+  .project-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
+
+/* A common surface and row rhythm for menus, context menus and selects. */
+.ds-menu {
+  padding: var(--space-1);
+  border: var(--border-width) solid var(--ink);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 3px 3px 0 color-mix(in srgb, var(--ink) 15%, transparent);
+}
+.ds-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding: var(--space-2);
+  border: var(--border-width) solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font: var(--font-size-control) var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+.ds-menu-item:hover,
+.ds-menu-item:focus-visible,
+.ds-menu-item.is-highlighted {
+  border-color: var(--divider);
+  background: var(--hover);
+}
+.ds-menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ds-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 7px var(--space-2);
+  border: var(--border-width) solid var(--ink);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--font-size-control) var(--mono);
+  text-align: left;
+  cursor: pointer;
+}
+.ds-select-trigger > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ds-select-trigger:hover,
+.ds-select-trigger[aria-expanded='true'] {
+  background: var(--hover);
+}
+.ds-select-trigger:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ds-select-list {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ds-select-option {
+  width: 100%;
+  justify-content: space-between;
+  font-family: var(--mono);
+}
+.ds-select-option > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:where(button, input, textarea, summary):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* Readable headings and reusable selectable content. */
+.shortcuts-head .mono-caps {
+  font-size: var(--font-size-dialog-title);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.selectable,
+.props-title,
+.prop-ro,
+.project-note,
+.ps-note,
+.ri-context-pre,
+.cl-body,
+.guide-copy {
+  user-select: text;
+}
+.dialog-section-title {
+  font: 600 13px var(--mono);
+}
+
+.welcome-head .mono-caps {
+  font-size: var(--font-size-dialog-title);
+  font-weight: 600;
+}

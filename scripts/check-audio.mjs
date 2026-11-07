@@ -28,12 +28,25 @@ try {
     const { AudioMixer } = await import('/src/engine/AudioMixer.ts');
     const { prepareAudioRegion, releaseAudioRegions } = await import('/src/engine/audioRegions.ts');
     const { analyzeFastConcat, fastConcatExport } = await import('/src/engine/FastConcat.ts');
+    const { PreviewAudioStream, PREVIEW_WINDOW_SECONDS } =
+      await import('/src/engine/audioPreview.ts');
     const NativeWorker = globalThis.Worker;
     const tempoWorkers = [];
+    const previewRequests = [];
     globalThis.Worker = class extends NativeWorker {
       constructor(...args) {
         super(...args);
         tempoWorkers.push(this);
+        this.isPreviewWorker = String(args[0]).includes('audioPreview.worker');
+      }
+      postMessage(message, ...args) {
+        if (this.isPreviewWorker && message.channels)
+          previewRequests.push({
+            inputFrames: message.channels[0].length,
+            outputFrames: message.outputFrames,
+            streamId: message.streamId
+          });
+        return super.postMessage(message, ...args);
       }
     };
     const {
@@ -101,6 +114,25 @@ try {
       ...overrides
     });
     const buffers = new Map([['a', tone]]);
+
+    const stereo = await mixAudio([clip({ leftGain: 0, rightGain: 0.5 })], buffers, 5);
+    check(rms(stereo, 0.5, 1, 0) < 0.00001, 'Left channel should be silent');
+    check(
+      Math.abs(rms(stereo, 0.5, 1, 1) - (0.6 / Math.sqrt(2)) * 0.5) < 0.01,
+      'Right channel level incorrect'
+    );
+    const mono = new AudioBuffer({ numberOfChannels: 1, length: sr * 8, sampleRate: sr });
+    mono.copyToChannel(tone.getChannelData(0), 0);
+    const monoMix = await mixAudio(
+      [clip({ leftGain: 0.5, rightGain: 1.5 })],
+      new Map([['a', mono]]),
+      5
+    );
+    check(
+      Math.abs(rms(monoMix, 0.5, 1, 1) / rms(monoMix, 0.5, 1, 0) - 3) < 0.01,
+      'Mono source must reach both ears independently'
+    );
+    results.push('independent stereo and mono channel levels in export');
 
     for (const speed of [0.5, 1, 1.313333, 2, 4]) {
       const end = 0.25 + 4 / speed;
@@ -272,12 +304,93 @@ try {
     );
     results.push('failure recovery: worker restart, invalid trims and oversized output');
 
+    // Every adjacent window must be a slice of one continuous DSP render. This
+    // catches phase resets, zero-padding seams and dropped/duplicated samples.
+    for (const [speed, effect] of [
+      [0.1, 0],
+      [0.5, 0],
+      [1.313333, 0],
+      [2, 0],
+      [16, 0],
+      [0.5, -12],
+      [1.313333, 12]
+    ]) {
+      const controller = new AbortController();
+      const stream = new PreviewAudioStream(tone, 1, 7, speed, effect, controller.signal);
+      const reference = await prepareAudioRegion(tone, 1, 7, speed, undefined, effect);
+      let cursor = 0;
+      let maxDifference = 0;
+      while (!stream.done) {
+        const window = await stream.next();
+        check(
+          window.region.duration <= PREVIEW_WINDOW_SECONDS,
+          'Preview window exceeds its processing budget'
+        );
+        check(
+          Math.abs(window.offset * sr - cursor) < 0.001,
+          'Preview windows skip or repeat samples'
+        );
+        for (let c = 0; c < 2; c++) {
+          const expected = reference.buffer.getChannelData(c);
+          const actual = window.region.buffer.getChannelData(c);
+          for (let i = 0; i < actual.length; i++)
+            maxDifference = Math.max(maxDifference, Math.abs(actual[i] - expected[cursor + i]));
+        }
+        cursor += window.region.buffer.length;
+      }
+      check(cursor === reference.buffer.length, 'Windowed preview has the wrong length');
+      check(
+        maxDifference < 0.00001,
+        `${speed}x / ${effect}st window seams differ from continuous audio (${maxDifference})`
+      );
+      stream.close();
+    }
+    results.push(
+      'preview windows: sample-continuous joins, exact length and original pitch at slow, fractional and fast rates'
+    );
+
+    const seekSource = new AudioBuffer({ numberOfChannels: 1, length: sr * 120, sampleRate: sr });
+    const seekData = seekSource.getChannelData(0);
+    seekData.fill(0.3);
+    for (let i = sr * 100; i < seekData.length; i++)
+      seekData[i] = 0.3 * Math.sin((2 * Math.PI * 880 * i) / sr);
+    const requestStart = previewRequests.length;
+    const seekController = new AbortController();
+    const seekStream = new PreviewAudioStream(seekSource, 100, 120, 1.5, 0, seekController.signal);
+    const firstWindow = await seekStream.next();
+    const seekRequests = previewRequests.slice(requestStart);
+    check(
+      seekRequests.length > 0 &&
+        seekRequests.reduce((n, request) => n + request.inputFrames, 0) < sr * 4,
+      'Seeking inside long media processes more than a small source window'
+    );
+    check(
+      firstWindow.region.duration === 2 && !seekStream.done,
+      'Play still waits for the full clip'
+    );
+    check(
+      Math.abs(pitch(firstWindow.region.buffer, 0.2, 1.8) - 880) < 8,
+      'Long-media seek prepares audio before the requested cursor position'
+    );
+    seekController.abort();
+    check(
+      await seekStream.next().then(
+        () => false,
+        (error) => error.name === 'AbortError'
+      ),
+      'Canceled preview stream continues processing'
+    );
+    results.push(
+      'preview seek: a cursor 100 seconds into long media processes under four source seconds for its first window'
+    );
+
     // Use a real OfflineAudioContext as the mixer's context to capture exactly
     // what preview schedules, including resuming inside a sped-up clip.
     const NativeAudioContext = globalThis.AudioContext;
     let previewContext;
+    let previewSeconds = 4;
     globalThis.AudioContext = function () {
-      previewContext = new OfflineAudioContext(2, sr * 4, sr);
+      previewContext = new OfflineAudioContext(2, sr * previewSeconds, sr);
       Object.defineProperty(previewContext, 'state', { get: () => 'running' });
       previewContext.close = async () => {};
       return previewContext;
@@ -307,6 +420,115 @@ try {
       return bytes;
     };
     try {
+      previewSeconds = 14;
+      const windowMixer = new AudioMixer();
+      const windowContext = previewContext;
+      const longTone = new AudioBuffer({ numberOfChannels: 2, length: sr * 16, sampleRate: sr });
+      for (let c = 0; c < 2; c++) {
+        const samples = longTone.getChannelData(c);
+        for (let i = 0; i < samples.length; i++)
+          samples[i] = 0.4 * Math.sin((2 * Math.PI * (c === 0 ? 440 : 660) * i) / sr);
+      }
+      await windowMixer.loadBuffer('a', wav(longTone));
+      windowMixer.play(
+        [clip({ clipId: 'windows', trackStart: 0, in: 2, out: 14, speed: 1.25 })],
+        0
+      );
+      await waitUntil(() => windowMixer.playing && windowMixer.nodes.has('windows:6'));
+      check(!windowMixer.nodes.has('windows:8'), 'Preview prepares beyond the bounded lookahead');
+      const suspension = windowContext.suspend(5);
+      const renderedWindows = windowContext.startRendering();
+      await suspension;
+      await waitUntil(() => windowMixer.nodes.has('windows:8'));
+      await windowContext.resume();
+      const continuous = await renderedWindows;
+      const reference = await prepareAudioRegion(windowMixer.getBuffer('a'), 2, 14, 1.25);
+      let difference = 0;
+      for (let c = 0; c < 2; c++) {
+        const actual = continuous.getChannelData(c);
+        const expected = reference.buffer.getChannelData(c);
+        for (let i = 0; i < expected.length; i++)
+          difference = Math.max(difference, Math.abs(actual[i] - expected[i]));
+      }
+      check(difference < 0.00001, `Scheduled preview windows have gaps or clicks (${difference})`);
+      check(rms(continuous, 9.7, 13.9) < 0.00001, 'Windowed audio exceeds the clip tail');
+      windowMixer.destroy();
+      previewSeconds = 4;
+      results.push(
+        'preview scheduler: multiple windows stay sample-continuous as the lookahead advances'
+      );
+
+      // Stacked tracks must all share the same clock while retaining independent
+      // tempo/pitch/channel processing, mute rules and source-stream boundaries.
+      previewSeconds = 14;
+      const stackMixer = new AudioMixer();
+      const stackContext = previewContext;
+      await stackMixer.loadBuffer('a', wav(tone));
+      const stack = [
+        clip({
+          clipId: 'stack0',
+          trackStart: 0,
+          in: 1,
+          out: 7,
+          speed: 0.5,
+          gain: 0.12,
+          leftGain: 0.4,
+          rightGain: 1
+        }),
+        clip({
+          clipId: 'stack1',
+          trackStart: 0.25,
+          in: 1,
+          out: 7,
+          speed: 0.75,
+          pitchSemitones: 12,
+          gain: 0.1
+        }),
+        clip({
+          clipId: 'stack2',
+          trackStart: 0,
+          in: 1,
+          out: 7,
+          speed: 1,
+          pitchSemitones: -12,
+          gain: 0.13,
+          leftGain: 1,
+          rightGain: 0
+        }),
+        clip({ clipId: 'stack3', trackStart: 0.125, in: 1, out: 7, speed: 1.313333, gain: 0.15 }),
+        clip({ clipId: 'stack4', trackStart: 0.5, in: 1, out: 7, speed: 2, gain: 0.1 }),
+        clip({ clipId: 'muted', assetId: 'missing-muted-source', muted: true, gain: 0.8 }),
+        clip({ clipId: 'zero', assetId: 'missing-split-video-source', gain: 0 }),
+        clip({ clipId: 'short-audio', trackStart: 1, in: 7, out: 20, speed: 2, gain: 0.1 }),
+        clip({ clipId: 'empty-tail', trackStart: 0, in: 20, out: 22, speed: 2 })
+      ];
+      stackMixer.play(stack, 0);
+      await waitUntil(() => stackMixer.playing && stackMixer.nodes.has('stack0:6'));
+      const stackSuspension = stackContext.suspend(5);
+      const renderedStack = stackContext.startRendering();
+      await stackSuspension;
+      await waitUntil(() => stackMixer.preparationTimer === null);
+      await stackContext.resume();
+      const actualStack = await renderedStack;
+      const expectedStack = await mixAudio(stack, new Map([['a', stackMixer.getBuffer('a')]]), 14);
+      let stackDifference = 0;
+      for (let c = 0; c < 2; c++) {
+        const actual = actualStack.getChannelData(c);
+        const expected = expectedStack.getChannelData(c);
+        for (let i = 0; i < actual.length; i++)
+          stackDifference = Math.max(stackDifference, Math.abs(actual[i] - expected[i]));
+      }
+      check(
+        stackDifference < 0.00002,
+        `Stacked preview differs from the complete mix (${stackDifference})`
+      );
+      check(rms(actualStack, 12.4, 13.9) < 0.00001, 'A stacked stream leaks beyond its tail');
+      stackMixer.destroy();
+      previewSeconds = 4;
+      results.push(
+        'stacked tracks: five concurrent speeds/pitches, channel gains, staggered starts, muted/zero-gain sources and short/empty source tails'
+      );
+
       const mixer = new AudioMixer();
       const context = previewContext;
       await mixer.loadBuffer('a', wav(tone));
@@ -322,6 +544,94 @@ try {
       check(rms(preview, 1.02, 1.2) < 0.00001, 'Resumed preview exceeds clip end');
       mixer.pause();
       results.push('preview: 2× clip at 1.5× global speed, resuming inside clip');
+
+      const channelMixer = new AudioMixer();
+      const channelContext = previewContext;
+      await channelMixer.loadBuffer('a', wav(tone));
+      channelMixer.play([clip({ leftGain: 0, rightGain: 0.5 })], 0.25);
+      await waitUntil(() => channelMixer.playing);
+      const channelPreview = await channelContext.startRendering();
+      check(rms(channelPreview, 0.1, 0.9, 0) < 0.00001, 'Preview left channel should be silent');
+      check(
+        Math.abs(rms(channelPreview, 0.1, 0.9, 1) - (0.6 / Math.sqrt(2)) * 0.5) < 0.01,
+        'Preview right channel level incorrect'
+      );
+      channelMixer.pause();
+      results.push('independent channel levels in preview');
+
+      // Future imports must not gate Play. Capture the scheduled output to check
+      // that background preparation retains the exact gap, pitch and clip tail.
+      const aheadMixer = new AudioMixer();
+      const aheadContext = previewContext;
+      await aheadMixer.loadBuffer('a', wav(tone));
+      const requested = [];
+      const originalGetBuffers = aheadMixer.getExportBuffers.bind(aheadMixer);
+      let allowUpcoming;
+      const upcomingGate = new Promise((resolve) => {
+        allowUpcoming = resolve;
+      });
+      aheadMixer.getExportBuffers = async (ids, signal) => {
+        const list = [...ids];
+        requested.push(...list);
+        if (list.includes('upcoming')) await upcomingGate;
+        return originalGetBuffers(
+          list.map((id) => (id === 'upcoming' ? 'a' : id)),
+          signal
+        );
+      };
+      // Share the decoded buffer without duplicating decode time in this scheduler test.
+      aheadMixer.buffers.set('upcoming', aheadMixer.getBuffer('a'));
+      aheadMixer.play(
+        [
+          clip({ trackStart: 0, in: 1, out: 2 }),
+          clip({ clipId: 'next', assetId: 'upcoming', trackStart: 2, in: 1, out: 3, speed: 2 }),
+          clip({ clipId: 'far', assetId: 'not-imported-yet', trackStart: 90 })
+        ],
+        0
+      );
+      await waitUntil(() => aheadMixer.playing);
+      check(
+        !requested.includes('not-imported-yet'),
+        'Distant imports still block or decode at Play'
+      );
+      check(requested.includes('upcoming'), 'Upcoming clip was not prepared ahead');
+      allowUpcoming();
+      await waitUntil(() => aheadMixer.nodes.has('next'));
+      const ahead = await aheadContext.startRendering();
+      check(rms(ahead, 1.1, 1.9) < 0.00001, 'Background preparation loses the gap');
+      check(Math.abs(pitch(ahead, 2.1, 2.8) - 440) < 8, 'Upcoming clip pitch changed');
+      check(
+        rms(ahead, 2.8, 2.95) > 0.1 && rms(ahead, 3.05, 3.9) < 0.00001,
+        'Upcoming audio is late, truncated or exceeds its out-point'
+      );
+      aheadMixer.destroy();
+      results.push(
+        'preview lookahead: pending future imports do not gate Play; upcoming audio stays aligned'
+      );
+
+      const backgroundMixer = new AudioMixer();
+      const backgroundContext = previewContext;
+      await backgroundMixer.loadBuffer('a', wav(tone));
+      let finishBackground;
+      const backgroundGate = new Promise((resolve) => {
+        finishBackground = resolve;
+      });
+      const originalPrepare = backgroundMixer.getExportBuffers.bind(backgroundMixer);
+      backgroundMixer.getExportBuffers = async (ids, signal) => {
+        await backgroundGate;
+        return originalPrepare(ids, signal);
+      };
+      backgroundMixer.play([clip({ trackStart: 2, in: 1, out: 3 })], 0);
+      await waitUntil(() => backgroundMixer.playing);
+      backgroundMixer.pause();
+      finishBackground();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      check(
+        !backgroundMixer.playing && rms(await backgroundContext.startRendering(), 0, 4) === 0,
+        'Paused lookahead schedules late audio'
+      );
+      backgroundMixer.destroy();
+      results.push('preview lookahead: pause cancels background preparation and its scheduler');
 
       const pitchMixer = new AudioMixer();
       const pitchContext = previewContext;
@@ -476,7 +786,7 @@ try {
       globalThis.AudioContext = NativeAudioContext;
     }
 
-    for (const changes of [{ gain: 0.5 }, { muted: true }]) {
+    for (const changes of [{ gain: 0.5 }, { muted: true }, { leftGain: 0.5 }, { rightGain: 0 }]) {
       const analysis = await analyzeFastConcat({
         clips: [
           clip({

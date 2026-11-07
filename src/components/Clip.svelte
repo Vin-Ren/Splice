@@ -15,7 +15,14 @@
     type Marker
   } from '../utils/helpers.js';
   import { ui, openMenu } from '../state/ui.svelte.js';
-  import { doc, dispatch, copySelection, hasClipboard } from '../state/document.svelte.js';
+  import {
+    doc,
+    dispatch,
+    copySelection,
+    hasClipboard,
+    separateAudio,
+    separateAudioReason
+  } from '../state/document.svelte.js';
   import { longpress } from '../utils/longpress.js';
   import {
     getWaveform,
@@ -38,6 +45,7 @@
     onSelect: (id: string, additive?: boolean) => void;
     onGroupDragStart: (clientX: number, clientY: number, clipId: string) => void;
     onMove: (id: string, newStart: number) => void;
+    onMoveToNewTrack: (clipId: string, newStart: number) => void;
     onMoveToTrack: (clipId: string, newTrackId: string, newStart: number) => void;
     onTrim: (id: string, inS: number, outS: number, ts: number) => void;
     onTrimStart: () => void;
@@ -50,7 +58,7 @@
     onCrossTrackHint: (hint: { trackId: string; px: number } | null) => void;
     onSnapHint: (time: number | null) => void;
     xToTime: (clientX: number) => number;
-    yToTrackId: (clientY: number) => string | null;
+    yToTrackId: (clientY: number, clientX: number) => string | null;
     canDropTrack: (trackId: string) => boolean;
     targets: number[];
     viewLeft: number;
@@ -68,6 +76,7 @@
     onGroupDragStart,
     onMove,
     onMoveToTrack,
+    onMoveToNewTrack,
     onTrim,
     onTrimStart,
     onTrimEnd,
@@ -146,8 +155,11 @@
 
   const peaks = $derived(getWaveform(clip.sourceId));
   const dur = $derived(asset?.duration ?? 0);
-  const wavePath = $derived(isAud ? buildWavePath(peaks, dur, clip.in, clip.out, nBars) : '');
-  const videoWavePath = $derived(isVid ? buildWavePath(peaks, dur, clip.in, clip.out, nBars) : '');
+  const audioDur = $derived(asset?.audioDuration ?? dur);
+  const wavePath = $derived(isAud ? buildWavePath(peaks, audioDur, clip.in, clip.out, nBars) : '');
+  const videoWavePath = $derived(
+    isVid && !clip.audioDisabled ? buildWavePath(peaks, audioDur, clip.in, clip.out, nBars) : ''
+  );
 
   // ── Real video filmstrip ──────────────────────────────────────────────────────
   let clipElement = $state<HTMLDivElement>();
@@ -455,8 +467,8 @@
       // Cross-track detection — only retarget onto a kind-compatible track. Hovering
       // an incompatible lane (audio→video, or video/image→audio) keeps the clip on its
       // own track and shows no drop hint.
-      const overTrackId = yToTrackId(ev.clientY);
-      const ok = !!overTrackId && canDropTrack(overTrackId);
+      const overTrackId = yToTrackId(ev.clientY, ev.clientX);
+      const ok = !!overTrackId && (overTrackId === '__new__' || canDropTrack(overTrackId));
       targetTrackId = ok ? overTrackId! : origTrackId;
       if (ok && overTrackId !== origTrackId) {
         onCrossTrackHint({ trackId: overTrackId!, px: Math.max(0, ev.clientX - scrollLeft()) });
@@ -472,7 +484,9 @@
       if (ev.pointerId !== pid) return;
       stopEdge();
       if (begun) {
-        if (ev.type !== 'pointercancel' && targetTrackId !== origTrackId)
+        if (ev.type !== 'pointercancel' && targetTrackId === '__new__')
+          onMoveToNewTrack(clip.id, lastDesired);
+        else if (ev.type !== 'pointercancel' && targetTrackId !== origTrackId)
           onMoveToTrack(clip.id, targetTrackId, lastDesired);
         onEndDrag(ev.type === 'pointercancel');
         onCrossTrackHint(null);
@@ -481,10 +495,22 @@
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      window.removeEventListener('keydown', cancelDrag, true);
+      window.removeEventListener('blur', cancelBlur);
+    };
+    const cancelBlur = () => up(new PointerEvent('pointercancel', { pointerId: pid }));
+    const cancelDrag = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        cancelBlur();
+      }
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);
+    window.addEventListener('keydown', cancelDrag, true);
+    window.addEventListener('blur', cancelBlur);
   }
 
   function scrollLeft(): number {
@@ -520,7 +546,8 @@
         xToTime(ev.clientX),
         [ui.playhead, ...targets],
         ui.zoom,
-        ev.altKey
+        ev.altKey,
+        trackKind === 'audio'
       );
       if (!result) return;
       onSnapHint(result.snap);
@@ -619,6 +646,15 @@
           ]
         : []),
       { label: 'Duplicate', hint: 'D', onClick: () => onDuplicate(clip.id) },
+      ...(isVid
+        ? [
+            {
+              label: clip.audioDisabled ? 'Audio already split to a track' : 'Split Audio (Track)',
+              disabled: separateAudioReason(clip, asset) !== null,
+              onClick: () => separateAudio(clip, asset)
+            }
+          ]
+        : []),
       { divider: true },
       { label: 'Copy', hint: '⌘C', onClick: () => copySelection() },
       {
@@ -667,6 +703,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
   bind:this={clipElement}
+  class:clip--video-only={isVid && clip.audioDisabled}
   class="clip{isAud ? ' clip--audio' : ''}{isVid ? ' clip--vid-double' : ''}{selected
     ? ' is-selected'
     : ''}{clip.id === ui.flashId ? ' clip--enter' : ''}{isMissing ? ' clip--missing' : ''}"
@@ -735,16 +772,18 @@
         {/if}
       </div>
     </div>
-    <div class="clip-vid-bot">
-      <svg
-        class="clip-wave-svg"
-        viewBox={waveViewBox}
-        preserveAspectRatio="none"
-        aria-hidden="true"
-      >
-        <path d={videoWavePath} />
-      </svg>
-    </div>
+    {#if !clip.audioDisabled}
+      <div class="clip-vid-bot">
+        <svg
+          class="clip-wave-svg"
+          viewBox={waveViewBox}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <path d={videoWavePath} />
+        </svg>
+      </div>
+    {/if}
   {/if}
   <div class="clip-label mono">{asset ? asset.name : clip.sourceId}</div>
   {#if clip.speed !== 1}

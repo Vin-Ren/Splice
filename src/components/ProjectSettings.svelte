@@ -1,8 +1,41 @@
 <script lang="ts">
   import { ui } from '../state/ui.svelte.js';
-  import { project, renameProject } from '../state/document.svelte.js';
+  import {
+    project,
+    renameProject,
+    exportProjectJSON,
+    projectFileName,
+    importProjectJSON
+  } from '../state/document.svelte.js';
   import ExportSettingsFields from './ExportSettingsFields.svelte';
-  import { X } from '@lucide/svelte';
+  import { X, ArrowUpFromLine as ExportIcon, ArrowDownToLine as ImportIcon } from '@lucide/svelte';
+
+  let fileInput = $state<HTMLInputElement>();
+  let error = $state('');
+
+  function downloadProject() {
+    const url = URL.createObjectURL(new Blob([exportProjectJSON()], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = projectFileName();
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    ui.tour.sharedFile = true;
+  }
+  async function importFile(event: Event) {
+    if (ui.exportJob?.status === 'running') return;
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      const message = importProjectJSON(await file.text());
+      if (message) error = message;
+      else close();
+    } catch {
+      error = 'Could not read the file.';
+    }
+  }
 
   // Explicit sequence length (0 = auto, derived from clips).
   function onSeqDuration(e: Event) {
@@ -12,6 +45,7 @@
 
   function close() {
     ui.projectSettingsOpen = false;
+    error = '';
   }
 
   function onNameInput(e: Event) {
@@ -19,160 +53,107 @@
   }
 </script>
 
+<svelte:window
+  onkeydown={(event) => {
+    if (ui.projectSettingsOpen && event.key === 'Escape') close();
+  }}
+/>
+
 {#if ui.projectSettingsOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div class="shortcuts-overlay" onclick={close} role="presentation">
     <div
-      class="shortcuts-dialog export-dialog"
+      class="shortcuts-dialog project-dialog"
       onclick={(e) => e.stopPropagation()}
       role="dialog"
       aria-modal="true"
+      aria-labelledby="project-settings-title"
       tabindex="-1"
     >
       <div class="shortcuts-head">
-        <span class="mono-caps">Project Settings</span>
+        <span class="mono-caps" id="project-settings-title">Project Settings</span>
         <button class="btn btn--icon" aria-label="Close project settings" onclick={close}
-          ><X size={16} /></button
+          ><X size={16} aria-hidden="true" /></button
         >
       </div>
-
-      <div class="export-body">
-        <label class="export-field">
-          <span class="export-label mono">PROJECT NAME</span>
-          <input
-            class="export-select mono"
-            type="text"
-            value={project.name}
-            oninput={onNameInput}
-            placeholder="Untitled Project"
-            spellcheck="false"
-          />
-        </label>
-
-        <div class="ps-section mono">PROJECT · {project.name}</div>
-        <div class="ps-note mono">These export defaults are saved with this project.</div>
-
-        <ExportSettingsFields includeBaseAsset />
-
-        <label class="export-field">
-          <span class="export-label mono">SEQUENCE LENGTH</span>
-          <span class="ps-res">
+      <div class="project-dialog-body">
+        <section class="project-section" aria-labelledby="sequence-title">
+          <h2 class="project-section-title" id="sequence-title">Timeline</h2>
+          <label class="project-field">
+            <span class="project-field-label">PROJECT NAME</span>
             <input
-              class="export-select mono"
-              type="number"
-              min="0"
-              step="0.1"
-              value={project.settings.duration > 0 ? project.settings.duration : ''}
-              placeholder="Auto (clips)"
-              onchange={onSeqDuration}
-              data-tip="Explicit timeline length in seconds; export renders exactly this long"
+              class="project-field-input"
+              type="text"
+              value={project.name}
+              oninput={onNameInput}
+              placeholder="Untitled Project"
+              spellcheck="false"
             />
+          </label>
+          <label class="project-field">
+            <span class="project-field-label">TIMELINE DURATION</span>
+            <span class="project-field-pair">
+              <input
+                class="project-field-input"
+                type="number"
+                min="0"
+                step="0.1"
+                value={project.settings.duration > 0 ? project.settings.duration : ''}
+                placeholder="Auto (clips)"
+                aria-describedby="timeline-duration-help"
+                onchange={onSeqDuration}
+                data-tip="Timeline length in seconds; leave on Auto to follow the clips"
+              />
+              <button
+                class="btn btn--mono"
+                onclick={() => (project.settings.duration = 0)}
+                disabled={project.settings.duration === 0}>AUTO</button
+              >
+            </span>
+          </label>
+          <p class="project-note" id="timeline-duration-help">
+            Duration in seconds. Auto follows the last clip. A shorter duration cuts the export; a
+            longer one adds blank video and silence after the clips.
+          </p>
+        </section>
+        <section class="project-section" aria-labelledby="export-defaults-title">
+          <h2 class="project-section-title" id="export-defaults-title">Export defaults</h2>
+          <p class="project-note">
+            Saved with this project. You can also adjust these when exporting.
+          </p>
+          <ExportSettingsFields includeBaseAsset />
+        </section>
+        <section class="project-section" aria-labelledby="project-file-title">
+          <h2 class="project-section-title" id="project-file-title">Project file</h2>
+          <p class="project-note">
+            A .splice file saves the timeline and settings. Keep your media files separately and
+            re-import them after opening the project.
+          </p>
+          <div class="ps-file-row">
+            <button class="btn btn--mono" onclick={downloadProject}
+              ><ExportIcon size={14} aria-hidden="true" /> EXPORT .splice</button
+            >
             <button
               class="btn btn--mono"
-              onclick={() => (project.settings.duration = 0)}
-              disabled={project.settings.duration === 0}
-              data-tip="Use the clips' length">AUTO</button
+              disabled={ui.exportJob?.status === 'running'}
+              onclick={() => fileInput?.click()}
+              ><ImportIcon size={14} aria-hidden="true" /> IMPORT .splice</button
             >
-          </span>
-        </label>
-
-        <div class="export-actions">
-          <button class="btn btn--mono btn--solid" onclick={close}>DONE</button>
-        </div>
+          </div>
+          {#if error}<p class="ps-error" role="alert">{error}</p>{/if}
+        </section>
       </div>
+      <footer class="project-dialog-footer">
+        <span class="project-note">Changes saved automatically</span>
+        <button class="btn btn--mono btn--solid" onclick={close}>DONE</button>
+      </footer>
     </div>
   </div>
+  <input
+    bind:this={fileInput}
+    type="file"
+    accept=".splice,application/json"
+    hidden
+    onchange={importFile}
+  />
 {/if}
-
-<style>
-  .export-dialog {
-    width: min(440px, 92vw);
-  }
-  .export-body {
-    padding: 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    /* The dialog is a flex column capped at 82vh; let the body take the remaining
-       height and scroll VERTICALLY instead of overflowing past the viewport on short
-       screens. overflow-x stays hidden — content fits the width, never sideways-scrolls
-       (setting only overflow-y:auto would let the browser compute overflow-x to auto). */
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow: hidden auto;
-  }
-  .export-field {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-  }
-  .export-label {
-    font-size: 10px;
-    letter-spacing: 0.1em;
-    color: var(--muted);
-  }
-  .export-select {
-    font-family: var(--mono);
-    font-size: 12px;
-    padding: 5px 8px;
-    border: 2px solid var(--ink);
-    background: var(--surface);
-    color: var(--ink);
-    min-width: 200px;
-    border-radius: 0;
-  }
-  .ps-section {
-    font-size: 10px;
-    letter-spacing: 0.1em;
-    color: var(--muted);
-    border-top: 2px solid var(--ink);
-    padding-top: 12px;
-    margin-top: 2px;
-  }
-  .ps-res {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-  }
-  .ps-res .export-select {
-    min-width: 120px;
-  }
-  .ps-note {
-    font-size: 10px;
-    line-height: 1.5;
-    color: var(--muted);
-  }
-  .export-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 4px;
-  }
-
-  /* Narrow viewports: a label + fixed-width control can't share one row inside a
-     ~330px dialog, so stack each field (label above a full-width control) and let
-     paired controls wrap to fit instead of being clipped. */
-  @media (max-width: 480px) {
-    .export-field {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 4px;
-    }
-    .export-select {
-      min-width: 0;
-      width: 100%;
-    }
-    .ps-res {
-      flex-wrap: wrap;
-    }
-    .ps-res .export-select {
-      min-width: 0;
-      flex: 1 1 140px;
-      width: auto;
-    }
-    .export-actions {
-      flex-wrap: wrap;
-    }
-  }
-</style>

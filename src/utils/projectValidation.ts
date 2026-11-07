@@ -35,6 +35,8 @@ export function validProjectData(value: unknown): boolean {
       !nonnegative(c.speed) ||
       c.speed === 0 ||
       !nonnegative(c.gain) ||
+      [c.leftGain, c.rightGain].some((v) => v !== undefined && (!nonnegative(v) || v > 2)) ||
+      (c.audioDisabled !== undefined && typeof c.audioDisabled !== 'boolean') ||
       !Number.isFinite(c.trackStart + (c.out - c.in) / c.speed)
     )
       return false;
@@ -51,6 +53,7 @@ export function validProjectData(value: unknown): boolean {
         typeof a.name !== 'string' ||
         !kind(a.kind) ||
         !nonnegative(a.duration) ||
+        (a.audioDuration !== undefined && !nonnegative(a.audioDuration)) ||
         !nonnegative(a.width) ||
         !nonnegative(a.height)
       )

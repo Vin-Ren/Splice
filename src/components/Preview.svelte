@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Expand, Shrink, Maximize, Minimize } from '@lucide/svelte';
   import SkipBack from '@lucide/svelte/icons/skip-back';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import Play from '@lucide/svelte/icons/play';
@@ -357,14 +358,21 @@
           class="preview-view-btn mono"
           onclick={toggleExpand}
           data-tip={expanded ? 'Shrink preview ( Esc )' : 'Expand preview'}
-          aria-label={expanded ? 'Shrink preview' : 'Expand preview'}>{expanded ? '⤡' : '⤢'}</button
+          aria-label={expanded ? 'Shrink preview' : 'Expand preview'}
+          >{#if expanded}<Shrink size={16} aria-hidden="true" />{:else}<Expand
+              size={16}
+              aria-hidden="true"
+            />{/if}</button
         >
         <button
           class="preview-view-btn mono"
           onclick={toggleFullscreen}
           data-tip={isFullscreen ? 'Exit fullscreen ( F11 )' : 'Fullscreen preview ( F11 )'}
           aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-          >{isFullscreen ? '⊡' : '⊞'}</button
+          >{#if isFullscreen}<Minimize size={16} aria-hidden="true" />{:else}<Maximize
+              size={16}
+              aria-hidden="true"
+            />{/if}</button
         >
       </div>
     </div>
@@ -440,86 +448,88 @@
 
   <div class="transport">
     <div class="transport-controls">
-      <button
-        class="btn btn--glyph"
-        aria-label={activeLoop ? 'Jump to loop start' : 'Jump to start'}
-        onclick={() => jumpTo('start')}
-        data-tip={activeLoop ? 'Jump to loop start ( Home )' : 'Jump to start ( Home )'}
-        ><SkipBack
-          class="playback-toggle-icon"
-          size={16}
-          strokeWidth={2}
-          aria-hidden="true"
-        /></button
-      >
-      <button
-        class="btn btn--glyph"
-        aria-label="Step back one frame"
-        onclick={() => stepFrame(-1)}
-        data-tip="Step back 1 frame ( , )"
-        ><ChevronLeft
-          class="playback-toggle-icon"
-          size={16}
-          strokeWidth={2}
-          aria-hidden="true"
-        /></button
-      >
-      <button
-        class="btn btn--glyph btn--play{ui.playing ? ' is-active' : ''}"
-        aria-label={ui.playing ? 'Pause playback' : 'Play playback'}
-        onclick={togglePlay}
-        data-tip="Play / Pause ( Space )"
-        >{#if ui.playing}<Pause
+      <div class="transport-buttons" role="group" aria-label="Playback controls">
+        <button
+          class="btn btn--glyph"
+          aria-label={activeLoop ? 'Jump to loop start' : 'Jump to start'}
+          onclick={() => jumpTo('start')}
+          data-tip={activeLoop ? 'Jump to loop start ( Home )' : 'Jump to start ( Home )'}
+          ><SkipBack
             class="playback-toggle-icon"
             size={16}
             strokeWidth={2}
             aria-hidden="true"
-          />{:else}<Play
+          /></button
+        >
+        <button
+          class="btn btn--glyph"
+          aria-label="Step back one frame"
+          onclick={() => stepFrame(-1)}
+          data-tip="Step back 1 frame ( , )"
+          ><ChevronLeft
             class="playback-toggle-icon"
             size={16}
             strokeWidth={2}
             aria-hidden="true"
-          />{/if}</button
-      >
-      <button
-        class="btn btn--glyph"
-        aria-label="Step forward one frame"
-        onclick={() => stepFrame(1)}
-        data-tip="Step forward 1 frame ( . )"
-        ><ChevronRight
-          class="playback-toggle-icon"
-          size={16}
-          strokeWidth={2}
-          aria-hidden="true"
-        /></button
-      >
-      <button
-        class="btn btn--glyph"
-        aria-label={activeLoop ? 'Jump to loop end' : 'Jump to end'}
-        onclick={() => jumpTo('end')}
-        data-tip={activeLoop ? 'Jump to loop end ( End )' : 'Jump to end ( End )'}
-        ><SkipForward
-          class="playback-toggle-icon"
-          size={16}
-          strokeWidth={2}
-          aria-hidden="true"
-        /></button
-      >
-      <button
-        class="btn btn--glyph{ui.loop ? ' is-active' : ''}"
-        aria-label="Loop playback"
-        aria-pressed={ui.loop}
-        onclick={() => {
-          ui.loop = !ui.loop;
-        }}
-        data-tip={ui.loopMarkerIds ? 'Loop selected marker section' : 'Loop whole timeline'}
-        ><Repeat
-          class="playback-toggle-icon"
-          size={16}
-          strokeWidth={2}
-          aria-hidden="true"
-        /></button
-      >
+          /></button
+        >
+        <button
+          class="btn btn--glyph btn--play{ui.playing ? ' is-active' : ''}"
+          aria-label={ui.playing ? 'Pause playback' : 'Play playback'}
+          onclick={togglePlay}
+          data-tip="Play / Pause ( Space )"
+          >{#if ui.playing}<Pause
+              class="playback-toggle-icon"
+              size={16}
+              strokeWidth={2}
+              aria-hidden="true"
+            />{:else}<Play
+              class="playback-toggle-icon"
+              size={16}
+              strokeWidth={2}
+              aria-hidden="true"
+            />{/if}</button
+        >
+        <button
+          class="btn btn--glyph"
+          aria-label="Step forward one frame"
+          onclick={() => stepFrame(1)}
+          data-tip="Step forward 1 frame ( . )"
+          ><ChevronRight
+            class="playback-toggle-icon"
+            size={16}
+            strokeWidth={2}
+            aria-hidden="true"
+          /></button
+        >
+        <button
+          class="btn btn--glyph"
+          aria-label={activeLoop ? 'Jump to loop end' : 'Jump to end'}
+          onclick={() => jumpTo('end')}
+          data-tip={activeLoop ? 'Jump to loop end ( End )' : 'Jump to end ( End )'}
+          ><SkipForward
+            class="playback-toggle-icon"
+            size={16}
+            strokeWidth={2}
+            aria-hidden="true"
+          /></button
+        >
+        <button
+          class="btn btn--glyph{ui.loop ? ' is-active' : ''}"
+          aria-label="Loop playback"
+          aria-pressed={ui.loop}
+          onclick={() => {
+            ui.loop = !ui.loop;
+          }}
+          data-tip={ui.loopMarkerIds ? 'Loop selected marker section' : 'Loop whole timeline'}
+          ><Repeat
+            class="playback-toggle-icon"
+            size={16}
+            strokeWidth={2}
+            aria-hidden="true"
+          /></button
+        >
+      </div>
       <div class="playback-adjustments">
         <div class="monitor-volume" use:volumeWheel>
           <span class="monitor-volume-label mono">VOL</span>
@@ -629,7 +639,9 @@
     </div>
     <div class="scrub-endpoints mono">
       <span>{formatTC(bounds.start)}</span>{#if activeLoop}<span class="scrub-loop-label"
-          >↻ LOOP · {formatTC(bounds.end - bounds.start)}</span
+          ><Repeat size={12} aria-hidden="true" /> LOOP · {formatTC(
+            bounds.end - bounds.start
+          )}</span
         >{/if}<span>{formatTC(bounds.end)}</span>
     </div>
   </div>

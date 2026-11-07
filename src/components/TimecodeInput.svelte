@@ -7,12 +7,14 @@
     value,
     onCommit,
     min = 0,
-    tip
+    tip,
+    label = 'Timecode'
   }: {
     value: number;
     onCommit: (sec: number) => void;
     min?: number;
     tip?: string;
+    label?: string;
   } = $props();
 
   type Seg = 'h' | 'm' | 's' | 'ms';
@@ -112,14 +114,14 @@
   }
 </script>
 
-<span class="tc" data-tip={tip}>
+<span class="tc" role="group" aria-label={label} data-tip={tip}>
   {#each SEGS as seg, i}
     {#if i > 0}<span class="tc-sep">{seg.key === 'ms' ? '.' : ':'}</span>{/if}
     <input
       bind:this={els[i]}
       class="tc-seg{seg.pad === 3 ? ' tc-seg--ms' : ''} mono"
       inputmode="numeric"
-      aria-label={seg.key}
+      aria-label={`${label}: ${{ h: 'hours', m: 'minutes', s: 'seconds', ms: 'milliseconds' }[seg.key]}`}
       value={pad(p[seg.key], seg.pad)}
       onchange={(e) => onChange(i, e)}
       oninput={(e) => onInput(i, e)}
@@ -135,7 +137,11 @@
     align-items: center;
     border: 2px solid var(--ink);
     background: var(--surface);
-    padding: 0 2px;
+    padding: 0 8px;
+    min-height: var(--control-height);
+    border-color: var(--divider);
+    border-radius: 0;
+    gap: 2px;
   }
   .tc-seg {
     width: 2ch;
@@ -143,7 +149,7 @@
     border: 0;
     background: transparent;
     color: var(--ink);
-    font-size: 12px;
+    font-size: 13px;
     text-align: center;
     border-radius: 0;
     -moz-appearance: textfield;
@@ -159,15 +165,33 @@
   }
   .tc-seg:focus {
     outline: 0;
-    background: var(--ink);
-    color: var(--bg);
+    background: var(--hover);
+    color: var(--ink);
+  }
+  .tc:hover {
+    border-color: var(--ink);
+  }
+  .tc-seg::selection {
+    background: var(--divider);
+    color: var(--ink);
   }
   .tc-sep {
-    font-size: 12px;
+    font-size: 13px;
     color: var(--muted);
     user-select: none;
     pointer-events: none;
     font-family: var(--mono);
-    margin: 0 -1px;
+    margin: 0;
+  }
+
+  .tc:focus-within {
+    border-color: var(--ink);
+    outline: 2px solid var(--divider);
+    outline-offset: 2px;
+  }
+  .tc-seg {
+    box-sizing: content-box;
+    font-family: var(--mono);
+    min-width: 0;
   }
 </style>

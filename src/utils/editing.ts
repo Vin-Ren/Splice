@@ -82,7 +82,13 @@ export function resolveCut(
     snapTarget
   };
 }
-export function trimBounds(c: Clip, asset: Asset | null, clips: Clip[], edge: 'l' | 'r') {
+export function trimBounds(
+  c: Clip,
+  asset: Asset | null,
+  clips: Clip[],
+  edge: 'l' | 'r',
+  audioOnly = false
+) {
   const end = c.trackStart + clipDur(c);
   let lo = edge === 'l' ? 0 : c.trackStart + MIN_CLIP_DURATION;
   let hi = edge === 'l' ? end - MIN_CLIP_DURATION : Infinity;
@@ -94,7 +100,16 @@ export function trimBounds(c: Clip, asset: Asset | null, clips: Clip[], edge: 'l
   }
   if (asset?.kind !== 'image') {
     if (edge === 'l') lo = Math.max(lo, c.trackStart - c.in / c.speed);
-    else hi = Math.min(hi, c.trackStart + ((asset?.duration ?? c.out) - c.in) / c.speed);
+    else
+      hi = Math.min(
+        hi,
+        c.trackStart +
+          ((audioOnly
+            ? (asset?.audioDuration ?? asset?.duration ?? c.out)
+            : (asset?.duration ?? c.out)) -
+            c.in) /
+            c.speed
+      );
   }
   return { lo, hi };
 }
@@ -106,9 +121,10 @@ export function resolveTrim(
   time: number,
   targets: number[] = [],
   zoom = 1,
-  bypass = true
+  bypass = true,
+  audioOnly = false
 ) {
-  const { lo, hi } = trimBounds(c, asset, clips, edge);
+  const { lo, hi } = trimBounds(c, asset, clips, edge, audioOnly);
   if (!Number.isFinite(time) || lo > hi + EDIT_EPS) return null;
   let value = Math.max(lo, Math.min(hi, time));
   let snap: number | null = null;

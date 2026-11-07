@@ -1,8 +1,15 @@
-import { prepareAudioRegion, releaseAudioRegions, type AudioRegion } from './audioRegions.js';
+import { connectStereoLevels } from './stereoLevels.js';
+import { releaseAudioRegions, type AudioRegion } from './audioRegions.js';
 import { decodeSourceAudio } from './audioDecode.js';
 import { audioAbortError, waitForAudio } from './audioAsync.js';
+import { PreviewAudioStream } from './audioPreview.js';
 import { audibleClips } from './audioTimeline.js';
 import type { AudioMeterLevels } from './mediaStore.js';
+
+// Only near-term audio blocks Play; later clips prepare while playback runs.
+const STARTUP_LOOKAHEAD = 0.5;
+const PLAYBACK_LOOKAHEAD = 6;
+const SCHEDULER_INTERVAL_MS = 100;
 
 export interface AudioClipDesc {
   clipId: string;
@@ -12,8 +19,18 @@ export interface AudioClipDesc {
   out: number; // source-space out (seconds)
   speed: number;
   gain: number;
+  leftGain?: number;
+  rightGain?: number;
   muted: boolean;
   pitchSemitones?: number;
+}
+
+interface PreviewEntry {
+  clip: AudioClipDesc;
+  start: number;
+  nextTime: number;
+  stream: PreviewAudioStream | null;
+  done: boolean;
 }
 
 export class AudioMixer {
@@ -37,7 +54,12 @@ export class AudioMixer {
   private lastClips: AudioClipDesc[] = [];
   private destroyed = false;
   /** Running source nodes keyed by clipId */
-  private nodes = new Map<string, { src: AudioBufferSourceNode; gain: GainNode }>();
+  private nodes = new Map<
+    string,
+    { src: AudioBufferSourceNode; gain: GainNode; channels: AudioNode[] }
+  >();
+  private streams = new Set<PreviewAudioStream>();
+  private preparationTimer: ReturnType<typeof setInterval> | null = null;
   private startCtxTime = 0;
   private startPlayhead = 0;
   private _playing = false;
@@ -236,17 +258,85 @@ export class AudioMixer {
     this._playing = false;
     this._preparing = true;
     void this.preparePlayback(this.lastClips, playhead, generation, controller.signal).catch(
-      (error) => {
-        if (generation !== this.playGeneration) return;
-        this._playing = false;
-        this._preparing = false;
-        this.stopAll();
-        this.playbackController = null;
-        controller.abort();
-        console.error('[AudioMixer] playback failed', error);
-        this.onPlaybackError?.(error instanceof Error ? error : new Error(String(error)));
-      }
+      (error) => this.playbackFailed(error, generation, controller)
     );
+  }
+
+  private playbackFailed(error: unknown, generation: number, controller: AbortController) {
+    if (generation !== this.playGeneration) return;
+    this.pause();
+    controller.abort();
+    console.error('[AudioMixer] playback failed', error);
+    this.onPlaybackError?.(error instanceof Error ? error : new Error(String(error)));
+  }
+
+  private async prepareWindow(entry: PreviewEntry, rate: number, signal: AbortSignal) {
+    const { clip } = entry;
+    if (!entry.stream) {
+      await this.getExportBuffers([clip.assetId], signal);
+      const buffer = this.buffers.get(clip.assetId);
+      if (!buffer) {
+        entry.done = true;
+        return null;
+      }
+      const sourceStart = clip.in + (entry.start - clip.trackStart) * clip.speed;
+      entry.stream = new PreviewAudioStream(
+        buffer,
+        sourceStart,
+        clip.out,
+        clip.speed * rate,
+        clip.pitchSemitones ?? 0,
+        signal
+      );
+      this.streams.add(entry.stream);
+    }
+    const window = await entry.stream.next();
+    entry.done = entry.stream.done;
+    if (entry.done) {
+      entry.stream.close();
+      this.streams.delete(entry.stream);
+    }
+    if (!window) return null;
+    const trackStart = entry.start + window.offset * rate;
+    entry.nextTime = trackStart + window.region.duration * rate;
+    return {
+      clip: {
+        ...clip,
+        trackStart,
+        clipId: window.offset === 0 ? clip.clipId : `${clip.clipId}:${window.offset}`
+      },
+      region: window.region
+    };
+  }
+
+  private scheduleClip(clip: AudioClipDesc, region: AudioRegion | null, rate: number) {
+    if (!region) return;
+    const start = this.startCtxTime + (clip.trackStart - this.startPlayhead) / rate;
+    const when = Math.max(this.ctx.currentTime, start);
+    const elapsed = Math.max(0, when - start);
+    const duration = region.duration - elapsed;
+    if (duration <= 0) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = region.buffer;
+    const gainNode = this.ctx.createGain();
+    gainNode.gain.value = clip.gain;
+    src.connect(gainNode);
+    const channels = connectStereoLevels(
+      this.ctx,
+      gainNode,
+      this.masterGain,
+      clip.leftGain,
+      clip.rightGain
+    );
+    const dispose = () => {
+      src.disconnect();
+      gainNode.disconnect();
+      channels.forEach((node) => node.disconnect());
+      if (this.nodes.get(clip.clipId)?.src === src) this.nodes.delete(clip.clipId);
+    };
+    src.onended = dispose;
+    this.nodes.set(clip.clipId, { src, gain: gainNode, channels });
+    src.start(when, region.offset + elapsed, duration);
   }
 
   private async preparePlayback(
@@ -255,67 +345,78 @@ export class AudioMixer {
     generation: number,
     signal: AbortSignal
   ) {
-    const prepared: { clip: AudioClipDesc; region: AudioRegion }[] = [];
     const rate = this._rate;
     if (!Number.isFinite(rate) || rate <= 0 || !Number.isFinite(playhead) || playhead < 0)
       throw new Error('Invalid audio playback position or rate.');
-    const audible = audibleClips(clips, playhead);
-    await this.getExportBuffers(
-      audible.map((clip) => clip.assetId),
-      signal
-    );
-
-    for (const clip of audible) {
-      if (generation !== this.playGeneration) return;
-      const error = this.decodeErrors.get(clip.assetId);
-      if (error) throw error;
-      const buf = this.buffers.get(clip.assetId);
-      if (!buf) continue;
-
-      const region = await prepareAudioRegion(
-        buf,
-        clip.in,
-        clip.out,
-        clip.speed * rate,
-        signal,
-        clip.pitchSemitones ?? 0
-      );
-      if (region) prepared.push({ clip, region });
-    }
-    await waitForAudio(this.ensureRunning(), signal);
+    const entries: PreviewEntry[] = audibleClips(clips, playhead).map((clip) => ({
+      clip,
+      start: Math.max(playhead, clip.trackStart),
+      nextTime: Math.max(playhead, clip.trackStart),
+      stream: null,
+      done: false
+    }));
+    const startup = entries.filter((entry) => entry.start <= playhead + STARTUP_LOOKAHEAD * rate);
+    const running = waitForAudio(this.ensureRunning(), signal);
+    const [prepared] = await Promise.all([
+      Promise.all(startup.map((entry) => this.prepareWindow(entry, rate, signal))),
+      running
+    ]);
     if (generation !== this.playGeneration) return;
     this.startCtxTime = this.ctx.currentTime;
     this._playing = true;
     this._preparing = false;
+    for (const window of prepared) if (window) this.scheduleClip(window.clip, window.region, rate);
 
-    for (const { clip, region } of prepared) {
-      const ctxOffset = Math.max(0, clip.trackStart - playhead) / rate;
-      const elapsed = Math.max(0, playhead - clip.trackStart) / rate;
-      const duration = region.duration - elapsed;
-      if (duration <= 0) continue;
-      const src = this.ctx.createBufferSource();
-      src.buffer = region.buffer;
-
-      const gainNode = this.ctx.createGain();
-      gainNode.gain.value = clip.gain;
-      src.connect(gainNode);
-      gainNode.connect(this.masterGain);
-
-      // Real-time delay until this clip starts is compressed by the preview rate.
-      // Prepared buffers are already at the requested tempo. All timings below
-      // are buffer seconds at rate 1, including when resuming inside a clip.
-      src.start(this.startCtxTime + ctxOffset, region.offset + elapsed, duration);
-      this.nodes.set(clip.clipId, { src, gain: gainNode });
-    }
+    let busy = false;
+    const prepareAhead = async () => {
+      if (busy || generation !== this.playGeneration) return;
+      busy = true;
+      try {
+        while (generation === this.playGeneration) {
+          const entry = entries
+            .filter((entry) => !entry.done)
+            .sort((a, b) => a.nextTime - b.nextTime)[0];
+          if (!entry) {
+            if (this.preparationTimer !== null) clearInterval(this.preparationTimer);
+            this.preparationTimer = null;
+            return;
+          }
+          if (entry.nextTime > this.currentTime + PLAYBACK_LOOKAHEAD * rate) break;
+          const deadline = entry.nextTime;
+          const window = await this.prepareWindow(entry, rate, signal);
+          if (generation !== this.playGeneration) return;
+          // If the device cannot prepare a window before it is needed, rebuffer
+          // there rather than dropping source audio or losing picture sync.
+          if (window && this.currentTime > deadline) {
+            this.play(this.lastClips, deadline, rate);
+            return;
+          }
+          if (window) this.scheduleClip(window.clip, window.region, rate);
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    const tick = () =>
+      void prepareAhead().catch((error) => {
+        const controller = this.playbackController;
+        if (controller) this.playbackFailed(error, generation, controller);
+      });
+    this.preparationTimer = setInterval(tick, SCHEDULER_INTERVAL_MS);
+    tick();
   }
 
   pause() {
+    if (this.preparationTimer !== null) clearInterval(this.preparationTimer);
+    this.preparationTimer = null;
     this.playGeneration++;
     this.startPlayhead = this.currentTime;
     this.stopAll();
     this._playing = false;
     this._preparing = false;
     this.playbackController?.abort();
+    for (const stream of this.streams) stream.close();
+    this.streams.clear();
     this.playbackController = null;
     this.playbackAssets.clear();
   }
@@ -327,14 +428,16 @@ export class AudioMixer {
   }
 
   private stopAll() {
-    for (const { src, gain } of this.nodes.values()) {
+    for (const { src, gain, channels } of this.nodes.values()) {
       try {
         src.stop();
       } catch {
         /* already stopped */
       }
+      src.onended = null;
       src.disconnect();
       gain.disconnect();
+      channels.forEach((node) => node.disconnect());
     }
     this.nodes.clear();
   }

@@ -38,7 +38,23 @@
   import { longpress } from '../utils/longpress.js';
   import TimelineScrollbars from './TimelineScrollbars.svelte';
   import ClipComponent from './Clip.svelte';
-  import { ChevronLeft, ChevronRight, Repeat, X, Plus, ZoomIn, ZoomOut } from '@lucide/svelte';
+  import {
+    ChevronLeft,
+    ChevronRight,
+    Repeat,
+    X,
+    Plus,
+    ZoomIn,
+    ZoomOut,
+    Scissors,
+    SplitSquareHorizontal,
+    Trash2,
+    BookmarkPlus,
+    Volume2,
+    VolumeX,
+    Video,
+    AudioLines
+  } from '@lucide/svelte';
 
   const selectedRange = $derived(getLoopRange());
   const loopRange = $derived(ui.loop ? selectedRange : null);
@@ -508,6 +524,28 @@
     ui.tour.moved = true;
   }
 
+  function handleMoveToNewTrack(clipId: string, newStart: number) {
+    dispatch({
+      type: 'CREATE_TRACK_AND_MOVE',
+      clipId,
+      t: newStart,
+      baseClips: singleDragBase ?? undefined
+    });
+    newTrackHint = null;
+  }
+  function timelineDropTarget(clientY: number, clientX: number): string | null {
+    const zone = document.querySelector('.tl-new-track-zone')?.getBoundingClientRect();
+    if (
+      zone &&
+      clientY >= zone.top &&
+      clientY <= zone.bottom &&
+      clientX >= zone.left &&
+      clientX <= zone.right
+    )
+      return '__new__';
+    return yToTrackId(clientY);
+  }
+
   function handleMoveToTrack(clipId: string, newTrackId: string, newStart: number) {
     dispatch({
       type: 'MOVE_TO_TRACK',
@@ -750,7 +788,14 @@
   }
 
   function handleCrossTrackHint(hint: { trackId: string; px: number } | null) {
-    crossTrackHint = hint;
+    if (hint?.trackId === '__new__') {
+      const clip = doc.clips.find((c) => c.id === doc.selectedClipId);
+      newTrackHint = doc.tracks.find((t) => t.id === clip?.trackId)?.kind ?? 'video';
+      crossTrackHint = null;
+    } else {
+      newTrackHint = null;
+      crossTrackHint = hint;
+    }
   }
 
   // Inline track rename
@@ -1055,7 +1100,7 @@
           ui.deleteMode = false;
         }}
         data-tip="Cut tool ( B ) — click to turn on, then click a clip to cut. Alt bypasses snapping. Click CUT again or press Esc to exit."
-        >CUT</button
+        ><Scissors size={14} aria-hidden="true" /> CUT</button
       >
       <button
         class="btn btn--mono mobile-hide"
@@ -1064,7 +1109,8 @@
             dispatch({ type: 'SPLIT', clipId: doc.selectedClipId, t: ui.playhead });
         }}
         disabled={!doc.clips.some((c) => c.id === doc.selectedClipId && canSplit(c, ui.playhead))}
-        data-tip="Split selected clip at playhead ( S )">SPLIT</button
+        data-tip="Split selected clip at playhead ( S )"
+        ><SplitSquareHorizontal size={14} aria-hidden="true" /> SPLIT</button
       >
       <button
         aria-pressed={ui.deleteMode}
@@ -1078,12 +1124,13 @@
           ui.bladeMode = false;
         }}
         data-tip="Delete tool — click to turn on, then left-click a clip to delete and close the gap. Shift-click keeps the space. Click DELETE again or press Esc to exit. Alt-click this button deletes the selection and keeps the space."
-        >DELETE</button
+        ><Trash2 size={14} aria-hidden="true" /> DELETE</button
       >
       <button
         class="btn btn--mono mobile-hide"
         onclick={addMarkerAtPlayhead}
-        data-tip="Add marker at playhead ( M )">+ MARKER</button
+        data-tip="Add marker at playhead ( M )"
+        ><BookmarkPlus size={14} aria-hidden="true" /> MARKER</button
       >
       <button
         class="btn btn--mono"
@@ -1336,7 +1383,13 @@
                   <button
                     class="th-btn{track.muted ? ' is-on' : ''}"
                     data-tip={track.muted ? 'Unmute track' : 'Mute track'}
-                    onclick={() => toggleMute(track.id)}>M</button
+                    aria-label={track.muted ? 'Unmute track' : 'Mute track'}
+                    aria-pressed={track.muted}
+                    onclick={() => toggleMute(track.id)}
+                    >{#if track.muted}<VolumeX size={14} aria-hidden="true" />{:else}<Volume2
+                        size={14}
+                        aria-hidden="true"
+                      />{/if}</button
                   >
                   <button
                     class="th-btn th-del"
@@ -1374,6 +1427,7 @@
                     onGroupDragStart={startGroupDrag}
                     onMove={handleMoveClip}
                     onMoveToTrack={handleMoveToTrack}
+                    onMoveToNewTrack={handleMoveToNewTrack}
                     onTrim={handleTrimClip}
                     onTrimStart={handleTrimStart}
                     onTrimEnd={handleTrimEnd}
@@ -1385,11 +1439,11 @@
                     onCrossTrackHint={handleCrossTrackHint}
                     onSnapHint={handleSnapHint}
                     {xToTime}
-                    {yToTrackId}
+                    yToTrackId={timelineDropTarget}
                     canDropTrack={(tid) =>
                       isCompatible(
                         doc.tracks.find((t) => t.id === tid)?.kind ?? '',
-                        assetMap[clip.sourceId]?.kind
+                        track.kind === 'audio' ? 'audio' : assetMap[clip.sourceId]?.kind
                       )}
                     targets={laneTargets(track.id, clip.id)}
                   />
@@ -1419,11 +1473,18 @@
             <button
               class="tl-add-track-btn"
               onclick={() => addTrack('video')}
-              data-tip="Add a new video track">+VID</button
+              aria-label="Add video track"
+              data-tip="Add a new video track"
+              ><Plus size={12} aria-hidden="true" /><Video size={14} aria-hidden="true" /></button
             ><button
               class="tl-add-track-btn"
               onclick={() => addTrack('audio')}
-              data-tip="Add a new audio track">+AUD</button
+              aria-label="Add audio track"
+              data-tip="Add a new audio track"
+              ><Plus size={12} aria-hidden="true" /><AudioLines
+                size={14}
+                aria-hidden="true"
+              /></button
             >
           </div>
           <div

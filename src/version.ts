@@ -4,7 +4,7 @@
 // time a user loads a version newer than the one they last saw (tracked in
 // localStorage under LAST_VERSION_KEY), then records the new version.
 
-export const APP_VERSION = '0.1.6';
+export const APP_VERSION = '0.1.7';
 
 // localStorage key holding the last version the user has been shown the changelog for.
 export const LAST_VERSION_KEY = 'splice_last_version';
@@ -19,6 +19,18 @@ export interface ChangelogEntry {
 // Most recent first — the dialog renders them in this order. Add a new entry (and bump
 // APP_VERSION) on each release; the changelog pops up for users on an older version.
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.1.7',
+    date: '2026-11-07',
+    title: 'A clearer workspace and faster, smoother playback',
+    changes: [
+      'Organized project management and settings, added project renaming and created/updated dates, and moved project import and export into project settings.',
+      'Added a shared design system for dialogs, menus, fields and dropdowns, and refreshed the getting started guide, changelog, issue report, shortcuts and export dialog.',
+      'Improved timeline editing with split audio tracks, automatic reuse of available audio tracks, independent left/right channel levels, and clearer timecode and clip properties.',
+      'Playback now prepares audio in small continuous windows and ahead of the playhead. Selecting clips no longer interrupts playback; stacked tracks, seeks, edits and cancellation stay in sync.',
+      'Export size now appears as one sample-based estimate. Added checks for stacked tracks, playback windows, selection, export and audio edge cases.'
+    ]
+  },
   {
     version: '0.1.6',
     date: '2026-11-07',

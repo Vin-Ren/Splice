@@ -19,7 +19,7 @@ import {
   type PasteEntry
 } from '../utils/helpers.js';
 import { fileStore, bufferReleaser } from '../engine/mediaStore.js';
-import { releaseVisuals } from '../engine/visuals.svelte.js';
+import { getWaveform, releaseVisuals } from '../engine/visuals.svelte.js';
 
 export type { Doc, Clip, Track, Asset, Marker, MarkerColor };
 
@@ -61,6 +61,7 @@ export interface ProjectRegistryEntry {
   id: string;
   name: string;
   updatedAt: number;
+  createdAt?: number | null;
 }
 
 // Fallback timeline length for a clip dropped from an asset that hasn't reported a
@@ -70,7 +71,10 @@ const DEFAULT_CLIP_DUR = 5;
 // Asset metadata we persist so clips can be relinked by name after a reload.
 // The media bytes themselves are NOT persisted (localStorage holds JSON, not video) —
 // only enough to render a greyed "offline" asset and match a re-imported file by name.
-type AssetManifestEntry = Pick<Asset, 'id' | 'name' | 'kind' | 'duration' | 'width' | 'height'>;
+type AssetManifestEntry = Pick<
+  Asset,
+  'id' | 'name' | 'kind' | 'duration' | 'audioDuration' | 'width' | 'height'
+>;
 
 export const INITIAL_DOC: Doc = {
   clips: [],
@@ -86,6 +90,7 @@ const NON_HISTORY = new Set([
   'MOVE_MANY',
   'SPEED',
   'GAIN',
+  'CHANNEL_GAIN',
   'PITCH',
   'TRIM',
   'MOVE_MARKER'
@@ -114,6 +119,7 @@ export interface Action {
   out?: number;
   trackStart?: number;
   v?: number;
+  channel?: 'leftGain' | 'rightGain';
   playhead?: number;
   name?: string;
   dir?: 'up' | 'down';
@@ -173,6 +179,70 @@ export function docReducer(doc: Doc, a: Action): Doc {
       });
       if (proposed.some((c) => !c)) return doc;
       return { ...doc, clips: ripplePlaceClips(base, proposed as Clip[]) };
+    }
+    case 'CREATE_TRACK_AND_MOVE': {
+      const base = a.baseClips ?? clips;
+      const clip = base.find((c) => c.id === a.clipId);
+      if (!clip) return doc;
+      const kind = tracks.find((t) => t.id === clip.trackId)?.kind ?? 'video';
+      const track: Track = {
+        id: uid('t'),
+        kind,
+        muted: false,
+        name: `${kind === 'audio' ? 'Audio' : 'Video'} ${tracks.filter((t) => t.kind === kind).length + 1}`
+      };
+      return {
+        ...doc,
+        tracks: [...tracks, track],
+        clips: base.map((c) =>
+          c.id === clip.id
+            ? { ...c, trackId: track.id, trackStart: Math.max(0, a.t ?? c.trackStart) }
+            : c
+        )
+      };
+    }
+    case 'SEPARATE_AUDIO': {
+      const clip = clips.find((c) => c.id === a.clipId);
+      if (
+        !clip ||
+        clip.audioDisabled ||
+        !a.asset ||
+        a.asset.kind !== 'video' ||
+        a.asset.missing ||
+        a.asset.loading ||
+        tracks.find((t) => t.id === clip.trackId)?.kind !== 'video'
+      )
+        return doc;
+      const sourceIndex = tracks.findIndex((t) => t.id === clip.trackId);
+      const muted = tracks[sourceIndex].muted;
+      const end = clip.trackStart + clipDur(clip);
+      const available = tracks
+        .map((track, index) => ({ track, distance: Math.abs(index - sourceIndex) }))
+        .filter(
+          ({ track }) =>
+            track.kind === 'audio' &&
+            track.muted === muted &&
+            !clips.some(
+              (c) =>
+                c.trackId === track.id &&
+                c.trackStart < end - EDIT_EPS &&
+                c.trackStart + clipDur(c) > clip.trackStart + EDIT_EPS
+            )
+        )
+        .sort((a, b) => a.distance - b.distance)[0]?.track;
+      const track: Track = available ?? {
+        id: uid('t'),
+        kind: 'audio',
+        muted,
+        name: `Audio ${tracks.filter((t) => t.kind === 'audio').length + 1}`
+      };
+      const audio: Clip = { ...clip, id: uid('c'), trackId: track.id, audioDisabled: false };
+      return {
+        ...doc,
+        tracks: available ? tracks : [...tracks, track],
+        clips: [...clips.map((c) => (c.id === clip.id ? { ...c, audioDisabled: true } : c)), audio],
+        ...selOne(audio.id)
+      };
     }
     case 'SPLIT': {
       const i = clips.findIndex((c) => c.id === a.clipId);
@@ -287,7 +357,11 @@ export function docReducer(doc: Doc, a: Action): Doc {
         assets.find((x) => x.id === c.sourceId) ?? null,
         clips,
         edge,
-        time
+        time,
+        [],
+        1,
+        true,
+        tracks.find((t) => t.id === c.trackId)?.kind === 'audio'
       );
       if (!result || sameGeometry(c, result.clip)) return doc;
       return { ...doc, clips: clips.map((x) => (x.id === c.id ? result.clip : x)) };
@@ -312,6 +386,15 @@ export function docReducer(doc: Doc, a: Action): Doc {
             : c
         )
       };
+    case 'CHANNEL_GAIN':
+      if (!Number.isFinite(a.v) || !a.channel || !['leftGain', 'rightGain'].includes(a.channel))
+        return doc;
+      return {
+        ...doc,
+        clips: clips.map((c) =>
+          c.id === doc.selectedClipId ? { ...c, [a.channel!]: Math.max(0, Math.min(2, a.v!)) } : c
+        )
+      };
     case 'GAIN':
       return {
         ...doc,
@@ -328,7 +411,11 @@ export function docReducer(doc: Doc, a: Action): Doc {
         assets.find((x) => x.id === c.sourceId) ?? null,
         clips,
         a.type === 'SET_IN' ? 'l' : 'r',
-        a.playhead!
+        a.playhead!,
+        [],
+        1,
+        true,
+        tracks.find((t) => t.id === c.trackId)?.kind === 'audio'
       );
       if (
         !result ||
@@ -493,6 +580,7 @@ function parseProjectBlob(id: string, raw: string | null): LoadedProject | null 
           name: a.name,
           kind: a.kind,
           duration: a.duration,
+          audioDuration: a.audioDuration,
           width: a.width,
           height: a.height,
           missing: true,
@@ -621,27 +709,35 @@ function persistNow(): boolean {
       name: a.name,
       kind: a.kind,
       duration: a.duration,
+      audioDuration: a.audioDuration,
       width: a.width,
       height: a.height
     }));
-    localStorage.setItem(
-      projKey(project.id),
-      JSON.stringify({
-        schemaVersion: SCHEMA_VERSION,
-        name: project.name,
-        settings: project.settings,
-        clips: p.clips,
-        tracks: p.tracks,
-        selectedClipId: p.selectedClipId,
-        selectedClipIds: p.selectedClipIds,
-        markers: p.markers ?? [],
-        assets: manifest
-      })
-    );
+    const previousRaw = localStorage.getItem(projKey(project.id));
+    const serialized = JSON.stringify({
+      schemaVersion: SCHEMA_VERSION,
+      name: project.name,
+      settings: project.settings,
+      clips: p.clips,
+      tracks: p.tracks,
+      selectedClipId: p.selectedClipId,
+      selectedClipIds: p.selectedClipIds,
+      markers: p.markers ?? [],
+      assets: manifest
+    });
+    localStorage.setItem(projKey(project.id), serialized);
     localStorage.setItem(ACTIVE_KEY, project.id);
-    // Keep the registry (drives the project switcher) in sync.
-    const reg = readRegistry().filter((e) => e.id !== project.id);
-    reg.push({ id: project.id, name: project.name, updatedAt: Date.now() });
+    // Preserve creation dates and avoid marking unchanged projects as updated on open.
+    const registry = readRegistry();
+    const previous = registry.find((entry) => entry.id === project.id);
+    const now = Date.now();
+    const reg = registry.filter((e) => e.id !== project.id);
+    reg.push({
+      id: project.id,
+      name: project.name,
+      createdAt: previous?.createdAt ?? (previous || previousRaw ? null : now),
+      updatedAt: previous && previousRaw === serialized ? previous.updatedAt : now
+    });
     writeRegistry(reg);
     return true;
   } catch {
@@ -752,9 +848,52 @@ export function deleteProject(id: string) {
   }
 }
 
+export function separateAudioReason(clip: Clip, asset: Asset | null): string | null {
+  if (!asset || asset.missing || asset.loading)
+    return 'Source media is unavailable or still loading.';
+  if (asset.kind !== 'video' || doc.tracks.find((t) => t.id === clip.trackId)?.kind !== 'video')
+    return 'Select a video clip.';
+  if (clip.audioDisabled) return 'Audio has already been split to a track.';
+  if (!getWaveform(asset.id))
+    return 'No decoded audio available. The source may be silent or still preparing.';
+  return null;
+}
+export function separateAudio(clip: Clip, asset: Asset | null) {
+  if (separateAudioReason(clip, asset)) return;
+  dispatch({ type: 'SEPARATE_AUDIO', clipId: clip.id, asset: asset! });
+}
+
 export function renameProject(name: string) {
   project.name = name.trim() || DEFAULT_PROJECT_NAME;
   scheduleSave();
+}
+
+/** Rename an inactive project without switching or releasing current media. */
+export function renameSavedProject(id: string, name: string): boolean {
+  const nextName = name.trim();
+  if (!nextName) return false;
+  if (id === project.id) {
+    const previousName = project.name;
+    project.name = nextName;
+    if (flushProjectSave()) return true;
+    project.name = previousName;
+    return false;
+  }
+  try {
+    const raw = localStorage.getItem(projKey(id));
+    if (!raw) return false;
+    const blob = JSON.parse(raw);
+    if (blob.name === nextName) return true;
+    localStorage.setItem(projKey(id), JSON.stringify({ ...blob, name: nextName }));
+    writeRegistry(
+      readRegistry().map((entry) =>
+        entry.id === id ? { ...entry, name: nextName, updatedAt: Date.now() } : entry
+      )
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // ── Portable project file (.splice) ─────────────────────────────────────────────
@@ -772,6 +911,7 @@ export function exportProjectJSON(): string {
     name: a.name,
     kind: a.kind,
     duration: a.duration,
+    audioDuration: a.audioDuration,
     width: a.width,
     height: a.height
   }));
@@ -927,7 +1067,7 @@ export function dispatch(action: Action) {
   if (
     NON_HISTORY.has(action.type) ||
     action.type === 'RESTORE_DRAG' ||
-    (action.type === 'MOVE_TO_TRACK' && action.baseClips)
+    (['MOVE_TO_TRACK', 'CREATE_TRACK_AND_MOVE'].includes(action.type) && action.baseClips)
   ) {
     hist.present = next;
   } else {
@@ -1087,7 +1227,9 @@ $effect.root(() => {
     const _p = hist.present;
     // touch the asset fields we persist so metadata changes (duration after demux,
     // missing→online after relink) also trigger a save
-    const _a = assets.map((a) => `${a.id}:${a.name}:${a.duration}:${a.missing}`).join('|');
+    const _a = assets
+      .map((a) => `${a.id}:${a.name}:${a.duration}:${a.audioDuration}:${a.missing}`)
+      .join('|');
     // touch project meta so name / render-setting edits also persist
     const _m = `${project.id}:${project.name}:${JSON.stringify(project.settings)}`;
     void _p;

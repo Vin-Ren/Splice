@@ -7,7 +7,8 @@ import {
   createDeterministicImageFixture,
   listenCheckServer,
   launchCheckBrowser,
-  createIsolatedPage
+  createIsolatedPage,
+  selectSetting
 } from './check-harness.mjs';
 
 const started = performance.now();
@@ -139,17 +140,25 @@ try {
 
   await page.getByRole('button', { name: /Untitled Project/ }).click();
   await page.getByRole('dialog', { name: 'Projects' }).waitFor();
-  await page.getByRole('button', { name: 'Project Settings' }).waitFor();
+  assert.equal(
+    await page
+      .getByRole('dialog', { name: 'Projects' })
+      .getByRole('button', { name: /Project Settings|EXPORT .splice|IMPORT .splice/ })
+      .count(),
+    0
+  );
   await page.getByRole('button', { name: 'Close projects' }).click();
   await page.getByRole('button', { name: 'SETTINGS' }).click();
   const projectSettings = page.getByRole('dialog');
   await page.screenshot({ path: '/tmp/splice-project-settings-light.png' });
-  await projectSettings.getByText('These export defaults are saved with this project.').waitFor();
+  await projectSettings
+    .getByText('Saved with this project. You can also adjust these when exporting.')
+    .waitFor();
   await projectSettings.locator('input[type="text"]').fill('Smoke A');
-  await projectSettings.getByLabel('RESOLUTION').selectOption('720p');
-  await projectSettings.getByLabel('FRAME RATE').selectOption('25');
-  await projectSettings.getByLabel('QUALITY').selectOption('high');
-  await projectSettings.getByLabel('FORMAT').selectOption('webm');
+  await selectSetting(projectSettings, 'RESOLUTION', '720p');
+  await selectSetting(projectSettings, 'FRAME RATE', '25');
+  await selectSetting(projectSettings, 'QUALITY', 'high');
+  await selectSetting(projectSettings, 'FORMAT', 'webm');
   await page.getByRole('button', { name: 'DONE' }).click();
   console.log('✓ project management and project settings');
 
@@ -157,14 +166,12 @@ try {
   await touchTap(page.getByRole('button', { name: 'More options' }));
   await touchTap(page.getByRole('radio', { name: 'Light' }));
   await page.keyboard.press('Escape');
-  await touchTap(page.getByRole('button', { name: /Smoke A/ }));
-  await touchTap(
-    page.getByRole('dialog', { name: 'Projects' }).getByRole('button', { name: 'Project Settings' })
-  );
+  await touchTap(page.getByRole('button', { name: 'More options' }));
+  await touchTap(page.getByRole('button', { name: 'Project Settings', exact: true }));
   await page.screenshot({ path: '/tmp/splice-project-settings-mobile.png' });
   await page
     .getByRole('dialog')
-    .getByText('These export defaults are saved with this project.')
+    .getByText('Saved with this project. You can also adjust these when exporting.')
     .waitFor();
   await touchTap(page.getByRole('button', { name: 'DONE' }));
   await touchTap(page.getByRole('button', { name: 'More options' }));
@@ -190,11 +197,22 @@ try {
     .click();
   await page.getByRole('button', { name: /Untitled Project/ }).waitFor();
   await page.getByRole('button', { name: 'SETTINGS' }).click();
-  assert.equal(await page.getByLabel('FRAME RATE').inputValue(), '30');
-  assert.equal(await page.getByLabel('QUALITY').inputValue(), 'source');
-  assert.equal(await page.getByLabel('FORMAT').inputValue(), 'auto');
+  assert.equal(
+    await page
+      .getByRole('combobox', { name: 'FRAME RATE', exact: true })
+      .getAttribute('data-value'),
+    '30'
+  );
+  assert.equal(
+    await page.getByRole('combobox', { name: 'QUALITY', exact: true }).getAttribute('data-value'),
+    'source'
+  );
+  assert.equal(
+    await page.getByRole('combobox', { name: 'FORMAT', exact: true }).getAttribute('data-value'),
+    'auto'
+  );
   await page.locator('.shortcuts-dialog input[type="text"]').fill('Smoke B');
-  await page.getByLabel('QUALITY').selectOption('low');
+  await selectSetting(page, 'QUALITY', 'low');
   await page.getByRole('button', { name: 'DONE' }).click();
   await page.getByRole('button', { name: /Smoke B/ }).click();
   await page
@@ -202,9 +220,20 @@ try {
     .getByRole('button', { name: 'Smoke A', exact: true })
     .click();
   await page.getByRole('button', { name: 'SETTINGS' }).click();
-  assert.equal(await page.getByLabel('FRAME RATE').inputValue(), '25');
-  assert.equal(await page.getByLabel('QUALITY').inputValue(), 'high');
-  assert.equal(await page.getByLabel('FORMAT').inputValue(), 'webm');
+  assert.equal(
+    await page
+      .getByRole('combobox', { name: 'FRAME RATE', exact: true })
+      .getAttribute('data-value'),
+    '25'
+  );
+  assert.equal(
+    await page.getByRole('combobox', { name: 'QUALITY', exact: true }).getAttribute('data-value'),
+    'high'
+  );
+  assert.equal(
+    await page.getByRole('combobox', { name: 'FORMAT', exact: true }).getAttribute('data-value'),
+    'webm'
+  );
   await page.getByRole('button', { name: 'DONE' }).click();
   console.log('✓ project A/B settings stay independent');
 
@@ -221,8 +250,10 @@ try {
   const projectIdBeforeImport = await page.evaluate(() =>
     localStorage.getItem('splice.activeProject')
   );
+  await page.getByRole('button', { name: 'Close projects' }).click();
+  await page.getByRole('button', { name: 'SETTINGS', exact: true }).click();
   const downloadReady = page.waitForEvent('download');
-  await projectManager.getByRole('button', { name: 'DOWNLOAD .splice' }).click();
+  await page.getByRole('button', { name: 'EXPORT .splice' }).click();
   const projectDownload = await downloadReady;
   assert.equal(projectDownload.suggestedFilename(), 'Smoke_A.splice');
   const legacyProject = JSON.parse(await readFile(await projectDownload.path(), 'utf8'));
@@ -240,9 +271,20 @@ try {
   );
   await page.getByRole('button', { name: /Smoke A/ }).waitFor();
   await page.getByRole('button', { name: 'SETTINGS' }).click();
-  assert.equal(await page.getByLabel('FRAME RATE').inputValue(), '25');
-  assert.equal(await page.getByLabel('QUALITY').inputValue(), 'high');
-  assert.equal(await page.getByLabel('FORMAT').inputValue(), 'webm');
+  assert.equal(
+    await page
+      .getByRole('combobox', { name: 'FRAME RATE', exact: true })
+      .getAttribute('data-value'),
+    '25'
+  );
+  assert.equal(
+    await page.getByRole('combobox', { name: 'QUALITY', exact: true }).getAttribute('data-value'),
+    'high'
+  );
+  assert.equal(
+    await page.getByRole('combobox', { name: 'FORMAT', exact: true }).getAttribute('data-value'),
+    'webm'
+  );
   await page.getByRole('button', { name: 'DONE' }).click();
   console.log('✓ project delete confirmation and legacy .splice import/export');
 
@@ -275,7 +317,10 @@ try {
     .filter({ has: asset })
     .evaluate((row) => row.click());
 
-  const imageDurationSeconds = page.getByRole('textbox', { name: 's', exact: true });
+  const imageDurationSeconds = page.getByRole('textbox', {
+    name: 'Source duration: seconds',
+    exact: true
+  });
   await imageDurationSeconds.fill('03');
   await imageDurationSeconds.press('Tab');
   await page.waitForFunction(async () => {
@@ -314,13 +359,14 @@ try {
   );
   clipsAfterAdd = (await readEditorState()).clips;
   await page.getByRole('button', { name: 'SETTINGS' }).click();
-  const baseAssetOption = page
-    .getByLabel('BASE ASSET')
-    .locator('option')
-    .filter({ hasText: 'smoke.png' });
-  const baseAssetId = await baseAssetOption.getAttribute('value');
+  const baseAssetId = await page.evaluate(
+    async () =>
+      (await import('/src/state/document.svelte.ts')).assets.find(
+        (asset) => asset.name === 'smoke.png'
+      )?.id
+  );
   assert.ok(baseAssetId, 'imported image is available as a base asset');
-  await page.getByLabel('BASE ASSET').selectOption(baseAssetId);
+  await selectSetting(page, 'BASE ASSET', baseAssetId);
   assert.equal(
     await page.evaluate(
       async () => (await import('/src/state/document.svelte.ts')).project.settings.baseAssetId
@@ -388,10 +434,26 @@ try {
 
   await page.getByRole('button', { name: 'EXPORT', exact: true }).click();
   await page.screenshot({ path: '/tmp/splice-export-setup.png' });
-  assert.equal(await page.getByLabel('RESOLUTION').inputValue(), '720p');
-  assert.equal(await page.getByLabel('FRAME RATE').inputValue(), '25');
-  assert.equal(await page.getByLabel('QUALITY').inputValue(), 'high');
-  assert.equal(await page.getByLabel('FORMAT').inputValue(), 'webm');
+  assert.equal(
+    await page
+      .getByRole('combobox', { name: 'RESOLUTION', exact: true })
+      .getAttribute('data-value'),
+    '720p'
+  );
+  assert.equal(
+    await page
+      .getByRole('combobox', { name: 'FRAME RATE', exact: true })
+      .getAttribute('data-value'),
+    '25'
+  );
+  assert.equal(
+    await page.getByRole('combobox', { name: 'QUALITY', exact: true }).getAttribute('data-value'),
+    'high'
+  );
+  assert.equal(
+    await page.getByRole('combobox', { name: 'FORMAT', exact: true }).getAttribute('data-value'),
+    'webm'
+  );
   await page.getByRole('button', { name: 'CANCEL', exact: true }).click();
   const localAfterExport = await page.evaluate(() =>
     JSON.parse(
@@ -475,8 +537,8 @@ try {
     true
   );
   assert.equal(
-    await projectsWhileExporting.getByRole('button', { name: 'OPEN .splice' }).isDisabled(),
-    true
+    await projectsWhileExporting.getByRole('button', { name: 'IMPORT .splice' }).count(),
+    0
   );
   assert.equal(
     await projectsWhileExporting
@@ -495,6 +557,16 @@ try {
   const projectIdBeforeBlockedImport = await page.evaluate(() =>
     localStorage.getItem('splice.activeProject')
   );
+  await projectsWhileExporting.getByRole('button', { name: 'Close projects' }).click();
+  await page.evaluate(async () => {
+    (await import('/src/state/ui.svelte.ts')).ui.projectSettingsOpen = true;
+  });
+  const settingsWhileExporting = page.getByRole('dialog', { name: 'Project Settings' });
+  await settingsWhileExporting.waitFor();
+  assert.equal(
+    await settingsWhileExporting.getByRole('button', { name: 'IMPORT .splice' }).isDisabled(),
+    true
+  );
   await page.locator('input[type="file"][accept=".splice,application/json"]').setInputFiles({
     name: 'blocked.splice',
     mimeType: 'application/json',
@@ -505,7 +577,7 @@ try {
     projectIdBeforeBlockedImport,
     'project file import is ignored while rendering'
   );
-  await projectsWhileExporting.getByRole('button', { name: 'Close projects' }).click();
+  await settingsWhileExporting.getByRole('button', { name: 'Close project settings' }).click();
 
   await page.evaluate(async () => {
     const { ui } = await import('/src/state/ui.svelte.ts');

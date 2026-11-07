@@ -4,6 +4,8 @@ export interface AudioTiming {
   out: number;
   speed: number;
   gain: number;
+  leftGain?: number;
+  rightGain?: number;
   muted: boolean;
   pitchSemitones?: number;
 }
@@ -19,6 +21,9 @@ export function audibleClips<T extends AudioTiming>(clips: T[], start = 0, end =
       clip.in < 0 ||
       !Number.isFinite(clip.speed) ||
       clip.speed <= 0 ||
+      [clip.leftGain, clip.rightGain].some(
+        (v) => v !== undefined && (!Number.isFinite(v) || v < 0 || v > 2)
+      ) ||
       !Number.isFinite(clip.gain) ||
       clip.gain < 0 ||
       !Number.isFinite(clip.pitchSemitones ?? 0) ||

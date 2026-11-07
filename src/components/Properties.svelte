@@ -1,9 +1,18 @@
 <script lang="ts">
+  import { RotateCcw, PanelLeftClose, PanelRightClose, AudioLines } from '@lucide/svelte';
   import { resolveTrim, EDIT_EPS } from '../utils/editing.js';
-  import { dispatch, doc, assets, setAssetDuration } from '../state/document.svelte.js';
+  import {
+    dispatch,
+    doc,
+    assets,
+    setAssetDuration,
+    separateAudio,
+    separateAudioReason
+  } from '../state/document.svelte.js';
   import { ui, getSelectedClip } from '../state/ui.svelte.js';
   import { clipDur, formatTC } from '../utils/helpers.js';
   import type { Asset } from '../utils/helpers.js';
+  import { getWaveform } from '../engine/visuals.svelte.js';
   import TimecodeInput from './TimecodeInput.svelte';
 
   // When an asset was the last thing selected, show the asset's details instead of the clip.
@@ -17,6 +26,19 @@
   const asset = $derived(
     clip ? (assets.find((a: Asset) => a.id === clip!.sourceId) ?? null) : null
   );
+  const hasAudio = $derived(
+    asset && !clip?.audioDisabled && (asset.kind === 'audio' || getWaveform(asset.id) !== undefined)
+  );
+  const channels = [
+    { key: 'leftGain', label: 'LEFT' },
+    { key: 'rightGain', label: 'RIGHT' }
+  ] as const;
+  function onChannelInput(e: Event, channel: 'leftGain' | 'rightGain', typed = false) {
+    const v = num(e);
+    if (!Number.isFinite(v)) return;
+    if (typed) dispatch({ type: 'BEGIN' });
+    dispatch({ type: 'CHANNEL_GAIN', channel, v: typed ? v / 100 : v });
+  }
   const isImage = $derived(asset?.kind === 'image');
   const timelineDur = $derived(clip ? clipDur(clip) : 0);
   const startT = $derived(clip ? clip!.trackStart : 0);
@@ -24,7 +46,17 @@
 
   function canTrim(edge: 'l' | 'r') {
     if (!clip) return false;
-    const result = resolveTrim(clip, asset, doc.clips, edge, ui.playhead);
+    const result = resolveTrim(
+      clip,
+      asset,
+      doc.clips,
+      edge,
+      ui.playhead,
+      [],
+      1,
+      true,
+      doc.tracks.find((t) => t.id === clip.trackId)?.kind === 'audio'
+    );
     return (
       result != null &&
       Math.abs(result.value - ui.playhead) < EDIT_EPS &&
@@ -157,6 +189,7 @@
         {#if focusedAsset.kind === 'image'}
           <TimecodeInput
             value={focusedAsset.duration}
+            label="Source duration"
             onCommit={onAssetDuration}
             min={0.1}
             tip="Default length for new clips made from this image (existing clips keep their length)"
@@ -222,6 +255,7 @@
               max="12"
               step="1"
               aria-label="Pitch in semitones"
+              disabled={clip.audioDisabled}
               value={clip.pitchSemitones ?? 0}
               onchange={onPitchCommit}
               data-tip="Pitch in semitones — 0 keeps the original voice; positive values add a chipmunk effect"
@@ -235,6 +269,7 @@
             max="12"
             step="1"
             aria-label="Pitch shift"
+            disabled={clip.audioDisabled}
             value={clip.pitchSemitones ?? 0}
             onpointerdown={() => dispatch({ type: 'BEGIN' })}
             onkeydown={beginAdjustmentKey}
@@ -243,11 +278,12 @@
           <button
             class="btn btn--icon"
             aria-label="Reset pitch to natural"
+            disabled={clip.audioDisabled}
             data-tip="Natural pitch (0 semitones)"
             onclick={() => {
               dispatch({ type: 'BEGIN' });
               dispatch({ type: 'PITCH', v: 0 });
-            }}>↺</button
+            }}><RotateCcw size={14} aria-hidden="true" /></button
           >
         </div>
       </div>
@@ -261,6 +297,8 @@
               min="0"
               max="200"
               step="1"
+              aria-label="Clip gain"
+              disabled={clip.audioDisabled}
               value={Math.round(clip.gain * 100)}
               onchange={onGainCommit}
               data-tip="Volume — type or use the slider"
@@ -273,6 +311,8 @@
             min="0"
             max="2"
             step="0.01"
+            aria-label="Clip gain slider"
+            disabled={clip.audioDisabled}
             value={clip.gain}
             onpointerdown={() => dispatch({ type: 'BEGIN' })}
             onkeydown={beginAdjustmentKey}
@@ -282,11 +322,61 @@
       </div>
     {/if}
 
+    {#if hasAudio}
+      {#each channels as channel}
+        <div class="prop-row prop-vol">
+          <span class="prop-label">{channel.label}</span>
+          <div class="prop-control">
+            <span class="prop-edit-wrap">
+              <input
+                class="prop-edit mono"
+                type="number"
+                min="0"
+                max="200"
+                step="1"
+                aria-label={`${channel.label === 'LEFT' ? 'Left' : 'Right'} channel gain`}
+                value={Math.round((clip[channel.key] ?? 1) * 100)}
+                onchange={(e) => onChannelInput(e, channel.key, true)}
+              />
+              <span class="prop-unit mono">%</span>
+            </span>
+            <input
+              class="slider"
+              type="range"
+              min="0"
+              max="2"
+              step="0.01"
+              aria-label={`${channel.label === 'LEFT' ? 'Left' : 'Right'} channel gain slider`}
+              value={clip[channel.key] ?? 1}
+              onpointerdown={() => dispatch({ type: 'BEGIN' })}
+              onkeydown={beginAdjustmentKey}
+              oninput={(e) => onChannelInput(e, channel.key)}
+            />
+          </div>
+        </div>
+      {/each}
+    {/if}
+    {#if asset.kind === 'video'}
+      <div class="prop-row">
+        <span class="prop-label">AUDIO</span>
+        <div class="prop-control">
+          {#if clip.audioDisabled}<span class="prop-readout prop-ro mono">Audio split</span>{:else}
+            <button
+              class="btn"
+              disabled={separateAudioReason(clip, asset) !== null}
+              data-tip={separateAudioReason(clip, asset) ?? 'Move audio to its own track'}
+              onclick={() => separateAudio(clip, asset)}
+              ><AudioLines size={14} /> Split Audio (Track)</button
+            >{/if}
+        </div>
+      </div>
+    {/if}
     <div class="prop-row">
       <span class="prop-label">START</span>
       <div class="prop-control">
         <TimecodeInput
           value={startT}
+          label="Start"
           onCommit={onStart}
           min={0}
           tip="Clip start on the timeline (hh:mm:ss.ms)"
@@ -298,6 +388,7 @@
       <div class="prop-control">
         <TimecodeInput
           value={timelineDur}
+          label="Duration"
           onCommit={onDuration}
           min={0.1}
           tip="Timeline duration — resizes from the left edge"
@@ -309,6 +400,7 @@
       <div class="prop-control">
         <TimecodeInput
           value={endT}
+          label="End"
           onCommit={onEnd}
           min={0.1}
           tip="Clip end on the timeline (hh:mm:ss.ms)"
@@ -323,13 +415,15 @@
           class="btn btn--icon"
           onclick={() => dispatch({ type: 'SET_IN', playhead: ui.playhead })}
           disabled={!canTrim('l')}
-          data-tip="Trim Start: move clip's start edge to the playhead ( I )">TRIM START</button
+          data-tip="Trim Start: move clip's start edge to the playhead ( I )"
+          ><PanelLeftClose size={14} aria-hidden="true" /> TRIM START</button
         >
         <button
           class="btn btn--icon"
           onclick={() => dispatch({ type: 'SET_OUT', playhead: ui.playhead })}
           disabled={!canTrim('r')}
-          data-tip="Trim End: move clip's end edge to the playhead ( O )">TRIM END</button
+          data-tip="Trim End: move clip's end edge to the playhead ( O )"
+          ><PanelRightClose size={14} aria-hidden="true" /> TRIM END</button
         >
       </div>
     </div>

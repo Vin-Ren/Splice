@@ -1,5 +1,6 @@
 <script lang="ts">
   import { assets, project } from '../state/document.svelte.js';
+  import Select from './ui/Select.svelte';
   import type { ExportResolution } from '../state/ui.svelte.js';
 
   let { includeBaseAsset = false }: { includeBaseAsset?: boolean } = $props();
@@ -24,14 +25,15 @@
   }
 </script>
 
-<label class="export-field">
-  <span class="export-label mono">RESOLUTION</span>
+<div class="project-field">
+  <span class="project-field-label">RESOLUTION</span>
   <span class="settings-res">
-    <select class="export-select mono" bind:value={project.settings.resolution}>
-      {#each resolutions as resolution}
-        <option value={resolution.value}>{resolution.label}</option>
-      {/each}
-    </select>
+    <Select
+      label="RESOLUTION"
+      value={project.settings.resolution}
+      options={resolutions}
+      onchange={(value) => (project.settings.resolution = value as ExportResolution)}
+    />
     <button
       class="btn btn--mono"
       onclick={() => (project.settings.resolution = 'source')}
@@ -39,14 +41,14 @@
       data-tip="Match the first source clip's resolution">USE SOURCE</button
     >
   </span>
-</label>
+</div>
 
 {#if project.settings.resolution === 'custom'}
-  <div class="export-field">
-    <span class="export-label mono">W × H</span>
+  <div class="project-field">
+    <span class="project-field-label">W × H</span>
     <span class="settings-res">
       <input
-        class="export-select mono settings-dim-input"
+        class="project-field-input settings-dim-input"
         type="number"
         min="2"
         step="2"
@@ -56,7 +58,7 @@
       />
       <span class="mono settings-dim-sep">×</span>
       <input
-        class="export-select mono settings-dim-input"
+        class="project-field-input settings-dim-input"
         type="number"
         min="2"
         step="2"
@@ -67,103 +69,79 @@
     </span>
   </div>
 {:else if includeBaseAsset && videoAssets.length > 0}
-  <label class="export-field">
-    <span class="export-label mono">BASE ASSET</span>
-    <select
-      class="export-select mono"
+  <div class="project-field">
+    <span class="project-field-label">BASE ASSET</span>
+    <Select
+      label="BASE ASSET"
       value={project.settings.baseAssetId ?? ''}
-      onchange={(event) => {
-        project.settings.baseAssetId = (event.target as HTMLSelectElement).value || null;
-      }}
-      data-tip="Asset whose dimensions define the source aspect for presets"
-    >
-      <option value="">Auto (first clip)</option>
-      {#each videoAssets as asset}
-        <option value={asset.id}>{asset.name} ({asset.width}×{asset.height})</option>
-      {/each}
-    </select>
-  </label>
+      options={[
+        { value: '', label: 'Auto (first clip)' },
+        ...videoAssets.map((asset) => ({
+          value: asset.id,
+          label: `${asset.name} (${asset.width}×${asset.height})`
+        }))
+      ]}
+      onchange={(value) => (project.settings.baseAssetId = value || null)}
+    />
+  </div>
 {/if}
 
-<label class="export-field">
-  <span class="export-label mono">FRAME RATE</span>
-  <select class="export-select mono" bind:value={project.settings.fps}>
-    {#each fpsOptions as fps}<option value={fps}>{fps} fps</option>{/each}
-  </select>
-</label>
+<div class="project-field">
+  <span class="project-field-label">FRAME RATE</span>
+  <Select
+    label="FRAME RATE"
+    value={String(project.settings.fps)}
+    options={fpsOptions.map((fps) => ({ value: String(fps), label: `${fps} fps` }))}
+    onchange={(value) => (project.settings.fps = Number(value))}
+  />
+</div>
 
-<label class="export-field">
-  <span class="export-label mono">QUALITY</span>
-  <select class="export-select mono" bind:value={project.settings.quality}>
-    <option value="source">Match source bitrate</option>
-    <option value="high">High</option>
-    <option value="medium">Medium</option>
-    <option value="low">Low</option>
-  </select>
-</label>
+<div class="project-field">
+  <span class="project-field-label">QUALITY</span>
+  <Select
+    label="QUALITY"
+    value={project.settings.quality}
+    options={[
+      { value: 'source', label: 'Match source bitrate' },
+      { value: 'high', label: 'High' },
+      { value: 'medium', label: 'Medium' },
+      { value: 'low', label: 'Low' }
+    ]}
+    onchange={(value) => (project.settings.quality = value as typeof project.settings.quality)}
+  />
+</div>
 
-<label class="export-field">
-  <span class="export-label mono">FORMAT</span>
-  <select class="export-select mono" bind:value={project.settings.format}>
-    <option value="auto">Auto (MP4 if supported)</option>
-    <option value="mp4">MP4 · H.264/AAC</option>
-    <option value="webm">WebM · VP9/Opus</option>
-  </select>
-</label>
+<div class="project-field">
+  <span class="project-field-label">FORMAT</span>
+  <Select
+    label="FORMAT"
+    value={project.settings.format}
+    options={[
+      { value: 'auto', label: 'Auto (MP4 if supported)' },
+      { value: 'mp4', label: 'MP4 · H.264/AAC' },
+      { value: 'webm', label: 'WebM · VP9/Opus' }
+    ]}
+    onchange={(value) => (project.settings.format = value as typeof project.settings.format)}
+  />
+</div>
 
 <style>
-  .export-field {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-  }
-  .export-label {
-    font-size: 10px;
-    letter-spacing: 0.1em;
-    color: var(--muted);
-  }
-  .export-select {
-    min-width: 200px;
-    padding: 5px 8px;
-    border: 2px solid var(--ink);
-    border-radius: 0;
-    background: var(--surface);
-    color: var(--ink);
-    font-family: var(--mono);
-    font-size: 12px;
-  }
   .settings-res {
     display: flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
   }
-  .settings-res .export-select {
-    min-width: 120px;
+  .settings-res :global(.ds-select-trigger),
+  .settings-res .project-field-input {
+    flex: 1;
+    width: 0;
   }
   .settings-dim-input {
-    min-width: 0;
-    width: 80px;
     text-align: center;
   }
   .settings-dim-sep {
     flex: 0 0 auto;
     color: var(--muted);
-  }
-  @media (max-width: 480px) {
-    .export-field {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 4px;
-    }
-    .settings-res {
-      width: 100%;
-      flex-wrap: wrap;
-    }
-    .settings-res .export-select {
-      min-width: 0;
-      flex: 1 1 140px;
-      width: auto;
-    }
   }
 </style>

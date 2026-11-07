@@ -419,3 +419,171 @@ describe('document marker actions', () => {
     expect(doc.markers[0].time).toBe(3);
   });
 });
+
+describe('new track moves and audio separation', () => {
+  const video: Asset = {
+    id: 'a-separate',
+    name: 'voice.webm',
+    kind: 'video',
+    duration: 10,
+    width: 320,
+    height: 240
+  };
+  const original: Clip = {
+    id: 'v-separate',
+    sourceId: video.id,
+    trackId: 'video-separate',
+    trackStart: 3,
+    in: 1,
+    out: 7,
+    speed: 1.5,
+    gain: 0.6,
+    pitchSemitones: 2
+  };
+  const before: Doc = {
+    tracks: [{ id: original.trackId, kind: 'video', name: 'Video', muted: false }],
+    clips: [original],
+    selectedClipId: original.id,
+    selectedClipIds: [original.id],
+    markers: []
+  };
+  it('separates audio without changing timing or doubling sound; one undo restores it', () => {
+    dispatch({ type: 'RESET', doc: before });
+    dispatch({ type: 'SEPARATE_AUDIO', clipId: original.id, asset: video });
+    expect(doc.tracks).toHaveLength(2);
+    expect(doc.clips[0].audioDisabled).toBe(true);
+    const audio = doc.clips[1];
+    expect(audio).toMatchObject({
+      ...original,
+      id: audio.id,
+      trackId: doc.tracks[1].id,
+      audioDisabled: false
+    });
+    expect(doc.tracks[1].kind).toBe('audio');
+    const again = docReducer(
+      { ...before, clips: [{ ...original, audioDisabled: true }] },
+      { type: 'SEPARATE_AUDIO', clipId: original.id, asset: video }
+    );
+    expect(again.clips).toHaveLength(1);
+    dispatch({ type: 'UNDO' });
+    expect(doc.clips).toEqual(before.clips);
+    expect(doc.tracks).toEqual(before.tracks);
+    dispatch({ type: 'REDO' });
+    expect(doc.clips).toHaveLength(2);
+  });
+  it('rejects offline sources and clips already on audio tracks', () => {
+    expect(
+      docReducer(before, {
+        type: 'SEPARATE_AUDIO',
+        clipId: original.id,
+        asset: { ...video, missing: true }
+      })
+    ).toBe(before);
+    const audioDoc: Doc = { ...before, tracks: [{ ...before.tracks[0], kind: 'audio' }] };
+    expect(
+      docReducer(audioDoc, { type: 'SEPARATE_AUDIO', clipId: original.id, asset: video })
+    ).toBe(audioDoc);
+  });
+  it('creates a track from the pre-drag layout and undoes the full gesture', () => {
+    const neighbor = { ...original, id: 'neighbor', trackStart: 10 };
+    const base = { ...before, clips: [original, neighbor] };
+    dispatch({ type: 'RESET', doc: base });
+    dispatch({ type: 'BEGIN' });
+    dispatch({ type: 'MOVE', clipId: original.id, newStart: 10, baseClips: base.clips });
+    dispatch({ type: 'CREATE_TRACK_AND_MOVE', clipId: original.id, t: 5, baseClips: base.clips });
+    expect(doc.tracks).toHaveLength(2);
+    expect(doc.clips[0]).toMatchObject({ ...original, trackStart: 5, trackId: doc.tracks[1].id });
+    expect(doc.clips[1]).toEqual(neighbor);
+    dispatch({ type: 'UNDO' });
+    expect(doc.clips).toEqual(base.clips);
+    expect(doc.tracks).toEqual(base.tracks);
+  });
+});
+
+describe('audio track reuse and source bounds', () => {
+  const video: Asset = {
+    id: 'av',
+    name: 'source.webm',
+    kind: 'video',
+    duration: 20,
+    audioDuration: 12,
+    width: 320,
+    height: 180
+  };
+  const clip: Clip = {
+    id: 'v',
+    sourceId: 'av',
+    trackId: 'v1',
+    trackStart: 5,
+    in: 2,
+    out: 10,
+    speed: 2,
+    gain: 1,
+    leftGain: 0.5,
+    rightGain: 1.5
+  };
+  const base: Doc = {
+    tracks: [
+      { id: 'v1', name: 'Video', kind: 'video', muted: false },
+      { id: 'a1', name: 'Near', kind: 'audio', muted: false },
+      { id: 'a2', name: 'Far', kind: 'audio', muted: false }
+    ],
+    clips: [clip],
+    selectedClipId: clip.id,
+    selectedClipIds: [clip.id],
+    markers: []
+  };
+  it('reuses the nearest free track and preserves both channel levels', () => {
+    const result = docReducer(base, { type: 'SEPARATE_AUDIO', clipId: clip.id, asset: video });
+    expect(result.tracks).toHaveLength(3);
+    expect(result.clips[1]).toMatchObject({
+      trackId: 'a1',
+      trackStart: 5,
+      in: 2,
+      out: 10,
+      speed: 2,
+      leftGain: 0.5,
+      rightGain: 1.5
+    });
+  });
+  it('skips overlaps, permits touching boundaries, and preserves mute state', () => {
+    const occupied = { ...clip, id: 'other', trackId: 'a1', trackStart: 8 };
+    const result = docReducer(
+      { ...base, clips: [clip, occupied] },
+      { type: 'SEPARATE_AUDIO', clipId: clip.id, asset: video }
+    );
+    expect(result.clips[2].trackId).toBe('a2');
+    expect(result.clips[1]).toEqual(occupied);
+    const touching = docReducer(
+      { ...base, clips: [clip, { ...occupied, trackStart: 9 }] },
+      { type: 'SEPARATE_AUDIO', clipId: clip.id, asset: video }
+    );
+    expect(touching.clips[2].trackId).toBe('a1');
+    const muted = {
+      ...base,
+      tracks: base.tracks.map((t) => ({ ...t, muted: t.kind === 'video' }))
+    };
+    const added = docReducer(muted, { type: 'SEPARATE_AUDIO', clipId: clip.id, asset: video });
+    expect(added.tracks).toHaveLength(4);
+    expect(added.tracks[3].muted).toBe(true);
+  });
+  it('recovers audio past the original cut, bounded by the actual stream and speed', () => {
+    const result = resolveTrim(clip, video, [clip], 'r', 100, [], 1, true, true);
+    expect(result?.clip.out).toBe(12);
+    expect(result?.value).toBe(10);
+    expect(resolveTrim(clip, video, [clip], 'r', 100)?.clip.out).toBe(20);
+  });
+  it('undoes and redoes channel adjustments and preserves them through a cut', () => {
+    dispatch({ type: 'RESET', doc: base });
+    dispatch({ type: 'BEGIN' });
+    dispatch({ type: 'CHANNEL_GAIN', channel: 'leftGain', v: 0 });
+    dispatch({ type: 'CHANNEL_GAIN', channel: 'leftGain', v: 0.25 });
+    expect(doc.clips[0].leftGain).toBe(0.25);
+    dispatch({ type: 'UNDO' });
+    expect(doc.clips[0].leftGain).toBe(0.5);
+    dispatch({ type: 'REDO' });
+    expect(doc.clips[0].leftGain).toBe(0.25);
+    dispatch({ type: 'SPLIT', clipId: clip.id, t: 7 });
+    expect(doc.clips.map((c) => c.leftGain)).toEqual([0.25, 0.25]);
+  });
+});

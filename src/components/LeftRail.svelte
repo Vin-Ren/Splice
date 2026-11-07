@@ -5,7 +5,7 @@
   import type { Asset } from '../utils/helpers.js';
   import { longpress } from '../utils/longpress.js';
   import { getThumbnails } from '../engine/visuals.svelte.js';
-  import { ChevronLeft, X } from '@lucide/svelte';
+  import { ChevronLeft, X, Plus, ArrowDownToLine as ImportIcon, Link2 } from '@lucide/svelte';
 
   let {
     onImport,
@@ -189,7 +189,7 @@
         <button
           class="btn btn--mono rail-head-import"
           onclick={handleImportClick}
-          data-tip="Import media files">+ IMPORT</button
+          data-tip="Import media files"><ImportIcon size={14} aria-hidden="true" /> IMPORT</button
         >
         <button
           class="btn btn--mono"
@@ -252,7 +252,8 @@
                 class="asset-relink"
                 data-tip="Rebind — pick the media file for this asset (any filename)"
                 onclick={(e) => startRebind(e, asset.id)}
-                onmousedown={(e) => e.stopPropagation()}>RELINK</button
+                onmousedown={(e) => e.stopPropagation()}
+                ><Link2 size={12} aria-hidden="true" /> RELINK</button
               >
             {:else}
               <button
@@ -262,7 +263,8 @@
                   e.stopPropagation();
                   onAddToTimeline?.(asset);
                 }}
-                onmousedown={(e) => e.stopPropagation()}>+ ADD</button
+                onmousedown={(e) => e.stopPropagation()}
+                ><Plus size={12} aria-hidden="true" /> ADD</button
               >
             {/if}
             <button

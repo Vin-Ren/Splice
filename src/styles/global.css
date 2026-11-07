@@ -99,66 +99,6 @@ body {
   font-weight: 500;
 }
 
-/* - buttons - */
-.btn {
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  background: var(--surface);
-  color: var(--ink);
-  border: 2px solid var(--ink);
-  border-radius: 0;
-  padding: 5px 9px;
-  cursor: pointer;
-  text-transform: uppercase;
-  line-height: 1;
-  transition:
-    background 0.08s,
-    color 0.08s;
-}
-.btn:hover {
-  background: var(--hover);
-}
-.btn--mono.is-active,
-.btn--solid {
-  background: var(--ink);
-  color: var(--bg);
-}
-.btn--mono.is-active:hover,
-.btn--solid:hover {
-  opacity: 0.88;
-}
-.btn--icon {
-  padding: 4px 8px;
-  min-width: 28px;
-}
-.btn:disabled {
-  opacity: 0.32;
-  cursor: default;
-}
-.btn:disabled:hover {
-  background: var(--surface);
-}
-.btn--danger-ghost:hover {
-  background: var(--danger);
-  color: var(--bg);
-}
-.btn--glyph {
-  border: 2px solid var(--ink);
-  background: var(--surface);
-  font-size: 13px;
-  padding: 6px 10px;
-  min-width: 38px;
-}
-.btn--glyph.is-active {
-  background: var(--ink);
-  color: var(--bg);
-  border-color: var(--ink);
-}
-.btn--play {
-  min-width: 48px;
-}
-
 /* - APP GRID — rail | props | vdiv | preview, stacked with timeline - */
 .app {
   display: grid;
@@ -750,8 +690,9 @@ body {
 .tb-more-item {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  justify-content: flex-start;
+  gap: 10px;
+  min-height: 36px;
   background: transparent;
   border: 2px solid transparent;
   color: var(--ink);
@@ -768,14 +709,27 @@ body {
 .tb-more-label {
   padding: 8px 9px 3px;
   color: var(--muted);
-  font: 10px var(--font-mono, monospace);
+  font: 10px var(--mono);
   letter-spacing: 0.08em;
 }
 .tb-theme-options {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px 8px 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--divider);
 }
-.tb-more-item[aria-pressed='true'] {
+.tb-theme-options .tb-more-item {
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  min-width: 64px;
+  padding: 8px;
+  font: 10px var(--mono);
+  border: 1px solid var(--divider);
+}
+.tb-more-item[aria-checked='true'] {
   background: var(--hover);
   border-color: var(--divider);
 }
@@ -808,6 +762,7 @@ body {
   border: 0;
 }
 .tb-more-key {
+  margin-left: auto;
   font-size: 10px;
   color: var(--muted);
   background: var(--hover);
@@ -993,6 +948,7 @@ body {
 
 /* - PREVIEW - */
 .preview {
+  container-type: inline-size;
   grid-area: preview;
   background: var(--bg);
   border-bottom: 2px solid var(--ink);
@@ -1141,10 +1097,10 @@ body {
   border-top: 2px solid var(--ink);
 }
 .transport-controls {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 12px;
 }
 .playback-adjustments {
   display: flex;
@@ -1160,19 +1116,21 @@ body {
   gap: 0;
 }
 .playback-speed-label {
-  font-size: 9px;
-  margin-right: 8px;
-  color: var(--muted);
+  font-size: 11px;
+  margin-right: 6px;
+  color: var(--ink);
 }
 .playback-speed .btn {
   border: 1px solid var(--ink);
-  padding: 5px 8px;
+  min-width: 26px;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 5px;
+  flex: 0 0 auto;
 }
-.playback-speed .btn + .btn {
-  border-left: 0;
-}
-.playback-speed-value {
-  min-width: 55px;
+.playback-speed .playback-speed-value {
+  min-width: 46px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .scrub-endpoints {
@@ -2408,6 +2366,9 @@ body {
   height: 50%;
   overflow: hidden;
 }
+.clip--video-only .clip-vid-top {
+  height: 100%;
+}
 .clip-filmstrip {
   position: absolute;
   inset: 0;
@@ -2816,9 +2777,6 @@ body {
   .playback-speed-label {
     font-size: 8px;
   }
-  .playback-speed .btn {
-    padding: 4px 8px;
-  }
 
   .transport-controls .btn--glyph {
     padding: 4px 5px;
@@ -3175,7 +3133,7 @@ body {
 }
 
 /* SVG and text metrics must never alter transport button geometry. */
-.transport-controls > .btn--glyph {
+.transport-buttons > .btn--glyph {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3186,11 +3144,110 @@ body {
   flex: 0 0 38px;
 }
 @media (max-width: 768px), (max-height: 540px) and (orientation: landscape) {
-  .transport-controls > .btn--glyph {
+  .transport-buttons > .btn--glyph {
     width: 28px;
     min-width: 28px;
     height: 28px;
     flex-basis: 28px;
     padding: 0;
   }
+}
+
+/* Keep Lucide geometry independent of font baselines in all editor controls. */
+button svg {
+  display: block;
+  flex: 0 0 auto;
+}
+.th-btn,
+.proj-del,
+.preview-view-btn,
+.asset-add,
+.asset-relink,
+.tl-add-track-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.preview-view-btn:focus-visible,
+.canvas-wrap:focus-within .preview-view-btn {
+  opacity: 1;
+}
+.asset-row {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.asset-meta {
+  flex-basis: calc(100% - 52px);
+}
+.asset-add,
+.asset-relink {
+  margin-left: 46px;
+}
+.asset-remove {
+  margin-left: auto;
+}
+.asset-sub {
+  overflow-wrap: anywhere;
+}
+
+/* Arrange controls by the preview width, including resized panels. */
+.transport-buttons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.playback-speed .btn + .btn {
+  border-left: 0;
+}
+.playback-speed svg {
+  width: 12px;
+  height: 12px;
+}
+.scrub-loop-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+@container (max-width: 620px) {
+  .transport-controls {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .transport-buttons {
+    justify-content: center;
+  }
+  .playback-adjustments {
+    margin-left: 0;
+    justify-content: space-between;
+    width: 100%;
+    padding-top: 8px;
+    border-top: 1px solid var(--divider);
+  }
+  .monitor-volume {
+    border-left: 0;
+    padding-left: 0;
+  }
+}
+
+.tb-mobile-settings {
+  display: none;
+}
+@media (max-width: 768px), (max-height: 540px) and (orientation: landscape) {
+  .tb-mobile-settings {
+    display: flex;
+  }
+}
+
+/* Monitor values stay readable at every panel size. */
+.monitor-volume-label {
+  font-size: 11px;
+  color: var(--ink);
+}
+.monitor-volume-value {
+  font-size: 13px;
+  color: var(--ink);
+  min-width: 4ch;
 }

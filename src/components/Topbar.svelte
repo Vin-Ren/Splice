@@ -3,6 +3,7 @@
   import { ui, openChangelog, setTheme } from '../state/ui.svelte.js';
   import {
     Settings,
+    ArrowUpFromLine as ExportIcon,
     Undo2,
     Redo2,
     Ellipsis,
@@ -10,7 +11,10 @@
     Sun,
     Moon,
     Monitor,
-    ExternalLink,
+    Info,
+    Keyboard,
+    BookOpen,
+    History,
     ChevronDown
   } from '@lucide/svelte';
 
@@ -21,6 +25,47 @@
     onExport?: () => void;
     onProjectSettings?: () => void;
   } = $props();
+
+  let lastBurst = -Infinity;
+  function celebrate(event: MouseEvent) {
+    if (
+      matchMedia('(prefers-reduced-motion: reduce)').matches ||
+      performance.now() - lastBurst < 1500
+    )
+      return;
+    lastBurst = performance.now();
+    const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    for (let i = 0; i < 28; i++) {
+      const piece = document.createElement('span');
+      piece.setAttribute('aria-hidden', 'true');
+      Object.assign(piece.style, {
+        position: 'fixed',
+        pointerEvents: 'none',
+        zIndex: '10000',
+        width: '6px',
+        height: '9px',
+        left: `${bounds.left + bounds.width / 2}px`,
+        top: `${bounds.top + bounds.height / 2}px`,
+        background: ['#13b9cf', '#ead145', '#de6a9f', '#53bb87'][i % 4]
+      });
+      document.body.append(piece);
+      const dx = (Math.random() - 0.5) * 320;
+      const animation = piece.animate(
+        [
+          { transform: 'translate(0, 0) rotate(0)', opacity: 1 },
+          {
+            transform: `translate(${dx}px, ${-50 - Math.random() * 60}px) rotate(180deg)`,
+            opacity: 1,
+            offset: 0.35
+          },
+          { transform: `translate(${dx * 1.4}px, 200px) rotate(500deg)`, opacity: 0 }
+        ],
+        { duration: 1000 + Math.random() * 500, easing: 'ease-out' }
+      );
+      animation.onfinish = () => piece.remove();
+      animation.oncancel = () => piece.remove();
+    }
+  }
 
   // "⋯ More" overflow menu holding the secondary actions (shortcuts / guide / report).
   let moreOpen = $state(false);
@@ -86,7 +131,9 @@
 <header class="topbar">
   <!-- Lead: wordmark + current project (opens project settings/switcher) -->
   <div class="topbar-lead">
-    <span class="topbar-brand mono-caps">SPLICE</span>
+    <button class="topbar-brand mono-caps brand-button" aria-label="Splice" onclick={celebrate}
+      >SPLICE</button
+    >
     <button
       class="topbar-project"
       data-tip="Manage projects"
@@ -137,7 +184,7 @@
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="tb-more-backdrop" onclick={() => (moreOpen = false)}></div>
-        <div class="tb-more-menu" id="tb-more-popover">
+        <div class="ds-menu tb-more-menu" id="tb-more-popover">
           <div class="tb-more-label">APPEARANCE</div>
           <div
             class="tb-theme-options"
@@ -147,7 +194,7 @@
             onkeydown={onAppearanceKeydown}
           >
             <button
-              class="tb-more-item"
+              class="ds-menu-item tb-more-item"
               role="radio"
               aria-checked={ui.theme === 'system'}
               tabindex={ui.theme === 'system' ? 0 : -1}
@@ -155,7 +202,7 @@
               onclick={() => setTheme('system')}><Monitor size={14} /> System</button
             >
             <button
-              class="tb-more-item"
+              class="ds-menu-item tb-more-item"
               role="radio"
               aria-checked={ui.theme === 'light'}
               tabindex={ui.theme === 'light' ? 0 : -1}
@@ -163,7 +210,7 @@
               onclick={() => setTheme('light')}><Sun size={14} /> Light</button
             >
             <button
-              class="tb-more-item"
+              class="ds-menu-item tb-more-item"
               role="radio"
               aria-checked={ui.theme === 'dark'}
               tabindex={ui.theme === 'dark' ? 0 : -1}
@@ -171,22 +218,35 @@
               onclick={() => setTheme('dark')}><Moon size={14} /> Dark</button
             >
           </div>
-          <button class="tb-more-item" onclick={openAbout}
-            >About Splice <ExternalLink size={14} /></button
+          <button
+            class="ds-menu-item tb-more-item tb-mobile-settings"
+            onclick={() => {
+              focusMore();
+              moreOpen = false;
+              onProjectSettings?.();
+            }}><Settings size={14} aria-hidden="true" /> Project Settings</button
           >
-          <button class="tb-more-item" onclick={openShortcuts}
-            >Keyboard shortcuts <span class="tb-more-key mono">?</span></button
+          <button class="ds-menu-item tb-more-item" onclick={openAbout}
+            ><Info size={14} aria-hidden="true" /> About Splice</button
+          >
+          <button class="ds-menu-item tb-more-item" onclick={openShortcuts}
+            ><Keyboard size={14} aria-hidden="true" /> Keyboard shortcuts
+            <span class="tb-more-key mono">?</span></button
           >
           <button
-            class="tb-more-item"
+            class="ds-menu-item tb-more-item"
             onclick={() => {
               focusMore();
               moreOpen = false;
               openChangelog();
-            }}>What's new</button
+            }}><History size={14} aria-hidden="true" /> What's new</button
           >
-          <button class="tb-more-item" onclick={openGuide}>Getting started guide</button>
-          <button class="tb-more-item" onclick={openReport}><Flag size={14} /> Report a bug</button>
+          <button class="ds-menu-item tb-more-item" onclick={openGuide}
+            ><BookOpen size={14} aria-hidden="true" /> Getting started guide</button
+          >
+          <button class="ds-menu-item tb-more-item" onclick={openReport}
+            ><Flag size={14} /> Report an issue</button
+          >
         </div>
       {/if}
     </div>
@@ -195,8 +255,25 @@
       class="btn btn--mono btn--solid"
       disabled={ui.exportJob?.status === 'running'}
       data-tip="Export timeline to MP4 (H.264 + AAC)"
+      data-guide-export
       onclick={handleExport}
-      >{ui.exportJob?.status === 'running' ? `${ui.exportJob.pct}%` : 'EXPORT'}</button
+      ><ExportIcon size={14} aria-hidden="true" />{ui.exportJob?.status === 'running'
+        ? `${ui.exportJob.pct}%`
+        : 'EXPORT'}</button
     >
   </div>
 </header>
+
+<style>
+  .brand-button {
+    background: transparent;
+    color: inherit;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  .brand-button:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 5px;
+  }
+</style>

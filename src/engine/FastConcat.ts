@@ -36,6 +36,8 @@ export interface FastClip {
   out: number;
   speed: number;
   gain: number;
+  leftGain?: number;
+  rightGain?: number;
   muted: boolean;
   pitchSemitones?: number;
 }
@@ -105,7 +107,15 @@ export async function analyzeFastConcat(opts: FastConcatOptions): Promise<Analys
   if (videoClips.some((c) => Math.abs(c.speed - 1) > EPS)) {
     return { eligible: false, reason: 'speed changes require re-encoding' };
   }
-  if (videoClips.some((c) => c.muted || Math.abs(c.gain - 1) > EPS)) {
+  if (
+    videoClips.some(
+      (c) =>
+        c.muted ||
+        Math.abs(c.gain - 1) > EPS ||
+        Math.abs((c.leftGain ?? 1) - 1) > EPS ||
+        Math.abs((c.rightGain ?? 1) - 1) > EPS
+    )
+  ) {
     return { eligible: false, reason: 'audio gain or mute changes require re-encoding' };
   }
   if (videoClips.some((c) => (c.pitchSemitones ?? 0) !== 0))

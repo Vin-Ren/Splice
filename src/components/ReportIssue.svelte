@@ -1,9 +1,12 @@
 <script lang="ts">
+  import Select from './ui/Select.svelte';
   import { ui } from '../state/ui.svelte.js';
-  import { project, doc, assets } from '../state/document.svelte.js';
+  import { project, doc, assets, exportProjectJSON } from '../state/document.svelte.js';
+  import { fileStore } from '../engine/mediaStore.js';
+  import { getTimelineEnd } from '../state/ui.svelte.js';
   import { APP_VERSION } from '../version.js';
   import { feedback } from '../feedback/index.js';
-  import { X, CircleCheck, TriangleAlert } from '@lucide/svelte';
+  import { X, CircleCheck, TriangleAlert, Copy } from '@lucide/svelte';
 
   type Status = 'idle' | 'sending' | 'done' | 'error';
 
@@ -13,16 +16,40 @@
   let status = $state<Status>('idle');
   let errorText = $state('');
 
-  // Context auto-attached to every report — saves the user describing their setup.
+  let copyStatus = $state('');
+  // The exact metadata-only project snapshot shown below is sent with the report.
   const context = $derived({
     version: APP_VERSION,
+    category,
     project: project.name,
     tracks: doc.tracks.length,
     clips: doc.clips.length,
     assets: assets.length,
+    timelineDurationSeconds: getTimelineEnd(),
+    projectSnapshot: JSON.parse(exportProjectJSON()),
+    media: assets.map((asset) => ({
+      name: asset.name,
+      kind: asset.kind,
+      fileType:
+        fileStore.get(asset.id)?.type || asset.name.split('.').pop()?.toLowerCase() || 'unknown',
+      sizeBytes: fileStore.get(asset.id)?.size ?? null,
+      durationSeconds: asset.duration,
+      width: asset.width,
+      height: asset.height,
+      status: asset.missing ? 'offline' : asset.loading ? 'loading' : 'online'
+    })),
     userAgent: navigator.userAgent,
-    url: location.href
+    url: location.origin + location.pathname
   });
+  const transcript = $derived(JSON.stringify(context, null, 2));
+  async function copyDiagnostics() {
+    try {
+      await navigator.clipboard.writeText(transcript);
+      copyStatus = 'Copied';
+    } catch {
+      copyStatus = 'Select and copy the transcript below.';
+    }
+  }
 
   function close() {
     if (status === 'sending') return;
@@ -38,6 +65,7 @@
         status = 'idle';
         errorText = '';
         category = 'bug';
+        copyStatus = '';
       }
     }, 200);
   }
@@ -46,14 +74,10 @@
     if (!message.trim() || status === 'sending') return;
     status = 'sending';
     errorText = '';
-    const ctx = $state.snapshot(context);
+    const attachedTranscript = transcript;
     const body = message.trim();
     const title = body.split('\n')[0].slice(0, 100) || 'Untitled';
-    const description =
-      body +
-      `\n\n— context —\n` +
-      `v${ctx.version} · ${ctx.tracks} tracks · ${ctx.clips} clips · ${ctx.assets} assets\n` +
-      `${ctx.userAgent}\n${ctx.url}`;
+    const description = body + '\n\n— attached diagnostics —\n' + attachedTranscript;
     try {
       await feedback.submit({
         type: category === 'feature' ? 'feature' : 'bug',
@@ -74,7 +98,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div class="shortcuts-overlay" onclick={close} role="presentation">
     <div
-      class="shortcuts-dialog export-dialog"
+      class="shortcuts-dialog project-dialog"
       onclick={(e) => e.stopPropagation()}
       role="dialog"
       aria-modal="true"
@@ -89,7 +113,7 @@
           >{/if}
       </div>
 
-      <div class="export-body">
+      <div class="project-dialog-body">
         {#if status === 'done'}
           <div class="ri-status mono"><CircleCheck size={14} /> THANKS — REPORT SENT</div>
           <div class="ri-note mono">We'll take a look. You can close this window.</div>
@@ -97,23 +121,25 @@
             <button class="btn btn--mono btn--solid" onclick={close}>CLOSE</button>
           </div>
         {:else}
-          <label class="export-field">
-            <span class="export-label mono">TYPE</span>
-            <select
-              class="export-select mono"
-              bind:value={category}
+          <div class="project-field">
+            <span class="project-field-label">TYPE</span>
+            <Select
+              label="TYPE"
+              value={category}
               disabled={status === 'sending'}
-            >
-              <option value="bug">Bug</option>
-              <option value="feature">Feature request</option>
-              <option value="other">Other</option>
-            </select>
-          </label>
+              options={[
+                { value: 'bug', label: 'Bug' },
+                { value: 'feature', label: 'Feature request' },
+                { value: 'other', label: 'Other' }
+              ]}
+              onchange={(value) => (category = value as typeof category)}
+            />
+          </div>
 
           <label class="ri-field">
-            <span class="export-label mono">WHAT HAPPENED?</span>
+            <span class="project-field-label">WHAT HAPPENED?</span>
             <textarea
-              class="ri-textarea mono"
+              class="project-field-input ri-textarea"
               bind:value={message}
               rows="5"
               placeholder="Describe the issue or idea. Steps to reproduce help a lot."
@@ -121,10 +147,10 @@
             ></textarea>
           </label>
 
-          <label class="export-field">
-            <span class="export-label mono">EMAIL <span class="ri-opt">(optional)</span></span>
+          <label class="project-field">
+            <span class="project-field-label">EMAIL <span class="ri-opt">(optional)</span></span>
             <input
-              class="export-select mono"
+              class="project-field-input"
               type="email"
               bind:value={email}
               placeholder="so we can follow up"
@@ -133,23 +159,38 @@
             />
           </label>
 
-          <details class="ri-context">
-            <summary class="mono"
-              >Attached: v{context.version} · {context.tracks} tracks · {context.clips} clips · {context.assets}
-              assets</summary
-            >
-            <pre class="ri-context-pre mono">{JSON.stringify(context, null, 2)}</pre>
-          </details>
-
-          <div class="ri-anon mono">
-            This report is anonymous — only the details above are sent (no media, no account). We
-            can't identify you unless you choose to add your email.
-          </div>
+          <section class="ri-attachment" aria-label="Attached diagnostics">
+            <div class="ri-attachment-head">
+              <h2>Attached diagnostics</h2>
+              <button class="btn" onclick={copyDiagnostics}
+                ><Copy size={14} /> Copy diagnostics</button
+              >
+            </div>
+            <p class="project-note selectable">
+              {context.tracks} tracks · {context.clips} clips · {context.assets} media sources · {context.timelineDurationSeconds.toFixed(
+                2
+              )} seconds
+            </p>
+            <p class="project-note selectable">
+              Includes a metadata-only .splice snapshot, export settings, clip timings, media names,
+              types, durations and dimensions. Available file sizes and browser details are
+              included.
+            </p>
+            <details class="ri-context">
+              <summary>View attached data</summary>
+              <pre class="ri-context-pre mono">{transcript}</pre>
+            </details>
+            {#if copyStatus}<span class="project-note" role="status">{copyStatus}</span>{/if}
+          </section>
+          <p class="ri-anon selectable">
+            Media files are never attached. Project names, filenames and the data shown above are
+            sent with your message. Email is optional.
+          </p>
 
           {#if status === 'error'}
             <div class="ri-error mono">
-              <TriangleAlert size={14} /> Couldn't send ({errorText}). The report was logged to the
-              console.
+              <TriangleAlert size={14} /> Couldn't send ({errorText}). Your message is still here;
+              try again.
             </div>
           {/if}
 
@@ -172,38 +213,26 @@
 {/if}
 
 <style>
-  .export-dialog {
-    width: min(460px, 92vw);
-  }
-  .export-body {
-    padding: 18px;
+  .ri-attachment {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--divider);
   }
-  .export-field {
+  .ri-attachment-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
+    flex-wrap: wrap;
   }
-  .export-label {
-    font-size: 10px;
-    letter-spacing: 0.1em;
-    color: var(--muted);
+  .ri-attachment-head h2 {
+    font-size: 13px;
+    margin: 0;
   }
   .ri-opt {
-    color: var(--divider);
-  }
-  .export-select {
-    font-family: var(--mono);
-    font-size: 12px;
-    padding: 5px 8px;
-    border: 2px solid var(--ink);
-    background: var(--surface);
-    color: var(--ink);
-    min-width: 200px;
-    border-radius: 0;
+    color: var(--muted);
   }
   .ri-field {
     display: flex;
@@ -224,7 +253,7 @@
     box-sizing: border-box;
   }
   .ri-context {
-    font-size: 10px;
+    font-size: 12px;
     color: var(--muted);
   }
   .ri-context summary {
@@ -236,14 +265,15 @@
     padding: 8px;
     background: var(--bg);
     border: 1px solid var(--divider);
-    font-size: 10px;
+    font-size: 12px;
     line-height: 1.5;
-    overflow-x: auto;
+    max-height: 240px;
+    overflow: auto;
     white-space: pre-wrap;
     word-break: break-all;
   }
   .ri-anon {
-    font-size: 10px;
+    font-size: 12px;
     line-height: 1.5;
     color: var(--muted);
   }
@@ -256,7 +286,7 @@
     color: var(--muted);
   }
   .ri-error {
-    font-size: 10px;
+    font-size: 12px;
     line-height: 1.5;
     color: var(--danger);
   }

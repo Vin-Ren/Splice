@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { selectSetting } from './check-harness.mjs';
 import { chromium } from 'playwright';
 import {
   closeCheckHarness,
@@ -108,41 +109,42 @@ try {
     // 1. Fast Remux estimate with WebM (eligible)
     await page.waitForFunction(() => {
       const el = document.querySelector('.export-dialog');
-      return el?.textContent?.includes('Fast Remux estimate');
+      return (
+        el?.textContent?.includes('SIZE ESTIMATE') &&
+        el?.querySelector('.export-estimate')?.textContent?.includes('≈')
+      );
     });
     const remuxField = await dialog
       .locator('.export-field')
       .filter({ hasText: 'SIZE ESTIMATE' })
       .innerText();
-    const remuxNote = await dialog.locator('.export-note').nth(1).innerText();
     assert.match(remuxField, /≈ 2\.[89] MB/);
-    assert.match(remuxNote, /Fast Remux estimate/);
+    assert.equal(await dialog.locator('.export-estimate .export-note').count(), 0);
     assert.equal(
       await dialog.getByRole('button', { name: /REFINE WITH SAMPLE ENCODE/i }).count(),
       0
     );
     console.log('✓ fast remux estimate matches real source file size (~2.8-2.9 MB)');
 
-    // 2. Uncheck Fast Remux -> Automatically computes sample encode and shows Computing... while loading
+    // 2. Uncheck Fast Remux -> Automatically refines the quick estimate with a five-second sample encode
     const fastRemuxCheck = dialog.locator('input[type=checkbox]');
     await fastRemuxCheck.uncheck();
 
-    // Verify it transitions into Computing... state
+    // Wait for the refined content-aware estimate
     await page.waitForFunction(
       () => {
         const el = document.querySelector('.export-dialog');
-        return el?.textContent?.includes('Sampled estimate');
+        return el?.textContent?.querySelector('.export-estimate')?.textContent?.includes('≈');
       },
       {},
       { timeout: 60000 }
     );
     const sampledField = await dialog
       .locator('.export-field')
-      .filter({ hasText: 'SAMPLED SIZE' })
+      .filter({ hasText: 'SIZE ESTIMATE' })
       .innerText();
-    const sampledNote = await dialog.locator('.export-note').nth(1).innerText();
     assert.match(sampledField, /≈ [34]\.[0-9] MB/);
-    assert.match(sampledNote, /Sampled estimate · encoded 10\.0s across 5 timeline position\(s\)/);
+    assert.equal(await dialog.locator('.export-estimate .export-note').count(), 0);
     assert.equal(
       await dialog.getByRole('button', { name: /REFINE WITH SAMPLE ENCODE/i }).count(),
       0
@@ -152,17 +154,17 @@ try {
     );
 
     // 3. Quality change automatically recomputes sample estimate
-    const qualitySelect = dialog.locator('select').nth(2);
-    await qualitySelect.selectOption('high');
+    await selectSetting(dialog, 'QUALITY', 'high');
     await page.waitForFunction(() => {
       const el = document.querySelector('.export-dialog');
       return (
-        el?.textContent?.includes('SAMPLED SIZE') && !el?.textContent?.includes('Computing...')
+        el?.textContent?.includes('SIZE ESTIMATE') &&
+        el?.querySelector('.export-estimate')?.textContent?.includes('≈')
       );
     });
     const highField = await dialog
       .locator('.export-field')
-      .filter({ hasText: 'SAMPLED SIZE' })
+      .filter({ hasText: 'SIZE ESTIMATE' })
       .innerText();
     assert.match(highField, /≈/);
     console.log('✓ changing export quality automatically recomputes sample encode');
@@ -231,11 +233,11 @@ try {
 
     await page.waitForFunction(() => {
       const el = document.querySelector('.export-dialog');
-      return el?.textContent?.includes('SAMPLED SIZE') && el?.textContent?.includes('≈');
+      return el?.textContent?.includes('SIZE ESTIMATE') && el?.textContent?.includes('≈');
     });
     const estField = await dialog
       .locator('.export-field')
-      .filter({ hasText: 'SAMPLED SIZE' })
+      .filter({ hasText: 'SIZE ESTIMATE' })
       .innerText();
     assert.match(estField, /≈/);
     assert.equal(
@@ -275,9 +277,7 @@ try {
       name: 'EXPORT SELECTED MARKER RANGE',
       exact: true
     });
-    assert.equal(await rangeOption.isChecked(), false);
-    assert.equal(await page.getByTestId('export-duration').innerText(), '0:02');
-    await rangeOption.check();
+    assert.equal(await rangeOption.isChecked(), true);
     assert.equal(await page.getByTestId('export-duration').innerText(), '0:00.75');
     await rangeOption.uncheck();
     assert.equal(await page.getByTestId('export-duration').innerText(), '0:02');

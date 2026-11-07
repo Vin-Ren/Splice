@@ -1,8 +1,20 @@
 <script lang="ts">
   import { ui } from '../state/ui.svelte.js';
   import { APP_VERSION, CHANGELOG, isNewerVersion } from '../version.js';
-  import { X } from '@lucide/svelte';
+  import { X, ChevronRight } from '@lucide/svelte';
 
+  function changeParts(change: string) {
+    const colon = change.indexOf(':');
+    return colon > 0 && colon < 85
+      ? { title: change.slice(0, colon), detail: change.slice(colon + 1).trim() }
+      : { title: '', detail: change };
+  }
+  function category(change: string) {
+    const title = changeParts(change).title || change;
+    if (/fix|correct|stability|desync|lockup/i.test(title)) return 'Fixed';
+    if (/^added|new |separat|marker|pitch control/i.test(title)) return 'Added';
+    return 'Improved';
+  }
   function close() {
     ui.changelogOpen = false;
     requestAnimationFrame(() =>
@@ -50,20 +62,32 @@
       </div>
 
       <div class="cl-body">
-        {#each CHANGELOG as rel (rel.version)}
-          <section class="cl-release">
-            <div class="cl-rel-head">
+        {#each CHANGELOG as rel, index (rel.version)}
+          <details class="cl-release" open={index === 0 || isNew(rel.version)}>
+            <summary class="cl-rel-head">
+              <ChevronRight size={14} class="cl-toggle" aria-hidden="true" />
               <span class="cl-rel-version mono">v{rel.version}</span>
-              {#if rel.title}<span class="cl-rel-title">{rel.title}</span>{/if}
-              {#if isNew(rel.version)}<span class="cl-new mono">NEW</span>{/if}
-              <span class="cl-rel-date mono">{fmtDate(rel.date)}</span>
-            </div>
-            <ul class="cl-changes">
-              {#each rel.changes as change}
-                <li>{change}</li>
-              {/each}
-            </ul>
-          </section>
+              {#if index === 0}<span class="cl-new mono">LATEST</span
+                >{:else if isNew(rel.version)}<span class="cl-new mono">NEW</span>{/if}
+              <time class="cl-rel-date mono" datetime={rel.date}>{fmtDate(rel.date)}</time>
+              {#if rel.title}<strong class="cl-rel-title">{rel.title}</strong>{/if}
+            </summary>
+            {#each ['Added', 'Improved', 'Fixed'] as group}
+              {@const changes = rel.changes.filter((change) => category(change) === group)}
+              {#if changes.length}
+                <h3 class="cl-group-label">{group}</h3>
+                <ul class="cl-changes">
+                  {#each changes as change}
+                    {@const parts = changeParts(change)}
+                    <li>
+                      {#if parts.title}<strong>{parts.title}.</strong>
+                      {/if}{parts.detail}
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+            {/each}
+          </details>
         {/each}
       </div>
 
@@ -77,7 +101,7 @@
 <style>
   /* .shortcuts-dialog already provides the flex column + max-height; only widen it. */
   .cl-dialog {
-    width: min(520px, 94vw);
+    width: min(700px, 94vw);
   }
   .cl-head-left {
     display: flex;
@@ -88,6 +112,22 @@
   .cl-version {
     font-size: 11px;
     color: var(--muted);
+  }
+  .cl-release[open] :global(.cl-toggle) {
+    transform: rotate(90deg);
+  }
+  .cl-group-label {
+    font: 600 12px var(--mono);
+    margin: 20px 0 10px;
+    text-transform: uppercase;
+  }
+  .cl-rel-head {
+    cursor: pointer;
+    list-style: revert;
+  }
+  .cl-release + .cl-release {
+    border-top: 1px solid var(--divider);
+    padding-top: 18px;
   }
   .cl-body {
     flex: 1 1 auto;
@@ -114,8 +154,10 @@
     letter-spacing: 0.04em;
   }
   .cl-rel-title {
-    font-size: 11px;
-    color: var(--muted);
+    font-size: 16px;
+    line-height: 1.4;
+    color: var(--ink);
+    flex-basis: 100%;
   }
   .cl-new {
     font-size: 9px;
@@ -128,7 +170,7 @@
   .cl-rel-date {
     margin-left: auto;
     font-size: 10px;
-    color: var(--divider);
+    color: var(--muted);
   }
 
   .cl-changes {
@@ -138,9 +180,12 @@
     flex-direction: column;
     gap: 6px;
   }
+  .cl-changes strong {
+    font-weight: 600;
+  }
   .cl-changes li {
-    font-size: 11px;
-    line-height: 1.55;
+    font-size: 13px;
+    line-height: 1.6;
   }
 
   .cl-foot {

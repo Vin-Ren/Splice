@@ -9,6 +9,8 @@ export interface Asset {
   id: string;
   name: string;
   duration: number;
+  /** Decoded audio stream length; may be shorter than the video. */
+  audioDuration?: number;
   width: number;
   height: number;
   kind: AssetKind;
@@ -32,6 +34,10 @@ export interface Clip {
   out: number;
   speed: number;
   gain: number;
+  leftGain?: number;
+  rightGain?: number;
+  /** Audio lives on a separate timeline clip; never mix this video's audio. */
+  audioDisabled?: boolean;
   /** Deliberate pitch effect. Missing on older projects means natural pitch. */
   pitchSemitones?: number;
   trackStart: number;

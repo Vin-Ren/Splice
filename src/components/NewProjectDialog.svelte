@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ui } from '../state/ui.svelte.js';
   import { newProject, importProjectJSON, doc, assets } from '../state/document.svelte.js';
-  import { X, Upload, TriangleAlert, Plus } from '@lucide/svelte';
+  import { X, ArrowDownToLine as ImportIcon, TriangleAlert, Plus } from '@lucide/svelte';
 
   // Called after a blank project is created or a .splice is imported, so the host
   // can reset the playhead / preview / selection.
@@ -82,7 +82,7 @@
             <span class="np-choice-sub">Start with an empty timeline.</span>
           </button>
           <button class="np-choice" onclick={pickFile}>
-            <span class="np-icon"><Upload size={18} /></span>
+            <span class="np-icon"><ImportIcon size={18} /></span>
             <span class="np-choice-title mono-caps">Import .splice</span>
             <span class="np-choice-sub"
               >Open a saved project file. Re-import its media folder to relink clips.</span
@@ -118,7 +118,7 @@
     gap: 14px;
   }
   .np-note {
-    font-size: 10px;
+    font-size: 12px;
     line-height: 1.5;
     color: var(--muted);
   }
@@ -158,16 +158,16 @@
     line-height: 1;
   }
   .np-choice-title {
-    font-size: 11px;
+    font-size: 13px;
     letter-spacing: 0.06em;
   }
   .np-choice-sub {
-    font-size: 10px;
+    font-size: 12px;
     line-height: 1.5;
     color: var(--muted);
   }
   .np-error {
-    font-size: 10px;
+    font-size: 12px;
     line-height: 1.5;
     color: var(--danger);
   }
