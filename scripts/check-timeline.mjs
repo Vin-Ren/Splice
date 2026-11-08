@@ -1275,7 +1275,10 @@ try {
   const changelog = upgradePage.locator('.cl-dialog');
   await changelog.waitFor();
   assert.match(await changelog.innerText(), /v0\.1\.8/);
-  assert.match(await changelog.innerText(), /Media transforms and flexible canvas settings/);
+  assert.match(
+    await changelog.innerText(),
+    /Media transforms, smarter exports and timeline editing/
+  );
   assert.equal(await changelog.locator('.cl-new').count(), 1);
   assert.equal(
     await upgradePage.evaluate(() => localStorage.getItem('splice_last_version')),

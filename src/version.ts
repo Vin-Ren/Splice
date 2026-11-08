@@ -22,15 +22,16 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     version: '0.1.8',
     date: '2026-11-08',
-    title: 'Media transforms and flexible canvas settings',
+    title: 'Media transforms, smarter exports and timeline editing',
     changes: [
-      'Move, resize, rotate and flip video and images directly in the preview, with edge and center snapping, keyboard nudging, and undoable gestures.',
-      'Set precise positions, scale percentages and rotation in Properties, link or separate width and height scaling, and use Fit, Fill and Center presets.',
-      'Choose custom canvas dimensions or match a source from project and export settings, with the same framing in preview and exported video.',
-      'Export transformed video and still-image layers together, with improved frame caching and cleanup when switching projects.',
-      'Improved export planning, direct-to-file saving, cancellation and memory use; compatible exports can preserve unchanged source video or audio.',
-      'Refined marker loops, media import cancellation and project management.',
-      'Fixed scale percentage entry, selection of overlapping media, undo during a drag, and extra undo steps from unchanged clicks.'
+      'Move, resize, rotate and flip video and images directly in the preview, with edge and center snapping, keyboard nudging, and undoable gestures. Use precise position, scale and rotation fields, linked or independent scaling, and Fit, Fill and Center presets.',
+      'Choose custom canvas dimensions or match a source from project and export settings. Transformed video and still-image layers keep the same framing in preview and export.',
+      'Timeline moves, trims, blade cuts, scrubbing and media drops now snap to clip edges across tracks as well as markers and the playhead. Hold Alt to bypass snapping.',
+      'Choose separate markers as loop start and end, including distant markers. IN/OUT badges, offscreen endpoint buttons and a pending-selection hint help manage the range; marker menus and the editor share a color picker.',
+      'Imported video becomes editable while its audio is still preparing. Playback and export wait for the required sound, removing media cancels pending work, and audio and waveform caching use less memory.',
+      'Exports automatically copy compatible source video or audio when possible, including keeping video unchanged while processing audio edits. Eligible video sequences can encode without canvas compositing, and native exports process audio in small windows.',
+      'Save exports directly to disk where supported, with buffered downloads as a fallback. Export setup checks encoder support automatically, shows estimated size and time, and provides selectable logs with a Copy Log button.',
+      'Rename projects inline in the project list, with Enter to save, Escape to cancel, and validation beside the name.'
     ]
   },
   {
