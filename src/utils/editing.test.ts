@@ -19,6 +19,9 @@ import {
   getPreviousNavigationMarker,
   seek,
   loopBetweenMarkers,
+  getLoopEndpoint,
+  canSetLoopEndpoint,
+  setLoopEndpoint,
   ui
 } from '../state/ui.svelte.js';
 import type { Clip, Asset, Marker, Doc } from './helpers.js';
@@ -120,7 +123,7 @@ describe('marker editing utilities', () => {
   ];
 
   it('exposes defined marker color palette', () => {
-    expect(MARKER_COLORS).toEqual(['cyan', 'yellow', 'green', 'purple', 'blue']);
+    expect(MARKER_COLORS).toEqual(['cyan', 'yellow', 'green', 'purple', 'blue', 'orange']);
   });
 
   describe('findMarkerNear', () => {
@@ -368,6 +371,45 @@ describe('document marker actions', () => {
     dispatch({ type: 'MOVE_MARKER', id: 'a', time: 2 });
     expect(getLoopRange()).toEqual({ start: 2, end: 8 });
     ui.loopMarkerIds = null;
+    ui.loop = false;
+  });
+
+  it('builds a nonadjacent loop in either order and preserves transport state', () => {
+    dispatch({ type: 'RESET', doc: initialDoc });
+    for (const time of [2, 4, 6, 12]) dispatch({ type: 'ADD_MARKER', id: `loop-${time}`, time });
+    const [a, b, , d] = doc.markers;
+    ui.loopMarkerIds = null;
+    ui.pendingLoopEndpoint = null;
+    ui.loop = false;
+    ui.playing = false;
+    seek(0);
+    setLoopEndpoint(d, 'end');
+    expect(getLoopEndpoint('end')?.id).toBe(d.id);
+    expect(getLoopRange()).toBeNull();
+    expect(canSetLoopEndpoint(d, 'start')).toBe(false);
+    setLoopEndpoint(a, 'start');
+    expect(getLoopRange()).toEqual({ start: 2, end: 12 });
+    expect(ui.playing).toBe(false);
+    expect(ui.playhead).toBe(2);
+    expect(ui.pendingLoopEndpoint).toBeNull();
+    ui.playing = true;
+    setLoopEndpoint(b, 'start');
+    expect(getLoopRange()).toEqual({ start: 4, end: 12 });
+    expect(ui.playing).toBe(true);
+    expect(ui.playhead).toBe(4);
+    ui.loop = false;
+    expect(getLoopEndpoint('end')?.id).toBe(d.id);
+    dispatch({ type: 'MOVE_MARKER', id: d.id, time: 20 });
+    expect(getLoopRange()).toEqual({ start: 4, end: 20 });
+    ui.loopMarkerIds = null;
+    ui.playing = false;
+    setLoopEndpoint(a, 'start');
+    dispatch({ type: 'DELETE_MARKER', id: a.id });
+    expect(getLoopEndpoint('start')).toBeUndefined();
+    setLoopEndpoint(d, 'end');
+    expect(getLoopRange()).toBeNull();
+    expect(ui.pendingLoopEndpoint).toEqual({ id: d.id, edge: 'end' });
+    ui.pendingLoopEndpoint = null;
     ui.loop = false;
   });
 

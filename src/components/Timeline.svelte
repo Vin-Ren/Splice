@@ -2,7 +2,6 @@
   import {
     canSplit,
     rulerInterval,
-    MARKER_COLORS,
     nextMarkerColor,
     findMarkerNear,
     snapToMarker,
@@ -25,7 +24,11 @@
     getDuration,
     getLoopRange,
     getPreviousNavigationMarker,
-    loopBetweenMarkers
+    loopBetweenMarkers,
+    getLoopEndpoint,
+    canSetLoopEndpoint,
+    setLoopEndpoint,
+    type MenuItem
   } from '../state/ui.svelte.js';
   import {
     uid,
@@ -58,6 +61,19 @@
 
   const selectedRange = $derived(getLoopRange());
   const loopRange = $derived(ui.loop ? selectedRange : null);
+  const loopStart = $derived(getLoopEndpoint('start'));
+  const loopEnd = $derived(getLoopEndpoint('end'));
+  const pendingEndpoint = $derived(
+    ui.pendingLoopEndpoint && doc.markers.find((m) => m.id === ui.pendingLoopEndpoint?.id)
+  );
+
+  function endpointDescription(marker: Marker) {
+    return `${marker.label || 'Marker'} · ${formatRuler(marker.time)}`;
+  }
+
+  function revealEndpoint(marker: Marker) {
+    if (scrollRef) scrollRef.scrollLeft = Math.max(0, marker.time * ui.zoom - ui.viewportW / 2);
+  }
   const sectionStart = $derived(
     findMarkerNear(doc.markers, ui.playhead, 1e-9) ?? prevMarker(doc.markers, ui.playhead, 1e-9)
   );
@@ -448,30 +464,68 @@
     window.addEventListener('pointercancel', up);
   }
 
-  function openMarkerMenu(x: number, y: number, marker: Marker) {
-    openMenu(x, y, [
-      {
-        label: 'Edit Marker…',
-        onClick: () => {
-          ui.editingMarkerId = marker.id;
-        }
-      },
-      { divider: true },
+  function markerLoopMenuItems(marker: Marker): MenuItem[] {
+    return [
       {
         label: 'Loop to next marker',
+        icon: 'loop',
         disabled: !nextMarker(doc.markers, marker.time),
         onClick: () => {
           const next = nextMarker(doc.markers, marker.time);
           if (next) loopBetweenMarkers(marker, next);
         }
       },
-      ...MARKER_COLORS.map((c) => ({
-        label: `Color: ${c.charAt(0).toUpperCase() + c.slice(1)}`,
-        onClick: () => dispatch({ type: 'UPDATE_MARKER', id: marker.id, updates: { color: c } })
-      })),
+      {
+        label: 'Set as loop start',
+        icon: 'start',
+        disabled: !canSetLoopEndpoint(marker, 'start'),
+        onClick: () => setLoopEndpoint(marker, 'start')
+      },
+      {
+        label: 'Set as loop end',
+        icon: 'end',
+        disabled: !canSetLoopEndpoint(marker, 'end'),
+        onClick: () => setLoopEndpoint(marker, 'end')
+      },
+      ...(selectedRange || pendingEndpoint
+        ? [
+            {
+              label: 'Clear loop range',
+              icon: 'clear' as const,
+              onClick: () => {
+                ui.pendingLoopEndpoint = null;
+                ui.loopMarkerIds = null;
+                ui.loop = false;
+              }
+            }
+          ]
+        : [])
+    ];
+  }
+
+  function openMarkerMenu(x: number, y: number, marker: Marker) {
+    openMenu(x, y, [
+      {
+        label: 'Edit Marker…',
+        icon: 'edit',
+        onClick: () => {
+          ui.editingMarkerId = marker.id;
+        }
+      },
+      { divider: true },
+      ...markerLoopMenuItems(marker),
+      { divider: true },
+      {
+        colorPicker: {
+          value: marker.color,
+          onChange: (color) =>
+            dispatch({ type: 'UPDATE_MARKER', id: marker.id, updates: { color } })
+        }
+      },
       { divider: true },
       {
         label: 'Delete Marker',
+        icon: 'delete',
         danger: true,
         onClick: () => dispatch({ type: 'DELETE_MARKER', id: marker.id })
       }
@@ -896,6 +950,7 @@
             }
           ]
         : []),
+      ...(near ? markerLoopMenuItems(near) : []),
       { divider: true },
       {
         label: 'Split selected at playhead',
@@ -1155,6 +1210,7 @@
           onclick={() => {
             if (ui.loopMarkerIds) {
               ui.loopMarkerIds = null;
+              ui.pendingLoopEndpoint = null;
               ui.loop = false;
             } else if (sectionStart && sectionEnd) loopBetweenMarkers(sectionStart, sectionEnd);
           }}
@@ -1205,6 +1261,37 @@
 
   <div class="tl-body">
     <TimelineScrollbars viewport={scrollRef} />
+    {#if pendingEndpoint}
+      <div class="tl-loop-hint">
+        <span role="status"
+          >Loop {ui.pendingLoopEndpoint?.edge}: {endpointDescription(pendingEndpoint)}
+          — choose {ui.pendingLoopEndpoint?.edge === 'start' ? 'an end' : 'a start'} marker</span
+        >
+        <button
+          class="btn btn--icon"
+          aria-label="Cancel loop selection"
+          onclick={() => {
+            ui.pendingLoopEndpoint = null;
+          }}><X size={14} /></button
+        >
+      </div>
+    {/if}
+    <div class="tl-loop-edges">
+      {#each [loopStart, loopEnd] as endpoint, index}
+        {#if endpoint && (endpoint.time * ui.zoom < scrollX || endpoint.time * ui.zoom > scrollX + ui.viewportW)}
+          <button
+            class="tl-loop-edge{endpoint.time * ui.zoom < scrollX ? ' is-left' : ' is-right'}"
+            class:is-muted={!ui.loop || !!pendingEndpoint}
+            aria-label="Show loop {index === 0 ? 'start' : 'end'}: {endpointDescription(endpoint)}"
+            data-tip="Loop {index === 0 ? 'start' : 'end'}: {endpointDescription(endpoint)}"
+            onclick={() => revealEndpoint(endpoint)}
+            >{#if endpoint.time * ui.zoom < scrollX}<ChevronLeft size={12} />{:else}<ChevronRight
+                size={12}
+              />{/if}{index === 0 ? 'IN' : 'OUT'}</button
+          >
+        {/if}
+      {/each}
+    </div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       id="timeline-viewport"
@@ -1224,7 +1311,7 @@
           // Clips and track heads have their own long-press menus; only open the
           // background menu when the press lands on empty timeline space.
           const el = target as HTMLElement | null;
-          if (el?.closest('.clip') || el?.closest('.track-head')) return;
+          if (el?.closest('.clip, .track-head, .tl-marker, .playhead-grip')) return;
           openBgMenu(x, y);
         }}
       >
@@ -1291,10 +1378,12 @@
               ]);
             }}
           >
-            {#if loopRange}
+            {#if selectedRange}
               <div
                 class="tl-loop-range"
-                style="left:{loopRange.start * ui.zoom}px;width:{(loopRange.end - loopRange.start) *
+                class:is-muted={!ui.loop}
+                style="left:{selectedRange.start * ui.zoom}px;width:{(selectedRange.end -
+                  selectedRange.start) *
                   ui.zoom}px"
                 aria-label="Loop range"
               ></div>
@@ -1309,10 +1398,32 @@
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div
                 class="tl-marker{draggingMarkerId === marker.id ? ' is-dragging' : ''}"
+                class:is-loop-start={loopStart?.id === marker.id}
+                class:is-loop-end={loopEnd?.id === marker.id}
+                class:is-loop-muted={!ui.loop || !!pendingEndpoint}
+                role="button"
+                tabindex="0"
+                aria-label="{endpointDescription(marker)}{loopStart?.id === marker.id
+                  ? ' · Loop start'
+                  : loopEnd?.id === marker.id
+                    ? ' · Loop end'
+                    : ''}"
+                onkeydown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ' || e.key === 'ContextMenu') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    openMarkerMenu(rect.left, rect.bottom, marker);
+                  }
+                }}
                 style="left:{marker.time * ui.zoom}px;{inGutter(marker.time)
                   ? 'visibility:hidden;'
                   : ''}"
-                data-tip="{marker.label
+                data-tip="{loopStart?.id === marker.id
+                  ? 'Loop start · '
+                  : loopEnd?.id === marker.id
+                    ? 'Loop end · '
+                    : ''}{marker.label
                   ? marker.label + ' · '
                   : ''}Click to seek · double-click to edit · drag to move"
                 onpointerdown={(e) => startMarkerDrag(e, marker)}
@@ -1333,7 +1444,11 @@
                 }}
               >
                 <div class="tl-marker-flag marker--{marker.color ?? 'cyan'}"></div>
-                {#if marker.label}
+                {#if loopStart?.id === marker.id || loopEnd?.id === marker.id}
+                  <span class="tl-loop-badge mono"
+                    >{loopStart?.id === marker.id ? 'IN' : 'OUT'}</span
+                  >
+                {:else if marker.label}
                   <span class="tl-marker-label mono">{marker.label}</span>
                 {/if}
               </div>

@@ -6,6 +6,8 @@ export const FRAME = 1 / FPS;
 export type AssetKind = 'video' | 'audio' | 'image';
 
 export interface Asset {
+  /** Session-only audio readiness; video can be edited while audio prepares. */
+  audioStatus?: 'loading' | 'ready' | 'silent' | 'error';
   id: string;
   name: string;
   duration: number;
@@ -45,7 +47,7 @@ export interface Clip {
   missing?: boolean;
 }
 
-export const MARKER_COLORS = ['cyan', 'yellow', 'green', 'purple', 'blue'] as const;
+export const MARKER_COLORS = ['cyan', 'yellow', 'green', 'purple', 'blue', 'orange'] as const;
 export type MarkerColor = (typeof MARKER_COLORS)[number];
 export function markerColor(value: unknown, fallback: MarkerColor = 'cyan'): MarkerColor {
   // Older projects used red for markers; reserve that color for editing controls.

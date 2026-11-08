@@ -133,6 +133,7 @@ export function installEditorKeyboard() {
       );
     } else if (e.key === 'Escape') {
       e.preventDefault();
+      ui.pendingLoopEndpoint = null;
       ui.bladeMode = false;
       ui.deleteMode = false;
       dispatch({ type: 'SELECT', id: null });

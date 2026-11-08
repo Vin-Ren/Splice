@@ -7,7 +7,8 @@
  *
  * Message protocol (Main → Worker):
  *   { type: 'init',             canvas: OffscreenCanvas }
- *   { type: 'load_source',      assetId: string, buffer: ArrayBuffer }
+ *   { type: 'load_source',      assetId: string, file: File }
+ *   { type: 'release_sources',  assetIds?: string[] }
  *   { type: 'update_edit_list', clips: WorkerClip[], tracks: WorkerTrack[] }
  *   { type: 'set_resolution',   width: number, height: number }
  *   { type: 'seek',             time: number }
@@ -18,7 +19,14 @@
  *   { type: 'source_ready', assetId, duration, width, height, kind }
  *   { type: 'source_error', assetId, message }
  */
-import { Input, BufferSource, ALL_FORMATS, VideoSampleSink, type VideoSample } from 'mediabunny';
+import {
+  Input,
+  BlobSource,
+  BufferSource,
+  ALL_FORMATS,
+  VideoSampleSink,
+  type VideoSample
+} from 'mediabunny';
 
 // ── Edit-list types (mirror of the main-thread Doc types) ────────────────────
 interface WorkerClip {
@@ -39,6 +47,7 @@ interface WorkerTrack {
 }
 
 interface Source {
+  input: Input;
   sink: VideoSampleSink | null; // null for audio-only sources
   width: number;
   height: number;
@@ -290,6 +299,17 @@ function startLoop() {
 
 // ── Message handler ───────────────────────────────────────────────────────────
 const sourceLoadVersions = new Map<string, number>();
+const pendingInputs = new Map<string, Input>();
+
+function disposeInput(input?: Input) {
+  // This mediabunny version's dispose() rethrows a rejected format probe from
+  // asynchronous cleanup. Only dispose after the probe has succeeded.
+  if (input)
+    void input.getFormat().then(
+      () => input.dispose(),
+      () => {}
+    );
+}
 self.onmessage = async (e: MessageEvent) => {
   const msg = e.data;
 
@@ -303,14 +323,21 @@ self.onmessage = async (e: MessageEvent) => {
     }
 
     case 'load_source': {
-      const { assetId, buffer, requestId } = msg as {
+      const { assetId, file, buffer, requestId } = msg as {
         assetId: string;
-        buffer: ArrayBuffer;
+        file?: Blob;
+        buffer?: ArrayBuffer;
         requestId: number;
       };
       sourceLoadVersions.set(assetId, requestId);
+      disposeInput(pendingInputs.get(assetId));
+      let input: Input | undefined;
       try {
-        const input = new Input({ source: new BufferSource(buffer), formats: ALL_FORMATS });
+        input = new Input({
+          source: file ? new BlobSource(file) : new BufferSource(buffer!),
+          formats: ALL_FORMATS
+        });
+        pendingInputs.set(assetId, input);
         if (!(await input.canRead())) throw new Error('Unrecognized or unsupported container');
         const vt = await input.getPrimaryVideoTrack();
         const at = await input.getPrimaryAudioTrack();
@@ -328,11 +355,16 @@ self.onmessage = async (e: MessageEvent) => {
         }
         const duration = await input.computeDuration();
         if (sourceLoadVersions.get(assetId) !== requestId) {
-          input.dispose();
+          disposeInput(input);
           break;
         }
-        sources.set(assetId, { sink, width, height, duration, kind });
         await closeReader(); // a (re)loaded source invalidates any open sequential reader
+        if (sourceLoadVersions.get(assetId) !== requestId) {
+          disposeInput(input);
+          break;
+        }
+        disposeInput(sources.get(assetId)?.input);
+        sources.set(assetId, { input, sink, width, height, duration, kind });
         markDirty(); // newly loaded media should paint
         self.postMessage({
           type: 'source_ready',
@@ -344,10 +376,29 @@ self.onmessage = async (e: MessageEvent) => {
           kind
         });
       } catch (err) {
+        disposeInput(input);
         console.error('[EngineCore] load_source failed', assetId, err);
         if (sourceLoadVersions.get(assetId) === requestId)
           self.postMessage({ type: 'source_error', assetId, requestId, message: String(err) });
+      } finally {
+        if (pendingInputs.get(assetId) === input) pendingInputs.delete(assetId);
       }
+      break;
+    }
+
+    case 'release_sources': {
+      const ids: string[] = msg.assetIds ?? [
+        ...new Set([...sources.keys(), ...pendingInputs.keys(), ...sourceLoadVersions.keys()])
+      ];
+      for (const id of ids) {
+        sourceLoadVersions.delete(id);
+        disposeInput(pendingInputs.get(id));
+        pendingInputs.delete(id);
+        disposeInput(sources.get(id)?.input);
+        sources.delete(id);
+      }
+      if (reader && ids.includes(reader.sourceId)) await closeReader();
+      markDirty();
       break;
     }
 

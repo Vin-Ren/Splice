@@ -128,7 +128,7 @@
 <style>
   .settings-res {
     display: flex;
-    align-items: center;
+    align-items: stretch;
     gap: 6px;
     min-width: 0;
   }
@@ -142,6 +142,7 @@
   }
   .settings-dim-sep {
     flex: 0 0 auto;
+    align-self: center;
     color: var(--muted);
   }
 </style>

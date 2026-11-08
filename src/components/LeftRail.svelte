@@ -244,7 +244,13 @@
                   ? ' · UNSUPPORTED'
                   : asset.missing
                     ? ' · OFFLINE'
-                    : ''}{asset.loading ? ' · LOADING…' : ''}
+                    : ''}{asset.loading
+                  ? ' · LOADING…'
+                  : asset.audioStatus === 'loading'
+                    ? ' · PREPARING AUDIO…'
+                    : asset.audioStatus === 'error'
+                      ? ' · AUDIO UNAVAILABLE'
+                      : ''}
               </div>
             </div>
             {#if asset.missing || asset.unsupported}

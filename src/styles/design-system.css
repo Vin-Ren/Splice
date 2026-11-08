@@ -149,7 +149,7 @@
 }
 .project-field-pair {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 6px;
   min-width: 0;
 }

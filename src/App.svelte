@@ -45,7 +45,12 @@
   import { setWorker, engineSend } from './engine/bridge.js';
   import { AudioMixer, type AudioClipDesc } from './engine/AudioMixer.js';
   import { fileStore, setMeterReader, setBufferReleaser } from './engine/mediaStore.js';
-  import { computeWaveform, generateThumbnails, thumbnailCount } from './engine/visuals.svelte.js';
+  import {
+    computeWaveform,
+    generateThumbnails,
+    thumbnailCount,
+    releaseVisuals
+  } from './engine/visuals.svelte.js';
 
   import { createExportController } from './editor/exportController.svelte.js';
   import { installEditorKeyboard } from './editor/keyboard.js';
@@ -70,6 +75,7 @@
     setBufferReleaser((ids) => {
       const released = ids ? [...ids] : undefined;
       mixer?.releaseBuffers(released);
+      engineSend({ type: 'release_sources', assetIds: released });
       if (released) {
         for (const id of released) {
           pendingAudioDecodes.delete(id);
@@ -113,9 +119,6 @@
         );
       switch (msg.type) {
         case 'source_ready': {
-          await pendingAudioDecodes.get(msg.assetId);
-          if (mediaLoadVersions.get(msg.assetId) !== msg.requestId) break;
-          pendingAudioDecodes.delete(msg.assetId);
           const idx = assets.findIndex((a: Asset) => a.id === msg.assetId);
           if (idx >= 0) {
             const existing = assets[idx];
@@ -148,7 +151,7 @@
         }
         case 'source_error': {
           const audioP = pendingAudioDecodes.get(msg.assetId);
-          const audioBuf = await (audioP ?? Promise.resolve(null));
+          const audioBuf = await (audioP ?? Promise.resolve(mixer?.getBuffer(msg.assetId) ?? null));
           if (mediaLoadVersions.get(msg.assetId) !== msg.requestId) break;
           pendingAudioDecodes.delete(msg.assetId);
           const idx = assets.findIndex((a: Asset) => a.id === msg.assetId);
@@ -158,7 +161,7 @@
           // undecodable/corrupt files. Only fall back to 'audio' when the file was actually
           // detected as audio — never silently relabel a video as audio (the old mkv bug).
           if (detectedKind === 'audio' && audioBuf && audioBuf.duration > 0) {
-            computeWaveform(msg.assetId, audioBuf);
+            void computeWaveform(msg.assetId, audioBuf);
             assets.splice(idx, 1, {
               ...assets[idx],
               duration: audioBuf.duration,
@@ -322,6 +325,7 @@
     projectLoad.epoch;
     untrack(() => {
       ui.loopMarkerIds = null;
+      ui.pendingLoopEndpoint = null;
       ui.markerNavigationAnchorId = null;
       ui.exportRangeOnly = false;
       if (assets.some((a: Asset) => a.missing && !a.unsupported)) ui.relinkPromptOpen = true;
@@ -375,11 +379,15 @@
       mediaLoadVersions.get(assetId) === requestId && fileStore.get(assetId) === file;
     pendingAudioDecodes.delete(assetId);
     const existingIndex = assets.findIndex((a: Asset) => a.id === assetId);
-    if (existingIndex >= 0) assets[existingIndex].audioDuration = undefined;
+    if (existingIndex >= 0) {
+      assets[existingIndex].audioDuration = undefined;
+      assets[existingIndex].audioStatus = kind === 'image' ? undefined : 'loading';
+    }
     mixer?.releaseBuffers([assetId]);
+    engineSend({ type: 'release_sources', assetIds: [assetId] });
+    releaseVisuals([assetId]);
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-    // Files mp4box/worker can't parse but decodeAudioData can (MP3, WAV, OGG, FLAC…).
-    // M4A is an MP4 container — let the worker handle it.
+    // Audio-only files can use the decoded buffer's duration without a preview worker.
     const isNativeAudioOnly = kind === 'audio' && ext !== 'm4a';
     const isImage = kind === 'image';
 
@@ -418,15 +426,10 @@
       return;
     }
 
-    const buffer = await file.arrayBuffer();
-    if (!isCurrent()) return;
-
     if (isNativeAudioOnly) {
-      // Bypass the worker — decodeAudioData handles these formats natively.
-      const audioBuf = await (mixer?.loadBuffer(assetId, buffer, file.name) ??
-        Promise.resolve(null));
+      const audioBuf = await (mixer?.loadBuffer(assetId, file, file.name) ?? Promise.resolve(null));
       if (!isCurrent()) return;
-      if (audioBuf) computeWaveform(assetId, audioBuf);
+      if (audioBuf) void computeWaveform(assetId, audioBuf);
       const idx = assets.findIndex((a: Asset) => a.id === assetId);
       if (idx < 0) return;
       if (audioBuf && audioBuf.duration > 0) {
@@ -434,28 +437,39 @@
           ...assets[idx],
           duration: audioBuf.duration,
           audioDuration: audioBuf.duration,
+          audioStatus: 'ready',
           kind: 'audio',
           loading: false,
           missing: false
         });
       } else {
-        assets.splice(idx, 1, { ...assets[idx], loading: false, missing: true });
+        assets.splice(idx, 1, {
+          ...assets[idx],
+          loading: false,
+          missing: true,
+          audioStatus: 'error'
+        });
       }
       return;
     }
 
-    const audioCopy = buffer.slice(0); // keep a copy for main-thread audio decode
-    const audioP = mixer?.loadBuffer(assetId, audioCopy, file.name) ?? Promise.resolve(null);
+    const audioP = mixer?.loadBuffer(assetId, file, file.name) ?? Promise.resolve(null);
     // Build the waveform once the audio track (if any) decodes.
     void audioP.then((buf) => {
-      if (buf && isCurrent()) {
-        computeWaveform(assetId, buf);
+      if (isCurrent()) {
+        if (buf) void computeWaveform(assetId, buf);
         const idx = assets.findIndex((a: Asset) => a.id === assetId);
-        if (idx >= 0) assets.splice(idx, 1, { ...assets[idx], audioDuration: buf.duration });
+        if (idx >= 0)
+          assets.splice(idx, 1, {
+            ...assets[idx],
+            audioDuration: buf?.duration,
+            audioStatus: mixer?.getAudioStatus(assetId) ?? 'error'
+          });
       }
+      if (pendingAudioDecodes.get(assetId) === audioP) pendingAudioDecodes.delete(assetId);
     });
     pendingAudioDecodes.set(assetId, audioP);
-    engineSend({ type: 'load_source', assetId, buffer, requestId }, [buffer]);
+    engineSend({ type: 'load_source', assetId, file, requestId });
   }
 
   // ── Import handler ──

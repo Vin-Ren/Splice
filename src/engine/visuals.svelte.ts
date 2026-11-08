@@ -26,42 +26,112 @@ const BUCKETS_PER_SEC = 500; // ≈ one peak every 2 ms — supports deep zoom-i
 const MIN_BUCKETS = 2048;
 const MAX_BUCKETS = 600_000;
 const wavePeaks = new SvelteMap<string, Float32Array>();
+const waveTasks = new Map<string, AbortController>();
+let waveWorker: Worker | undefined;
+let nextWaveJob = 0;
+const waveJobs = new Map<
+  number,
+  {
+    resolve: (peaks: Float32Array) => void;
+    reject: (error: Error) => void;
+  }
+>();
+
+function waveformChunk(
+  channels: Float32Array[],
+  firstBucket: number,
+  buckets: number,
+  step: number,
+  offset: number,
+  signal: AbortSignal
+): Promise<Float32Array> {
+  if (signal.aborted) return Promise.reject(new Error('Waveform canceled'));
+  if (!waveWorker) {
+    waveWorker = new Worker(new URL('./waveform.worker.ts', import.meta.url), { type: 'module' });
+    waveWorker.onmessage = ({ data }) => waveJobs.get(data.id)?.resolve(data.peaks);
+    waveWorker.onerror = () => {
+      for (const job of waveJobs.values()) job.reject(new Error('Waveform worker failed'));
+      waveWorker?.terminate();
+      waveWorker = undefined;
+    };
+  }
+  const id = nextWaveJob++;
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      waveJobs.delete(id);
+      signal.removeEventListener('abort', abort);
+    };
+    const abort = () => {
+      cleanup();
+      reject(new Error('Waveform canceled'));
+    };
+    waveJobs.set(id, {
+      resolve: (peaks) => {
+        cleanup();
+        resolve(peaks);
+      },
+      reject: (error) => {
+        cleanup();
+        reject(error);
+      }
+    });
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      waveWorker!.postMessage(
+        { id, channels, firstBucket, buckets, step, offset },
+        channels.map((channel) => channel.buffer)
+      );
+    } catch (error) {
+      cleanup();
+      reject(error);
+    }
+  });
+}
 
 export function getWaveform(assetId: string): Float32Array | undefined {
   return wavePeaks.get(assetId);
 }
 
-/** Downsample a decoded AudioBuffer to per-bucket peak amplitudes (max-abs across channels),
- *  normalized so even quiet clips render visibly. One linear pass; runs once per asset. */
-export function computeWaveform(assetId: string, buf: AudioBuffer): void {
+/** Compute peaks off-thread, copying at most ~1 MiB per channel at a time. */
+export async function computeWaveform(assetId: string, buf: AudioBuffer): Promise<void> {
+  waveTasks.get(assetId)?.abort();
+  const controller = new AbortController();
+  waveTasks.set(assetId, controller);
   const len = buf.length;
-  if (len === 0) return;
-  const target = Math.round(buf.duration * BUCKETS_PER_SEC);
-  const buckets = Math.min(len, Math.max(MIN_BUCKETS, Math.min(MAX_BUCKETS, target)));
-  const peaks = new Float32Array(buckets);
-  const chans: Float32Array[] = [];
-  for (let c = 0; c < buf.numberOfChannels; c++) chans.push(buf.getChannelData(c));
-
-  const step = len / buckets;
-  let max = 0;
-  for (let i = 0; i < buckets; i++) {
-    const start = Math.floor(i * step);
-    const end = Math.min(len, Math.floor((i + 1) * step));
-    let peak = 0;
-    for (const d of chans) {
-      for (let j = start; j < end; j++) {
-        const v = d[j] < 0 ? -d[j] : d[j];
-        if (v > peak) peak = v;
+  try {
+    if (!len) return;
+    const target = Math.round(buf.duration * BUCKETS_PER_SEC);
+    const buckets = Math.min(len, Math.max(MIN_BUCKETS, Math.min(MAX_BUCKETS, target)));
+    const peaks = new Float32Array(buckets);
+    const step = len / buckets;
+    const chunkBuckets = Math.max(1, Math.min(4096, Math.floor(262144 / step)));
+    let max = 0;
+    for (let first = 0; first < buckets; first += chunkBuckets) {
+      if (controller.signal.aborted) return;
+      const count = Math.min(chunkBuckets, buckets - first);
+      const offset = Math.floor(first * step);
+      const end = Math.min(len, Math.floor((first + count) * step));
+      const channels = Array.from({ length: buf.numberOfChannels }, (_, c) =>
+        buf.getChannelData(c).slice(offset, end)
+      );
+      const chunk = await waveformChunk(channels, first, count, step, offset, controller.signal);
+      peaks.set(chunk, first);
+      for (const peak of chunk) max = Math.max(max, peak);
+    }
+    if (controller.signal.aborted) return;
+    if (max > 0) for (let i = 0; i < buckets; i++) peaks[i] /= max;
+    wavePeaks.set(assetId, peaks);
+  } catch (error) {
+    if (!controller.signal.aborted) console.warn('[visuals] waveform failed', assetId, error);
+  } finally {
+    if (waveTasks.get(assetId) === controller) {
+      waveTasks.delete(assetId);
+      if (!waveTasks.size) {
+        waveWorker?.terminate();
+        waveWorker = undefined;
       }
     }
-    peaks[i] = peak;
-    if (peak > max) max = peak;
   }
-  if (max > 0) for (let i = 0; i < buckets; i++) peaks[i] /= max;
-  wavePeaks.set(assetId, peaks);
-  console.log(
-    `[visuals] waveform ready · asset ${assetId} · ${buckets} buckets · ${buf.duration.toFixed(1)}s · peak ${max.toFixed(3)}`
-  );
 }
 
 // ── Video thumbnails ─────────────────────────────────────────────────────────────
@@ -377,8 +447,11 @@ export function requestThumbnails(
 }
 
 export function releaseVisuals(ids?: Iterable<string>): void {
-  const targets = ids ? [...ids] : [...new Set([...states.keys(), ...wavePeaks.keys()])];
+  const targets = ids
+    ? [...ids]
+    : [...new Set([...states.keys(), ...wavePeaks.keys(), ...waveTasks.keys()])];
   for (const id of targets) {
+    waveTasks.get(id)?.abort();
     const state = states.get(id);
     if (state) dropState(state);
     states.delete(id);

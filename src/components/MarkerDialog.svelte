@@ -1,7 +1,7 @@
 <script lang="ts">
   import { doc, dispatch } from '../state/document.svelte.js';
   import { ui } from '../state/ui.svelte.js';
-  import { MARKER_COLORS } from '../utils/editing.js';
+  import MarkerColorPicker from './MarkerColorPicker.svelte';
   import type { MarkerColor } from '../utils/helpers.js';
   import TimecodeInput from './TimecodeInput.svelte';
   import { X } from '@lucide/svelte';
@@ -49,7 +49,7 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       close();
-    } else if (e.key === 'Enter' && (e.target as HTMLElement)?.tagName !== 'TEXTAREA') {
+    } else if (e.key === 'Enter' && !(e.target as HTMLElement)?.closest('button, textarea')) {
       e.preventDefault();
       save();
     }
@@ -61,7 +61,12 @@
 {#if marker}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="shortcuts-overlay" onpointerdown={(e) => e.target === e.currentTarget && close()}>
-    <div class="shortcuts-dialog marker-dialog">
+    <div
+      class="shortcuts-dialog marker-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Edit marker"
+    >
       <div class="shortcuts-head">
         <span class="mono-caps">Edit Marker</span>
         <button class="btn btn--icon" aria-label="Close marker editor" onclick={close}
@@ -91,17 +96,7 @@
 
         <div class="marker-field">
           <span class="marker-label mono">COLOR</span>
-          <div class="marker-colors">
-            {#each MARKER_COLORS as c}
-              <button
-                type="button"
-                class="marker-color-btn marker--{c}{color === c ? ' is-active' : ''}"
-                data-tip={c}
-                onclick={() => (color = c)}
-                aria-label="{c} color"
-              ></button>
-            {/each}
-          </div>
+          <MarkerColorPicker value={color} onChange={(next) => (color = next)} />
         </div>
       </div>
 
@@ -146,29 +141,6 @@
   }
   .marker-input:focus {
     border-color: var(--ink);
-  }
-  .marker-colors {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-  }
-  .marker-color-btn {
-    width: 24px;
-    height: 24px;
-    border-radius: 50%;
-    cursor: pointer;
-    border: 2px solid transparent;
-    transition:
-      transform 0.08s,
-      border-color 0.08s;
-    padding: 0;
-  }
-  .marker-color-btn:hover {
-    transform: scale(1.15);
-  }
-  .marker-color-btn.is-active {
-    border-color: var(--ink);
-    transform: scale(1.2);
   }
   .marker-actions {
     display: flex;

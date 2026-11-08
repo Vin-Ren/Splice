@@ -114,10 +114,14 @@ export class AudioMixer {
   }
 
   /**
-   * Decode a raw file ArrayBuffer and store it keyed by assetId.
+   * Decode a File/Blob (or raw bytes) and store it keyed by assetId.
    * Call once per imported file, on the main thread.
    */
-  loadBuffer(assetId: string, buffer: ArrayBuffer, name = assetId): Promise<AudioBuffer | null> {
+  loadBuffer(
+    assetId: string,
+    buffer: ArrayBuffer | Blob,
+    name = assetId
+  ): Promise<AudioBuffer | null> {
     if (this.destroyed) return Promise.resolve(null);
     this.releaseBuffers([assetId]);
     const controller = new AbortController();
@@ -185,6 +189,12 @@ export class AudioMixer {
   /** Decoded AudioBuffer for an asset, if its audio was decoded (used by the Exporter). */
   getBuffer(assetId: string): AudioBuffer | null {
     return this.buffers.get(assetId) ?? null;
+  }
+
+  getAudioStatus(assetId: string): 'loading' | 'ready' | 'silent' | 'error' {
+    if (this.pendingDecodes.has(assetId)) return 'loading';
+    if (this.decodeErrors.has(assetId)) return 'error';
+    return this.buffers.has(assetId) ? 'ready' : 'silent';
   }
 
   /** Drop decoded audio for the given assets (or all) so buffers don't accumulate

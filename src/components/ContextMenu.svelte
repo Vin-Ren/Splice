@@ -1,6 +1,17 @@
 <script lang="ts">
   import { ui, closeMenu } from '../state/ui.svelte.js';
   import type { MenuItem } from '../state/ui.svelte.js';
+  import MarkerColorPicker from './MarkerColorPicker.svelte';
+  import { Pencil, Repeat, PanelLeft, PanelRight, X, Trash2 } from '@lucide/svelte';
+
+  const icons = {
+    edit: Pencil,
+    loop: Repeat,
+    start: PanelLeft,
+    end: PanelRight,
+    clear: X,
+    delete: Trash2
+  };
 
   function handleItem(item: MenuItem) {
     if (item.disabled) return;
@@ -31,13 +42,28 @@
     {#each ui.menu.items as item}
       {#if item.divider}
         <div class="ctx-div"></div>
+      {:else if item.colorPicker}
+        <div class="ctx-colors">
+          <span class="ctx-section-label mono">Color</span>
+          <MarkerColorPicker
+            value={item.colorPicker.value}
+            onChange={(color) => {
+              item.colorPicker?.onChange(color);
+              closeMenu();
+            }}
+          />
+        </div>
       {:else}
         <button
           class="ds-menu-item ctx-item{item.danger ? ' is-danger' : ''}"
           disabled={item.disabled}
           onclick={() => handleItem(item)}
         >
-          <span>{item.label}</span>
+          <span class="ctx-action-label"
+            >{#if item.icon}{@const Icon = icons[item.icon]}<Icon
+                size={14}
+              />{/if}{item.label}</span
+          >
           {#if item.hint}<span class="ctx-hint mono">{item.hint}</span>{/if}
         </button>
       {/if}

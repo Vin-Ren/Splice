@@ -13,6 +13,7 @@
   --marker-cyan: #00838f;
   --marker-yellow: #687500;
   --marker-green: #2e7d32;
+  --marker-orange: #b45309;
 
   --marker-purple: #6d28d9;
   --marker-blue: #1565c0;
@@ -32,6 +33,7 @@
     --marker-cyan: #00e5ff;
     --marker-yellow: #e7ee47;
     --marker-green: #00e676;
+    --marker-orange: #ffb454;
 
     --marker-purple: #b89cff;
     --marker-blue: #448aff;
@@ -49,6 +51,7 @@
   --marker-cyan: #00e5ff;
   --marker-yellow: #e7ee47;
   --marker-green: #00e676;
+  --marker-orange: #ffb454;
 
   --marker-purple: #b89cff;
   --marker-blue: #448aff;
@@ -65,6 +68,7 @@
   --marker-cyan: #00838f;
   --marker-yellow: #687500;
   --marker-green: #2e7d32;
+  --marker-orange: #b45309;
 
   --marker-purple: #6d28d9;
   --marker-blue: #1565c0;
@@ -1815,6 +1819,7 @@ body {
 .tl-marker {
   position: absolute;
   top: 0;
+  width: 1px;
   height: 100%;
   z-index: 6;
   cursor: pointer;
@@ -3089,6 +3094,132 @@ body {
   pointer-events: none;
   background: color-mix(in srgb, var(--marker-cyan) 20%, transparent);
   border-inline: 2px solid var(--marker-cyan);
+  border-top: 2px solid var(--marker-cyan);
+}
+
+.tl-loop-range.is-muted {
+  background: transparent;
+  border-color: var(--muted);
+  opacity: 0.55;
+}
+.tl-loop-badge {
+  position: absolute;
+  top: 2px;
+  left: 9px;
+  font-size: 9px;
+  line-height: 13px;
+  padding: 0 3px;
+  color: var(--marker-cyan);
+  background: var(--surface);
+  border: 1px solid currentColor;
+  pointer-events: none;
+}
+.is-loop-end .tl-loop-badge {
+  left: auto;
+  right: 9px;
+}
+.is-loop-muted .tl-loop-badge {
+  color: var(--muted);
+  border-style: dashed;
+}
+.tl-marker.is-loop-start::after,
+.tl-marker.is-loop-end::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  width: 8px;
+  height: 6px;
+  border-top: 2px solid var(--marker-cyan);
+  pointer-events: none;
+}
+.tl-marker.is-loop-start::after {
+  left: 0;
+  border-left: 2px solid var(--marker-cyan);
+}
+.tl-marker.is-loop-end::after {
+  right: 0;
+  border-right: 2px solid var(--marker-cyan);
+}
+.tl-marker.is-loop-muted::after {
+  border-color: var(--muted);
+  border-top-style: dashed;
+}
+.tl-loop-hint {
+  position: absolute;
+  top: 32px;
+  left: 106px;
+  right: 8px;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: fit-content;
+  max-width: calc(100% - 114px);
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--muted);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 10px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 12%);
+}
+.tl-loop-hint .btn {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+}
+.tl-loop-edges {
+  position: absolute;
+  top: 0;
+  left: 98px;
+  right: 0;
+  height: 24px;
+  z-index: 9;
+  pointer-events: none;
+  display: flex;
+  justify-content: space-between;
+}
+.tl-loop-edge {
+  position: absolute;
+  top: 0;
+  display: flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 3px;
+  border: 1px solid currentColor;
+  color: var(--marker-cyan);
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 9px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.tl-loop-edge.is-left {
+  left: 0;
+}
+.tl-loop-edge.is-right {
+  right: 0;
+}
+.tl-loop-edge.is-left + .tl-loop-edge.is-left {
+  left: 36px;
+}
+.tl-loop-edge.is-right + .tl-loop-edge.is-right {
+  right: 36px;
+}
+.tl-loop-edge.is-muted {
+  color: var(--muted);
+}
+.tl-loop-edge:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -3px;
+}
+.tl-marker:focus-visible .tl-marker-flag {
+  filter: brightness(1.4);
+}
+.tl-marker:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 7px;
 }
 
 .playback-preparing {
@@ -3250,4 +3381,29 @@ button svg {
   font-size: 13px;
   color: var(--ink);
   min-width: 4ch;
+}
+
+.marker--orange {
+  background-color: var(--marker-orange);
+  border-color: var(--marker-orange);
+  color: var(--marker-orange);
+}
+.ctx-action-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ctx-action-label svg {
+  flex-shrink: 0;
+}
+.ctx-colors {
+  padding: 6px 8px 8px;
+}
+.ctx-section-label {
+  display: block;
+  font-size: 9px;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 8px;
+  letter-spacing: 0.08em;
 }

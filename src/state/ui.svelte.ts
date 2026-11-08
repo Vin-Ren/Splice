@@ -1,5 +1,5 @@
 import { fitZoom, findMarkerNear, nextMarker, prevMarker, EDIT_EPS } from '../utils/editing.js';
-import { clipDur, type Asset, type Clip, type Marker } from '../utils/helpers.js';
+import { clipDur, type Asset, type Clip, type Marker, type MarkerColor } from '../utils/helpers.js';
 import { doc, assets, project, setValidEditHandler } from './document.svelte.js';
 import { APP_VERSION } from '../version.js';
 
@@ -15,6 +15,8 @@ export interface MenuItem {
   disabled?: boolean;
   divider?: boolean;
   onClick?: () => void;
+  icon?: 'edit' | 'loop' | 'start' | 'end' | 'clear' | 'delete';
+  colorPicker?: { value: MarkerColor; onChange: (color: MarkerColor) => void };
 }
 
 export interface MenuState {
@@ -102,6 +104,7 @@ export const ui = $state({
   scrubbing: false,
   loop: false,
   loopMarkerIds: null as [string, string] | null,
+  pendingLoopEndpoint: null as { id: string; edge: 'start' | 'end' } | null,
   railOpen: true,
   // Mobile-only: which lower panel shows under the fixed preview (ignored on desktop).
   mobilePanel: (doc.clips.length > 0 ? 'timeline' : 'media') as 'media' | 'props' | 'timeline',
@@ -310,9 +313,42 @@ export function getLoopRange() {
 
 export function loopBetweenMarkers(a: Marker, b: Marker) {
   if (a.time === b.time) return;
+  ui.pendingLoopEndpoint = null;
   ui.loopMarkerIds = [a.id, b.id];
   ui.loop = true;
   seek(Math.min(a.time, b.time));
+}
+
+export function getLoopEndpoint(edge: 'start' | 'end') {
+  const pending = ui.pendingLoopEndpoint;
+  if (pending && doc.markers.some((m) => m.id === pending.id)) {
+    return pending.edge === edge ? doc.markers.find((m) => m.id === pending.id) : undefined;
+  }
+  if (!getLoopRange()) return undefined;
+  const markers = ui.loopMarkerIds!.map((id) => doc.markers.find((m) => m.id === id)!);
+  markers.sort((a, b) => a.time - b.time);
+  return markers[edge === 'start' ? 0 : 1];
+}
+
+export function canSetLoopEndpoint(marker: Marker, edge: 'start' | 'end') {
+  const other = getLoopEndpoint(edge === 'start' ? 'end' : 'start');
+  return !other || (edge === 'start' ? marker.time < other.time : marker.time > other.time);
+}
+
+export function setLoopEndpoint(marker: Marker, edge: 'start' | 'end') {
+  if (!doc.markers.some((m) => m.id === marker.id) || !canSetLoopEndpoint(marker, edge)) return;
+  const other = getLoopEndpoint(edge === 'start' ? 'end' : 'start');
+  if (!other) {
+    ui.pendingLoopEndpoint = { id: marker.id, edge };
+    return;
+  }
+  const start = edge === 'start' ? marker : other;
+  const end = edge === 'end' ? marker : other;
+  ui.loopMarkerIds = [start.id, end.id];
+  ui.pendingLoopEndpoint = null;
+  ui.loop = true;
+  // Preserve running/paused transport state; re-cue inside the completed range.
+  if (ui.playhead < start.time || ui.playhead >= end.time) seek(start.time);
 }
 
 export function getPlaybackBounds() {

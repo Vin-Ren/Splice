@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { ui, askConfirm } from '../state/ui.svelte.js';
   import {
     project,
@@ -17,14 +17,15 @@
   let editingId = $state<string | null>(null);
   let draftName = $state('');
   let renameError = $state('');
-  function beginRename(p: ProjectRegistryEntry) {
+  async function beginRename(p: ProjectRegistryEntry) {
     clearTimeout(openTimer);
     editingId = p.id;
     draftName = p.name;
     renameError = '';
-    requestAnimationFrame(() =>
-      document.querySelector<HTMLInputElement>('.project-rename-input')?.select()
-    );
+    await tick();
+    const input = document.querySelector<HTMLInputElement>('.project-rename-input');
+    input?.focus();
+    input?.setSelectionRange(input.value.length, input.value.length);
   }
   function saveName() {
     if (!editingId) return;
@@ -73,6 +74,58 @@
 
 <svelte:window onkeydown={onWindowKeydown} />
 
+{#snippet projectCardContent(p: ProjectRegistryEntry)}
+  {#if p.id === project.id}<FolderOpen size={18} aria-hidden="true" />{:else}<Folder
+      size={18}
+      aria-hidden="true"
+    />{/if}
+  <span class="project-entry-copy">
+    <span class="project-name-slot">
+      <span class="proj-name" class:is-hidden={editingId === p.id}>{p.name}</span>
+      {#if editingId === p.id}
+        <input
+          class="project-rename-input"
+          aria-label="Project name"
+          aria-invalid={!!renameError}
+          aria-describedby={renameError ? `rename-error-${p.id}` : undefined}
+          bind:value={draftName}
+          oninput={() => (renameError = '')}
+          onblur={saveName}
+          onkeydown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              saveName();
+            }
+          }}
+        />
+      {/if}
+    </span>
+    <span class="project-entry-date" id={`project-dates-${p.id}`}
+      ><span
+        >Created <time datetime={p.createdAt ? new Date(p.createdAt).toISOString() : undefined}
+          >{p.createdAt
+            ? new Date(p.createdAt).toLocaleString(undefined, {
+                dateStyle: 'medium',
+                timeStyle: 'short'
+              })
+            : 'Not recorded'}</time
+        ></span
+      >
+      <span
+        >Last updated <time datetime={new Date(p.updatedAt).toISOString()}
+          >{new Date(p.updatedAt).toLocaleString(undefined, {
+            dateStyle: 'medium',
+            timeStyle: 'short'
+          })}</time
+        ></span
+      ></span
+    >
+  </span>
+  {#if p.id === project.id}<span class="project-current" aria-hidden="true"
+      ><Check size={12} /> CURRENT</span
+    >{/if}
+{/snippet}
+
 {#if ui.projectManagerOpen}
   <div class="shortcuts-overlay" role="presentation" onclick={close}>
     <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_to_interactive_role -->
@@ -100,27 +153,9 @@
           {#each projects as p (p.id)}
             <li class="proj-item" class:is-current={p.id === project.id}>
               {#if editingId === p.id}
-                <form
-                  class="project-rename"
-                  onsubmit={(e) => {
-                    e.preventDefault();
-                    saveName();
-                  }}
-                >
-                  <input
-                    class="project-field-input project-rename-input"
-                    aria-label="Project name"
-                    bind:value={draftName}
-                  />
-                  {#if renameError}<span class="ps-error" role="alert">{renameError}</span>{/if}
-                  <div class="ps-file-row">
-                    <button class="btn btn--solid" type="submit">Save</button><button
-                      class="btn"
-                      type="button"
-                      onclick={() => (editingId = null)}>Cancel</button
-                    >
-                  </div>
-                </form>
+                <div class="proj-open is-renaming">
+                  {@render projectCardContent(p)}
+                </div>
               {:else}
                 <button
                   class="proj-open"
@@ -135,46 +170,28 @@
                       openProject(p.id);
                       close();
                     }, 280);
-                  }}
+                  }}>{@render projectCardContent(p)}</button
                 >
-                  {#if p.id === project.id}<FolderOpen size={18} aria-hidden="true" />{:else}<Folder
-                      size={18}
-                      aria-hidden="true"
-                    />{/if}
-                  <span class="project-entry-copy">
-                    <span class="proj-name">{p.name}</span>
-                    <span class="project-entry-date"
-                      ><span
-                        >Created <time
-                          datetime={p.createdAt ? new Date(p.createdAt).toISOString() : undefined}
-                          >{p.createdAt
-                            ? new Date(p.createdAt).toLocaleString(undefined, {
-                                dateStyle: 'medium',
-                                timeStyle: 'short'
-                              })
-                            : 'Not recorded'}</time
-                        ></span
-                      >
-                      <span
-                        >Last updated <time datetime={new Date(p.updatedAt).toISOString()}
-                          >{new Date(p.updatedAt).toLocaleString(undefined, {
-                            dateStyle: 'medium',
-                            timeStyle: 'short'
-                          })}</time
-                        ></span
-                      ></span
-                    >
-                  </span>
-                  {#if p.id === project.id}<span class="project-current" aria-hidden="true"
-                      ><Check size={12} /> CURRENT</span
-                    >{/if}
-                </button>
-                <button
-                  class="btn btn--icon"
-                  aria-label={`Rename ${p.name}`}
-                  data-tip="Rename project"
-                  disabled={ui.exportJob?.status === 'running'}
-                  onclick={() => beginRename(p)}><Pencil size={14} /></button
+              {/if}
+              <button
+                class="btn btn--icon"
+                aria-label={editingId === p.id ? 'Save' : `Rename ${p.name}`}
+                data-tip={editingId === p.id
+                  ? 'Save name (Enter) · Escape to cancel'
+                  : 'Rename project'}
+                disabled={ui.exportJob?.status === 'running'}
+                onpointerdown={(event) => {
+                  if (editingId === p.id) event.preventDefault();
+                }}
+                onclick={() => {
+                  if (editingId === p.id) saveName();
+                  else beginRename(p);
+                }}
+                >{#if editingId === p.id}<Check size={14} />{:else}<Pencil size={14} />{/if}</button
+              >
+              {#if editingId === p.id && renameError}
+                <span class="project-rename-error ps-error" id={`rename-error-${p.id}`} role="alert"
+                  >{renameError}</span
                 >
               {/if}
               <button
@@ -205,12 +222,50 @@
 {/if}
 
 <style>
-  .project-rename {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+  .project-name-slot {
+    position: relative;
+    display: block;
     min-width: 0;
+  }
+  .proj-name {
+    display: block;
+    line-height: 18px;
+  }
+  .proj-name.is-hidden {
+    visibility: hidden;
+  }
+  .project-rename-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    min-width: 0;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-bottom: 1px dashed var(--muted);
+    border-radius: 0;
+    outline: none;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    font-size: 12px;
+    line-height: 18px;
+    caret-color: var(--ink);
+  }
+  .project-rename-input:focus {
+    border-bottom-style: solid;
+  }
+  .project-rename-input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  .project-rename-error {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    z-index: 1;
+    background: var(--surface);
+    border: 1px solid var(--danger);
+    padding: 4px 8px;
   }
   .projects-list {
     list-style: none;
@@ -221,10 +276,12 @@
     gap: 8px;
   }
   .proj-item {
+    position: relative;
     gap: 6px;
   }
   .proj-open {
     justify-content: flex-start;
+    font: inherit;
     gap: 12px;
     padding: 12px;
     border-color: var(--divider);
@@ -242,6 +299,7 @@
     background: var(--hover);
   }
   .project-entry-copy {
+    flex: 1;
     display: flex;
     flex-direction: column;
     gap: 5px;

@@ -1,13 +1,23 @@
-import { Input, BufferSource, ALL_FORMATS, AudioBufferSink } from 'mediabunny';
+import { Input, BlobSource, BufferSource, ALL_FORMATS, AudioBufferSink } from 'mediabunny';
 import { audioAbortError } from './audioAsync.js';
 
 /** Reconstruct the source timeline, including leading silence and timestamp gaps. */
 export async function decodeSourceAudio(
   context: AudioContext,
-  bytes: ArrayBuffer,
+  source: ArrayBuffer | Blob,
   signal: AbortSignal
 ): Promise<AudioBuffer | null> {
-  const input = new Input({ source: new BufferSource(bytes), formats: ALL_FORMATS });
+  const input = new Input({
+    source: source instanceof Blob ? new BlobSource(source) : new BufferSource(source),
+    formats: ALL_FORMATS
+  });
+  // Read the whole file only when the browser's native decoder is needed.
+  const decodeNative = async () => {
+    if (signal.aborted) throw audioAbortError();
+    const bytes = source instanceof Blob ? await source.arrayBuffer() : source.slice(0);
+    if (signal.aborted) throw audioAbortError();
+    return context.decodeAudioData(bytes);
+  };
   let formatKnown = false;
   try {
     try {
@@ -16,7 +26,7 @@ export async function decodeSourceAudio(
     } catch {
       // Keep support for formats the browser can decode but the demuxer cannot.
       if (signal.aborted) throw audioAbortError();
-      return await context.decodeAudioData(bytes.slice(0));
+      return await decodeNative();
     }
     const track = await input.getPrimaryAudioTrack();
     if (signal.aborted) throw audioAbortError();
@@ -65,7 +75,7 @@ export async function decodeSourceAudio(
 
     // Some browser decoders support codecs absent from WebCodecs. Preserve the
     // track's start offset when using this fallback as well.
-    const decoded = await context.decodeAudioData(bytes.slice(0));
+    const decoded = await decodeNative();
     const firstTimestamp = await track.getFirstTimestamp();
     if (signal.aborted) throw audioAbortError();
     const offset = Math.round(firstTimestamp * decoded.sampleRate);
