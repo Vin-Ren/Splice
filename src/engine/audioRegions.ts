@@ -1,4 +1,5 @@
 import { audioAbortError, waitForAudio } from './audioAsync.js';
+import { audioBufferSourceOffset } from './audioDecode.js';
 
 export interface AudioRegion {
   buffer: AudioBuffer;
@@ -108,7 +109,8 @@ export async function prepareAudioRegion(
   outPoint: number,
   speed: number,
   signal?: AbortSignal,
-  pitchSemitones = 0
+  pitchSemitones = 0,
+  sourceOffset = audioBufferSourceOffset(source)
 ): Promise<AudioRegion | null> {
   if (signal?.aborted) throw audioAbortError();
   if (!Number.isFinite(speed) || speed <= 0) throw new Error('Invalid audio speed');
@@ -116,8 +118,8 @@ export async function prepareAudioRegion(
     throw new Error('Pitch must be between -12 and +12 semitones');
   if (!Number.isFinite(inPoint) || !Number.isFinite(outPoint) || inPoint < 0)
     throw new Error('Invalid audio trim range');
-  const start = Math.max(0, Math.round(inPoint * source.sampleRate));
-  const end = Math.min(source.length, Math.round(outPoint * source.sampleRate));
+  const start = Math.max(0, Math.round((inPoint - sourceOffset) * source.sampleRate));
+  const end = Math.min(source.length, Math.round((outPoint - sourceOffset) * source.sampleRate));
   if (end <= start) return null;
   if (
     (speed !== 1 || pitchSemitones !== 0) &&

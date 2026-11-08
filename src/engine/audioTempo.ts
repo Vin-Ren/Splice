@@ -12,6 +12,19 @@ export function createTempoProcessor(sampleRate: number, speed: number, pitchSem
     // pass. Their rate product stays equal to the requested clip speed.
     processor.stretch.tempo = speed / processor.virtualPitch;
   } else processor.tempo = speed;
+  const stretch = processor instanceof SoundTouch ? processor.stretch : processor;
+  if (stretch.tempo <= 0.25) {
+    // The automatic ~125 ms sequences repeat long, mostly unblended grains at
+    // 4–10× stretching, turning smooth envelopes into audible pulses. Use short
+    // grains with a half-window crossfade at these extreme stretch ratios.
+    // Configure the shared processor so preview and export retain the same sound.
+    stretch.setStretchParameters({
+      sequenceMs: 40,
+      seekWindowMs: 15,
+      overlapMs: 20,
+      quickSeek: false
+    });
+  }
   return processor;
 }
 

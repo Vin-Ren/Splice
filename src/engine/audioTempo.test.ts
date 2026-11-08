@@ -52,6 +52,41 @@ describe('pitch-preserving audio tempo', () => {
     }
   }
 
+  for (const sampleRate of [44100, 48000]) {
+    for (const speed of [0.1, 0.2]) {
+      it(`does not chop a smooth sound into repeated pulses at ${speed}× / ${sampleRate}Hz`, () => {
+        // A constant sine hides WSOLA's repeated dry grains. This voiced pulse has
+        // one smooth envelope, which must remain connected when stretched.
+        const source = Float32Array.from({ length: sampleRate * 2 }, (_, i) => {
+          const t = i / sampleRate;
+          const envelope = Math.exp(-0.5 * ((t - 0.7) / 0.025) ** 2);
+          return 0.5 * envelope * Math.sin(2 * Math.PI * 220 * t);
+        });
+        const [output] = stretchAudio([source], sampleRate, speed);
+        expect(output).toHaveLength(Math.round(source.length / speed));
+        const block = Math.round(sampleRate * 0.01);
+        const levels: number[] = [];
+        for (let start = 0; start + block <= output.length; start += block) {
+          let energy = 0;
+          for (let i = start; i < start + block; i++) energy += output[i] ** 2;
+          levels.push(Math.sqrt(energy / block));
+        }
+        const peak = Math.max(...levels);
+        expect(peak).toBeGreaterThan(0.2);
+        const audible = levels.map((level) => level > peak * 0.15);
+        const first = audible.indexOf(true);
+        const last = audible.lastIndexOf(true);
+        let gap = 0;
+        let longestGap = 0;
+        for (let i = first; i <= last; i++) {
+          gap = audible[i] ? 0 : gap + 1;
+          longestGap = Math.max(longestGap, gap);
+        }
+        expect((longestGap * block) / sampleRate).toBeLessThanOrEqual(0.011);
+      });
+    }
+  }
+
   it('preserves mono channel count', () => {
     const output = stretchAudio([tone(440, 48000)], 48000, 2);
     expect(output).toHaveLength(1);

@@ -27,6 +27,10 @@ import { createRawH264Encoder } from './h264wasm.js';
 import { prepareAudioRegion } from './audioRegions.js';
 import { exportAudioWindows } from './exportAudio.js';
 import { audibleClips } from './audioTimeline.js';
+import { copyPackets } from './nativeExport.js';
+import { prepareExport } from './exportPlan.js';
+import { executeExport } from './exportPipeline.js';
+import { TransactionalDestination } from './exportDestinations.js';
 import type { ExportPlan } from './exportPlan.js';
 import type { ExportDestination } from './exportDestinations.js';
 import { codecFailure, checkExport, ExportError } from './exportErrors.js';
@@ -621,7 +625,6 @@ class SoftwareMp4Encoder implements Encoder {
       }
       video.close();
       if (audio instanceof EncodedAudioPacketSource && opts.copyAudioPlan) {
-        const { copyPackets } = await import('./nativeExport.js');
         const packets = copyPackets(
           opts.copyAudioPlan,
           opts.copyAudioPlan.audioSegments,
@@ -821,9 +824,6 @@ export async function exportTimeline(opts: ExportOptions): Promise<Blob> {
   }, 25);
   try {
     if (opts.shouldCancel() || opts.signal?.aborted) throw new ExportCanceled();
-    const { prepareExport } = await import('./exportPlan.js');
-    const { executeExport } = await import('./exportPipeline.js');
-    const { TransactionalDestination } = await import('./exportDestinations.js');
     const plan = await prepareExport(
       {
         clips: opts.clips,

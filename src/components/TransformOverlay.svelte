@@ -6,7 +6,11 @@
   import type { Clip } from '../utils/helpers.js';
   import { IDENTITY_TRANSFORM, canonicalMediaTransform } from '../utils/mediaTransform.js';
   import { engineSend, getEditRevision, getSourceRevision, getWorker } from '../engine/bridge.js';
-  import { snapBoundsNormalized, type SnapAlignment } from '../utils/transformSnap.js';
+  import {
+    snapBoundsNormalized,
+    snapResizeTransform,
+    type SnapAlignment
+  } from '../utils/transformSnap.js';
   import { createLatestQueue } from '../utils/latestQueue.js';
   import { accumulateRotation, solveResizeTransform } from '../utils/transformGesture.js';
 
@@ -292,6 +296,25 @@
       let rotation = initial.rotation + (rotationDelta * 180) / Math.PI;
       if (e.shiftKey) rotation = Math.round(rotation / 15) * 15;
       draft = { ...initial, rotation };
+    }
+    if (mode === 'scale' || mode === 'scaleX' || mode === 'scaleY') {
+      const fit = Math.min(surface.width / sourceWidth, surface.height / sourceHeight);
+      const snapped = snapResizeTransform({
+        transform: draft,
+        initial,
+        fixed: resizeFixed,
+        opposite: resizeOpposite,
+        axis: mode === 'scale' ? 'corner' : mode === 'scaleX' ? 'x' : 'y',
+        fitWidth: sourceWidth * fit,
+        fitHeight: sourceHeight * fit,
+        width: surface.width,
+        height: surface.height,
+        previousX: snapX,
+        previousY: snapY
+      });
+      draft = snapped.transform;
+      snapX = snapped.snapX;
+      snapY = snapped.snapY;
     }
     sendDraft(draft);
   }

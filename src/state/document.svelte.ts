@@ -1,3 +1,4 @@
+import { forgetMediaHandles } from '../engine/mediaHandles.js';
 import { canSplit, resolveTrim, EDIT_EPS, nextMarkerColor } from '../utils/editing.js';
 import { validProjectData } from '../utils/projectValidation.js';
 import {
@@ -885,7 +886,7 @@ function activateLoaded(loaded: LoadedProject) {
 }
 
 // Switch to an existing saved project, loading its doc + asset stubs + settings.
-// Media must be re-imported/relinked (only the manifest is persisted).
+// App tries saved file handles before asking for manual relinking.
 export function openProject(id: string, savePrevious = true) {
   if (id === project.id) return;
   if (trimSnapshot) dispatch({ type: 'CANCEL_TRIM' });
@@ -898,6 +899,7 @@ export function openProject(id: string, savePrevious = true) {
 // Delete a saved project. Deleting the active project switches to the most-recent
 // remaining one (or a fresh project) WITHOUT re-saving the deleted one.
 export function deleteProject(id: string) {
+  void forgetMediaHandles(id);
   try {
     localStorage.removeItem(projKey(id));
   } catch {
@@ -1277,6 +1279,7 @@ export function removeAsset(assetId: string) {
       /* already revoked */
     }
   }
+  void forgetMediaHandles(project.id, assetId);
   releaseFiles([assetId]);
   assets.splice(idx, 1);
   // Drop clips sourced from this asset (history step so it's undoable).
@@ -1313,6 +1316,7 @@ export function clearAssets(): number {
     }
   }
   const removedIds = new Set(assets.map((a) => a.id));
+  for (const id of removedIds) void forgetMediaHandles(project.id, id);
   releaseFiles(removedIds);
   assets.splice(0, assets.length);
   const next = hist.present.clips.filter((c) => !removedIds.has(c.sourceId));

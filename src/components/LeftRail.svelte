@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pickMediaFiles, droppedMediaFiles } from '../engine/mediaHandles.js';
   import { assets, removeAsset, clearAssets } from '../state/document.svelte.js';
   import { ui, askConfirm, openMenu } from '../state/ui.svelte.js';
   import { posterColor, formatTC } from '../utils/helpers.js';
@@ -24,8 +25,9 @@
   let rebindTargetId = '';
   let isDragOver = $state(false);
 
-  function handleImportClick() {
-    fileInput?.click();
+  async function handleImportClick() {
+    const files = await pickMediaFiles(() => fileInput?.click());
+    if (files.length) onImport(files);
   }
 
   function handleFiles(e: Event) {
@@ -39,11 +41,11 @@
     if (!e.dataTransfer) return;
     e.dataTransfer.setData('text/asset-id', asset.id);
     e.dataTransfer.effectAllowed = 'copy';
-    (window as any)._dragAsset = asset;
+    (window as Window & { _dragAsset?: Asset | null })._dragAsset = asset;
   }
 
   function handleDragEnd() {
-    (window as any)._dragAsset = null;
+    (window as Window & { _dragAsset?: Asset | null })._dragAsset = null;
   }
 
   function selectAsset(id: string) {
@@ -54,10 +56,14 @@
 
   // Open a file picker bound to a specific asset, to rebind ANY chosen file to it
   // (no filename match needed — the robust alternative to re-importing by name).
-  function startRebind(e: MouseEvent, id: string) {
+  async function startRebind(e: MouseEvent, id: string) {
     e.stopPropagation();
     rebindTargetId = id;
-    rebindInput?.click();
+    const files = await pickMediaFiles(() => rebindInput?.click(), false);
+    if (files[0]) {
+      onRebind?.(id, files[0]);
+      rebindTargetId = '';
+    }
   }
 
   function handleRebindFile(e: Event) {
@@ -159,12 +165,12 @@
       isDragOver = false;
     }
   }
-  function onRailDrop(e: DragEvent) {
+  async function onRailDrop(e: DragEvent) {
     isDragOver = false;
-    const files = Array.from(e.dataTransfer?.files ?? []);
-    if (!files.length) return;
+    if (!e.dataTransfer?.files.length) return;
     e.preventDefault();
-    onImport(files);
+    const files = await droppedMediaFiles(e.dataTransfer);
+    if (files.length) onImport(files);
   }
 </script>
 

@@ -26,6 +26,7 @@
   import { clipDur } from '../utils/helpers.js';
   import { hitTestTransformedMedia } from '../utils/mediaTransform.js';
   import TransformOverlay from './TransformOverlay.svelte';
+  import PreviewRulers from './PreviewRulers.svelte';
 
   let { dimensions }: { dimensions: { width: number; height: number } } = $props();
 
@@ -294,6 +295,8 @@
   function onScrubDown(e: PointerEvent) {
     if (e.button !== 0) return;
     if (!e.isPrimary) return;
+    e.preventDefault();
+    e.stopPropagation();
     ui.scrubbing = true; // suspend the playback clock; audio re-cues on release
     updateScrub(e);
     const pid = e.pointerId;
@@ -324,8 +327,6 @@
     if (f.asset) return `PROGRAM · ${f.asset.name}`;
     return 'NO SIGNAL';
   });
-
-  const modeLabel = $derived(ui.previewMode === 'asset' ? 'SOURCE' : 'PROGRAM');
 
   let previewSection = $state<HTMLElement>();
   let isFullscreen = $state(false);
@@ -408,6 +409,9 @@
         style={`aspect-ratio:${dimensions.width}/${dimensions.height}`}
         onclick={selectPreviewClip}
       ></canvas>
+      {#if canvas}
+        <PreviewRulers target={canvas} width={dimensions.width} height={dimensions.height} />
+      {/if}
       {#if imagePreviewUrl}
         <img src={imagePreviewUrl} alt={previewFrame.asset?.name ?? ''} class="image-overlay" />
       {/if}
@@ -427,7 +431,6 @@
           <span class="playback-spinner" aria-hidden="true"></span>Preparing playback…
         </div>
       {/if}
-      <div class="canvas-mode mono">{modeLabel}</div>
       <div class="canvas-tag mono">{frameLabel()}</div>
       <div
         class="canvas-resolution mono"

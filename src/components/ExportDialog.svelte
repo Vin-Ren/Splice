@@ -62,6 +62,10 @@
   let estimate = $state<ExportEstimate | null>(null);
   let settingsRevision = 0;
   let estimating = $state(false);
+  let minimized = $state(false);
+  $effect(() => {
+    if (ui.exportJob?.status !== 'running') minimized = false;
+  });
   $effect(() => {
     if (ui.exportJob?.status !== 'setup') return;
     settingsRevision++;
@@ -182,7 +186,7 @@
   }
 </script>
 
-{#if ui.exportJob}
+{#if ui.exportJob && !(ui.exportJob.status === 'running' && minimized)}
   <div class="shortcuts-overlay">
     <div
       class="shortcuts-dialog export-dialog"
@@ -196,6 +200,10 @@
         {#if ui.exportJob.status !== 'running'}
           <button class="btn btn--icon" aria-label="Close export" onclick={onClose}
             ><X size={16} /></button
+          >
+        {:else}
+          <button class="export-minimize btn btn--mono" onclick={() => (minimized = true)}
+            >MINIMIZE</button
           >
         {/if}
       </div>
@@ -395,9 +403,96 @@
   </div>
 {/if}
 
+{#if ui.exportJob?.status === 'running' && minimized}
+  <aside class="export-pill" aria-label="Export progress">
+    <button class="export-pill__restore" onclick={() => (minimized = false)}>
+      <span class="mono">{ui.exportJob.message ?? 'Exporting'}</span>
+      <span class="mono">{ui.exportJob.pct}%</span>
+      <span class="export-pill__bar" aria-hidden="true">
+        <span style="width: {ui.exportJob.pct}%"></span>
+      </span>
+      <span class="export-pill__hint">SHOW PROGRESS</span>
+    </button>
+    <button
+      class="export-pill__cancel btn btn--mono btn--danger-ghost"
+      aria-label="Cancel export"
+      disabled={ui.exportJob.committing}
+      onclick={onCancel}>CANCEL</button
+    >
+  </aside>
+{/if}
+
 <style>
   .export-dialog {
     width: min(560px, 92vw);
+  }
+  .export-minimize {
+    min-height: 32px;
+    padding: 4px 8px;
+    font-size: 10px;
+  }
+  .export-pill {
+    position: fixed;
+    right: max(16px, env(safe-area-inset-right));
+    bottom: max(16px, env(safe-area-inset-bottom));
+    z-index: 2001;
+    width: min(360px, calc(100vw - 32px));
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    padding: 8px;
+    background: var(--surface);
+    border: 2px solid var(--ink);
+    box-shadow: 4px 4px 0 var(--ink);
+  }
+  .export-pill__restore {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px 10px;
+    align-items: center;
+    border: 0;
+    padding: 2px 4px;
+    color: var(--ink);
+    text-align: left;
+    background: transparent;
+    cursor: pointer;
+  }
+  .export-pill__restore > .mono:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 10px;
+  }
+  .export-pill__restore > .mono:nth-child(2) {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .export-pill__bar {
+    grid-column: 1 / -1;
+    height: 5px;
+    overflow: hidden;
+    background: var(--bg);
+    border: 1px solid var(--divider);
+  }
+  .export-pill__bar > span {
+    display: block;
+    height: 100%;
+    background: var(--ink);
+    transition: width 0.15s linear;
+  }
+  .export-pill__hint {
+    grid-column: 1 / -1;
+    color: var(--muted);
+    font: 9px var(--mono);
+    letter-spacing: 0.08em;
+  }
+  .export-pill__cancel {
+    align-self: center;
+    min-height: 36px;
+    padding: 4px 7px;
+    font-size: 9px;
   }
   .export-body {
     padding: 18px;

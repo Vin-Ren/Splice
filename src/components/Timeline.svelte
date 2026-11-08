@@ -1047,7 +1047,7 @@
   function onLaneDragOver(e: DragEvent, trackId: string, trackKind: string) {
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-    const da = (window as any)._dragAsset as Asset | undefined;
+    const da = (window as Window & { _dragAsset?: Asset | null })._dragAsset ?? undefined;
     const compatible = isCompatible(trackKind, da?.kind);
     const suggestKind = da ? (da.kind === 'audio' ? 'audio' : 'video') : null;
     const t = dropPosition(e, da);
@@ -1067,7 +1067,7 @@
     const id = e.dataTransfer?.getData('text/asset-id');
     if (!id) return;
     e.preventDefault();
-    const da = (window as any)._dragAsset as Asset | undefined;
+    const da = (window as Window & { _dragAsset?: Asset | null })._dragAsset ?? undefined;
     const assetObj = assets.find((a: Asset) => a.id === id);
     if (!assetObj || assetObj.missing) return;
     const t = dropPosition(e, assetObj);
@@ -1091,7 +1091,7 @@
   }
 
   function onNewTrackDragOver(e: DragEvent) {
-    const da = (window as any)._dragAsset as Asset | undefined;
+    const da = (window as Window & { _dragAsset?: Asset | null })._dragAsset ?? undefined;
     if (!da) return;
     e.preventDefault();
     newTrackHint = da.kind === 'audio' ? 'audio' : 'video';
@@ -1109,7 +1109,7 @@
     const id = e.dataTransfer?.getData('text/asset-id');
     if (!id) return;
     e.preventDefault();
-    const da = (window as any)._dragAsset as Asset | undefined;
+    const da = (window as Window & { _dragAsset?: Asset | null })._dragAsset ?? undefined;
     const assetObj = assets.find((a: Asset) => a.id === id);
     if (!assetObj || assetObj.missing) return;
     const kind = da ? (da.kind === 'audio' ? 'audio' : 'video') : 'video';
@@ -1136,7 +1136,7 @@
     <div class="tl-tools">
       <button
         aria-pressed={ui.bladeMode}
-        class="btn btn--mono{ui.bladeMode ? ' is-active' : ''}"
+        class="btn btn--mono mobile-hide{ui.bladeMode ? ' is-active' : ''}"
         onclick={() => {
           ui.bladeMode = !ui.bladeMode;
           ui.deleteMode = false;
@@ -1156,7 +1156,7 @@
       >
       <button
         aria-pressed={ui.deleteMode}
-        class="btn btn--mono btn--danger-ghost{ui.deleteMode ? ' is-active' : ''}"
+        class="btn btn--mono btn--danger-ghost mobile-hide{ui.deleteMode ? ' is-active' : ''}"
         onclick={(e) => {
           if (e.altKey) {
             dispatch({ type: 'DELETE', leaveGap: true });
@@ -1477,7 +1477,7 @@
                       {track.name}
                     </div>
                   {/if}
-                  <span class="track-kind mono{track.kind === 'audio' ? ' is-aud' : ''}">
+                  <span class="track-kind mono">
                     {track.kind === 'audio' ? 'AUD' : 'VID'}
                   </span>
                 </div>

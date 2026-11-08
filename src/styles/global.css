@@ -968,6 +968,7 @@ body {
   gap: 12px;
 }
 .canvas-wrap {
+  padding: 22px;
   flex: 1;
   background: #1a1a1a;
   border: 2px solid var(--ink);
@@ -1009,19 +1010,9 @@ body {
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
-.canvas-mode {
-  position: absolute;
-  left: 8px;
-  top: 7px;
-  color: var(--bg);
-  background: var(--ink);
-  padding: 2px 6px;
-  font-size: 9px;
-  letter-spacing: 0.12em;
-}
 .preview-view-controls {
   position: absolute;
-  top: 6px;
+  top: 28px;
   right: 6px;
   display: flex;
   gap: 4px;
@@ -1220,6 +1211,9 @@ body {
   cursor: pointer;
   display: flex;
   align-items: center;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .scrub-track {
   position: absolute;
@@ -1573,14 +1567,14 @@ body {
   gap: 4px;
 }
 .track-name {
-  font-size: 10px;
+  font-size: 12px;
   cursor: text;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .track-name-input {
-  font-size: 10px;
+  font-size: 12px;
   font-family: var(--mono);
   width: 100%;
   min-width: 0;
@@ -1599,14 +1593,10 @@ body {
 .track-kind {
   font-size: 8px;
   letter-spacing: 0.06em;
-  color: var(--muted);
-  border: 1px solid var(--divider);
+  color: var(--ink);
+  border: 1px solid var(--ink);
   padding: 0 2px;
   flex: 0 0 auto;
-}
-.track-kind.is-aud {
-  color: var(--ink);
-  border-color: var(--ink);
 }
 .track-ctl {
   display: flex;
@@ -1614,10 +1604,10 @@ body {
 }
 .th-btn {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1;
-  width: 20px;
-  height: 18px;
+  width: 22px;
+  height: 20px;
   border: 2px solid var(--ink);
   border-radius: 0;
   background: var(--surface);
@@ -2845,9 +2835,15 @@ body {
     font-size: 10px;
     letter-spacing: 0.06em;
     text-transform: uppercase;
+    min-height: 44px;
     padding: 10px 4px;
     cursor: pointer;
     line-height: 1;
+  }
+  .mcb-btn:disabled {
+    color: var(--muted);
+    opacity: 0.55;
+    cursor: default;
   }
   .mcb-btn:last-child {
     border-right: 0;

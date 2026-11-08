@@ -1,7 +1,9 @@
 import { audioAbortError, waitForAudio } from './audioAsync.js';
+import { audioBufferSourceOffset } from './audioDecode.js';
 import type { AudioRegion } from './audioRegions.js';
 
 export const PREVIEW_WINDOW_SECONDS = 2;
+export const STARTUP_PREVIEW_WINDOW_SECONDS = 0.75;
 const BLOCK = 4096;
 let worker: Worker | null = null;
 let nextStream = 0;
@@ -54,7 +56,8 @@ export class PreviewAudioStream {
     private speed: number,
     private pitchSemitones: number,
     private signal: AbortSignal,
-    private windowSeconds = PREVIEW_WINDOW_SECONDS
+    private windowSeconds = PREVIEW_WINDOW_SECONDS,
+    sourceOffset = audioBufferSourceOffset(source)
   ) {
     if (
       !Number.isFinite(speed) ||
@@ -68,9 +71,12 @@ export class PreviewAudioStream {
     )
       throw new Error('Invalid preview audio timing, speed or pitch');
     if (signal.aborted) throw audioAbortError();
-    this.sourceCursor = Math.round(inPoint * source.sampleRate);
+    this.sourceCursor = Math.round((inPoint - sourceOffset) * source.sampleRate);
     this.sourceStart = this.sourceCursor;
-    this.sourceEnd = Math.min(source.length, Math.round(outPoint * source.sampleRate));
+    this.sourceEnd = Math.min(
+      source.length,
+      Math.round((outPoint - sourceOffset) * source.sampleRate)
+    );
     this.totalFrames = Math.max(0, Math.round((this.sourceEnd - this.sourceCursor) / speed));
     signal.addEventListener('abort', this.abort, { once: true });
   }
@@ -160,7 +166,9 @@ export class PreviewAudioStream {
     });
   }
 
-  async next(): Promise<{ region: AudioRegion; offset: number } | null> {
+  async next(
+    windowSeconds = this.windowSeconds
+  ): Promise<{ region: AudioRegion; offset: number } | null> {
     if (this.signal.aborted) throw audioAbortError();
     if (this.done) return null;
     if (this.closed) throw audioAbortError();
@@ -177,7 +185,7 @@ export class PreviewAudioStream {
     }
     const frames = Math.min(
       this.totalFrames - this.outputCursor,
-      Math.round(this.windowSeconds * this.source.sampleRate)
+      Math.max(1, Math.round(windowSeconds * this.source.sampleRate))
     );
     // A little source lookahead primes WSOLA on the first window. Keep input
     // aligned to its 4096-frame blocks so output matches a continuous render.

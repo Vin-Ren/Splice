@@ -148,6 +148,27 @@ export function createExportController(getMixer: () => AudioMixer | null) {
     return range ? range.end - range.start : getDuration();
   }
 
+  function audioSourceRanges(clips: ExportClip[], assetIds: Iterable<string>, duration: number) {
+    const ids = new Set(assetIds);
+    const ranges = new Map<string, { start: number; end: number }>();
+    for (const clip of audibleClips(clips, 0, duration)) {
+      if (!ids.has(clip.assetId) || ((clip.leftGain ?? 1) === 0 && (clip.rightGain ?? 1) === 0))
+        continue;
+      const timelineStart = Math.max(0, clip.trackStart);
+      const timelineEnd = Math.min(duration, clip.trackStart + (clip.out - clip.in) / clip.speed);
+      if (timelineEnd <= timelineStart) continue;
+      const start = Math.max(0, clip.in + (timelineStart - clip.trackStart) * clip.speed);
+      const end = Math.min(clip.out, clip.in + (timelineEnd - clip.trackStart) * clip.speed);
+      if (end <= start) continue;
+      const previous = ranges.get(clip.assetId);
+      ranges.set(clip.assetId, {
+        start: Math.min(previous?.start ?? start, start),
+        end: Math.max(previous?.end ?? end, end)
+      });
+    }
+    return ranges;
+  }
+
   function captureSnapshot(): ExportSnapshot {
     const range = ui.exportRangeOnly ? getLoopRange() : null;
     const base =
@@ -284,7 +305,11 @@ export function createExportController(getMixer: () => AudioMixer | null) {
           .map((c) => c.assetId)
       )
     ];
-    const audioBuffers = await mixer.getExportBuffers(audioIds, signal);
+    const audioBuffers = await mixer.getExportBuffers(
+      audioIds,
+      signal,
+      audioSourceRanges(sampledClips, audioIds, sampledDuration)
+    );
     checkExport(signal);
     const samplePlan = await prepareExport(
       {
@@ -376,7 +401,12 @@ export function createExportController(getMixer: () => AudioMixer | null) {
       if (plan.audio === 'encode') {
         ui.exportJob = { ...ui.exportJob!, message: 'Preparing audio…' };
         const mixer = getMixer();
-        const sourceAudio = await mixer?.getExportBuffers(plan.audioAssetIds, signal);
+        const sourceAudio = await mixer?.getExportBuffers(
+          plan.audioAssetIds,
+          signal,
+          audioSourceRanges(plan.snapshot.clips, plan.audioAssetIds, plan.snapshot.totalDuration),
+          { loadFullInBackground: true }
+        );
         if (!sourceAudio) throw new ExportError('invalid-plan', 'Audio engine is not ready.');
         audioBuffers = sourceAudio;
       }

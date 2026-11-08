@@ -795,6 +795,85 @@ try {
     return doc.clips.find((clip) => clip.id === 'front-clip').transform.x === 0.5;
   });
   assert.equal(await overlay.getAttribute('data-gesture-active'), 'false');
+  // Resize the front clip's right edge onto the project edge.
+  await page.evaluate(async () => {
+    const { dispatch } = await import('/src/state/document.svelte.ts');
+    dispatch({ type: 'BEGIN_TRANSFORM', clipId: 'front-clip' });
+    dispatch({
+      type: 'SET_TRANSFORM',
+      clipId: 'front-clip',
+      transform: {
+        x: 0.5,
+        y: 0.5,
+        scaleX: 1,
+        scaleY: 1,
+        rotation: 0,
+        flipX: false,
+        flipY: false
+      }
+    });
+    dispatch({ type: 'COMMIT_TRANSFORM' });
+  });
+  const scaleEdge = page.getByRole('button', { name: 'Scale width', exact: true }).last();
+  const scaleEdgeBounds = await scaleEdge.boundingBox();
+  const rulerCanvas = await page.locator('.comp-canvas').boundingBox();
+  await page.mouse.move(
+    scaleEdgeBounds.x + scaleEdgeBounds.width / 2,
+    scaleEdgeBounds.y + scaleEdgeBounds.height / 2
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    rulerCanvas.x + rulerCanvas.width - 3,
+    scaleEdgeBounds.y + scaleEdgeBounds.height / 2,
+    { steps: 6 }
+  );
+  await waitForResolvedFunction(page, () => document.querySelector('.snap-guide'));
+  await page.mouse.up();
+  await waitForResolvedFunction(page, () => {
+    const outline = document.querySelector('.transform-outline').getBoundingClientRect();
+    const canvas = document.querySelector('.comp-canvas').getBoundingClientRect();
+    return Math.abs(outline.right - canvas.right) < 0.5;
+  });
+  const rulers = await page.evaluate(() => {
+    const canvas = document.querySelector('.comp-canvas').getBoundingClientRect();
+    const horizontal = document.querySelector('.preview-ruler.horizontal').getBoundingClientRect();
+    const vertical = document.querySelector('.preview-ruler.vertical').getBoundingClientRect();
+    return {
+      x: horizontal.left - canvas.left,
+      y: vertical.top - canvas.top,
+      width: horizontal.width - canvas.width,
+      height: vertical.height - canvas.height
+    };
+  });
+  for (const difference of Object.values(rulers))
+    assert.ok(Math.abs(difference) < 0.75, JSON.stringify(rulers));
+  assert.equal(
+    await page.getByRole('img', { name: 'Horizontal canvas ruler in pixels' }).count(),
+    1
+  );
+  assert.equal(await page.getByRole('img', { name: 'Vertical canvas ruler in pixels' }).count(), 1);
+  await waitForResolvedFunction(
+    page,
+    () =>
+      document.querySelector('.transform-overlay').getAttribute('data-gesture-active') === 'false'
+  );
+  await page.screenshot({ path: '/tmp/splice-preview-rulers.png' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await waitForResolvedFunction(page, () => {
+    const canvas = document.querySelector('.comp-canvas').getBoundingClientRect();
+    const horizontal = document.querySelector('.preview-ruler.horizontal').getBoundingClientRect();
+    const vertical = document.querySelector('.preview-ruler.vertical').getBoundingClientRect();
+    return (
+      canvas.width > 0 &&
+      canvas.width < 390 &&
+      Math.abs(horizontal.left - canvas.left) < 0.75 &&
+      Math.abs(horizontal.width - canvas.width) < 0.75 &&
+      Math.abs(vertical.top - canvas.top) < 0.75 &&
+      Math.abs(vertical.height - canvas.height) < 0.75
+    );
+  });
+  await page.screenshot({ path: '/tmp/splice-preview-rulers-mobile.png' });
+
   assert.deepEqual(errors, []);
   console.log(
     `✓ aligned SVG bounds, frontmost media hit-test, numeric/linked scales, presets, rotation, pixel nudging, move gesture and hover cursors ${JSON.stringify(aligned)}`

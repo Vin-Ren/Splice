@@ -1,8 +1,8 @@
 import { connectStereoLevels } from './stereoLevels.js';
 import { releaseAudioRegions, type AudioRegion } from './audioRegions.js';
-import { decodeSourceAudio } from './audioDecode.js';
+import { decodeSourceAudio, decodeSourceAudioRange } from './audioDecode.js';
 import { audioAbortError, waitForAudio } from './audioAsync.js';
-import { PreviewAudioStream } from './audioPreview.js';
+import { PreviewAudioStream, STARTUP_PREVIEW_WINDOW_SECONDS } from './audioPreview.js';
 import { audibleClips } from './audioTimeline.js';
 import { fileStore, type AudioMeterLevels } from './mediaStore.js';
 
@@ -40,6 +40,11 @@ export interface AudioClipDesc {
   rightGain?: number;
   muted: boolean;
   pitchSemitones?: number;
+}
+
+export interface AudioSourceRange {
+  start: number;
+  end: number;
 }
 
 interface PreviewEntry {
@@ -203,28 +208,61 @@ export class AudioMixer {
   /** Resolve the current source PCM for export, decoding evicted buffers on demand. */
   async getExportBuffers(
     assetIds: Iterable<string>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    ranges?: ReadonlyMap<string, AudioSourceRange>,
+    options: { loadFullInBackground?: boolean } = {}
   ): Promise<Map<string, AudioBuffer>> {
     if (signal?.aborted) throw audioAbortError();
     const ids = [...new Set(assetIds)];
     const buffers = new Map<string, AudioBuffer>();
     for (const id of ids) {
       if (signal?.aborted) throw audioAbortError();
-      // A relink can replace a pending import while we're waiting for it.
-      while (this.pendingDecodes.has(id)) {
+      const range = ranges?.get(id);
+      // A range render can decode its own source interval while an unrelated
+      // full-file waveform/import decode is still running.
+      while (!range && this.pendingDecodes.has(id)) {
         await waitForAudio(this.pendingDecodes.get(id)!, signal);
       }
       const error = this.decodeErrors.get(id);
-      if (error) throw error;
+      if (error && !range) throw error;
       let buffer = this.buffers.get(id);
-      if (buffer) this.touchBuffer(id);
-      else if (!this.silentAssets.has(id)) {
-        // PCM may have been evicted after waveform generation. Re-decode from the
-        // retained File only when playback or export actually needs this source.
+      if (buffer) {
+        this.touchBuffer(id);
+      } else if (!this.silentAssets.has(id)) {
+        // Export only decodes the source-time span used by its clips. Playback
+        // and waveform generation continue to request full source PCM.
         const file = fileStore.get(id);
-        if (file)
-          buffer =
-            (await waitForAudio(this.loadBuffer(id, file, file.name, signal), signal)) ?? undefined;
+        if (file) {
+          if (range) {
+            const release = await this.acquireSourceDecodeSlot();
+            try {
+              buffer =
+                (await waitForAudio(
+                  decodeSourceAudioRange(
+                    this.ctx,
+                    file,
+                    range.start,
+                    range.end,
+                    signal ?? new AbortController().signal
+                  ),
+                  signal
+                )) ?? undefined;
+              if (
+                buffer &&
+                options.loadFullInBackground &&
+                !this.buffers.has(id) &&
+                fileStore.get(id) === file
+              )
+                void this.loadBuffer(id, file, file.name);
+            } finally {
+              release();
+            }
+          } else {
+            buffer =
+              (await waitForAudio(this.loadBuffer(id, file, file.name, signal), signal)) ??
+              undefined;
+          }
+        }
       }
       if (signal?.aborted) throw audioAbortError();
       if (buffer) buffers.set(id, buffer);
@@ -397,7 +435,12 @@ export class AudioMixer {
     this.onPlaybackError?.(error instanceof Error ? error : new Error(String(error)));
   }
 
-  private async prepareWindow(entry: PreviewEntry, rate: number, signal: AbortSignal) {
+  private async prepareWindow(
+    entry: PreviewEntry,
+    rate: number,
+    signal: AbortSignal,
+    startup = false
+  ) {
     const { clip } = entry;
     if (!entry.stream) {
       await this.getExportBuffers([clip.assetId], signal);
@@ -417,7 +460,7 @@ export class AudioMixer {
       );
       this.streams.add(entry.stream);
     }
-    const window = await entry.stream.next();
+    const window = await entry.stream.next(startup ? STARTUP_PREVIEW_WINDOW_SECONDS : undefined);
     entry.done = entry.stream.done;
     if (entry.done) {
       entry.stream.close();
@@ -485,7 +528,7 @@ export class AudioMixer {
     const startup = entries.filter((entry) => entry.start <= playhead + STARTUP_LOOKAHEAD * rate);
     const running = waitForAudio(this.ensureRunning(), signal);
     const [prepared] = await Promise.all([
-      Promise.all(startup.map((entry) => this.prepareWindow(entry, rate, signal))),
+      Promise.all(startup.map((entry) => this.prepareWindow(entry, rate, signal, true))),
       running
     ]);
     if (generation !== this.playGeneration) return;

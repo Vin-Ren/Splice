@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Splice · Graphics prototype</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font:
+          14px/1.4 Inter,
+          system-ui,
+          sans-serif;
+        background: #111214;
+        color: #e8e8ea;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 28px;
+      }
+      main {
+        max-width: 1120px;
+        margin: auto;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 20px;
+      }
+      p {
+        margin: 0 0 20px;
+        color: #a6a7ad;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(230px, 1fr);
+        gap: 16px;
+      }
+      .panel {
+        background: #1b1c20;
+        border: 1px solid #303137;
+        border-radius: 8px;
+        padding: 14px;
+      }
+      canvas {
+        width: 100%;
+        display: block;
+        background: #050505;
+        border-radius: 4px;
+        touch-action: none;
+      }
+      .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      button,
+      input {
+        color: inherit;
+        background: #27282d;
+        border: 1px solid #414249;
+        border-radius: 5px;
+        padding: 7px 9px;
+        font: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:hover {
+        background: #35363d;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      label {
+        display: grid;
+        gap: 5px;
+        color: #b6b7bd;
+        margin: 12px 0;
+      }
+      input {
+        width: 100%;
+      }
+      .timeline {
+        margin-top: 16px;
+      }
+      .timeline h2,
+      .panel h2 {
+        margin: 0 0 10px;
+        font-size: 13px;
+        color: #b6b7bd;
+        font-weight: 600;
+      }
+      .track {
+        display: grid;
+        grid-template-columns: 110px 1fr;
+        gap: 8px;
+        align-items: center;
+        padding: 5px 0;
+        border-top: 1px solid #303137;
+      }
+      .track-name {
+        color: #a6a7ad;
+        font-size: 12px;
+      }
+      .clip {
+        padding: 6px 9px;
+        border-radius: 4px;
+        font-size: 12px;
+        cursor: pointer;
+        user-select: none;
+      }
+      .clip.selected {
+        outline: 2px solid #f97316;
+        outline-offset: 1px;
+      }
+      .video {
+        background: #22518a;
+      }
+      .shape {
+        background: #256b54;
+      }
+      .text {
+        background: #6d3f91;
+      }
+      .note {
+        font-size: 12px;
+        color: #92939a;
+        margin-top: 12px;
+      }
+      @media (max-width: 760px) {
+        body {
+          padding: 14px;
+        }
+        .layout {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Graphics editing spike</h1>
+      <p>
+        Small Canvas prototype for timeline ordering, editing, undo, transforms, and export parity.
+      </p>
+      <div class="layout">
+        <section>
+          <div class="toolbar">
+            <button id="add-text">Add text</button><button id="add-shape">Add shape</button>
+            <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button>
+            <button id="export">Export PNG</button>
+          </div>
+          <div class="panel">
+            <canvas id="preview" width="640" height="360" aria-label="Graphics preview"></canvas>
+          </div>
+          <div class="panel timeline">
+            <h2>Timeline · back to front</h2>
+            <div class="track">
+              <span class="track-name">Video</span
+              ><span class="clip video">Fixture video · 00:00–00:05</span>
+            </div>
+            <div class="track">
+              <span class="track-name">Video 2</span><span id="shape-row"></span>
+            </div>
+            <div class="track">
+              <span class="track-name">Video 3</span><span id="text-row"></span>
+            </div>
+          </div>
+        </section>
+        <aside class="panel">
+          <h2>Selected graphic</h2>
+          <label>Text<input id="text-value" value="Hello, Splice" /></label>
+          <label>X<input id="x-value" type="number" min="0" max="640" /></label>
+          <label>Y<input id="y-value" type="number" min="0" max="360" /></label>
+          <label>Scale<input id="scale-value" type="number" min="0.2" max="4" step="0.1" /></label>
+          <label
+            >Rotation (degrees)<input id="rotation-value" type="number" min="-180" max="180"
+          /></label>
+          <div class="note">
+            Drag the selected item in the preview. Inspector edits and gestures create undo steps.
+          </div>
+        </aside>
+      </div>
+    </main>
+    <script type="module" src="/scripts/graphics-prototype.js"></script>
+  </body>
+</html>

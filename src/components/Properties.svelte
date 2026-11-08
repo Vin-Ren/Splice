@@ -29,9 +29,14 @@
   const asset = $derived(
     clip ? (assets.find((a: Asset) => a.id === clip!.sourceId) ?? null) : null
   );
-  const hasAudio = $derived(
-    asset && !clip?.audioDisabled && (asset.kind === 'audio' || getWaveform(asset.id) !== undefined)
+  const sourceHasAudio = $derived(
+    !!asset &&
+      !asset.missing &&
+      (asset.kind === 'audio' ||
+        asset.audioStatus === 'ready' ||
+        (asset.audioStatus === undefined && getWaveform(asset.id) !== undefined))
   );
+  const hasAudio = $derived(sourceHasAudio && !!clip && !clip.audioDisabled);
   const channels = [
     { key: 'leftGain', label: 'LEFT' },
     { key: 'rightGain', label: 'RIGHT' }
@@ -384,7 +389,7 @@
             class:active={ui.transformAspectLocked}
             aria-label="Toggle linked media scale"
             aria-pressed={ui.transformAspectLocked}
-            title="Keep scale proportions linked"
+            data-tip="Keep scale proportions linked"
             onclick={() => (ui.transformAspectLocked = !ui.transformAspectLocked)}
             >{ui.transformAspectLocked ? 'Linked' : 'Free'}</button
           >
@@ -468,51 +473,86 @@
           />
         </div>
       </div>
-      <div class="prop-row">
-        <span class="prop-label">PITCH</span>
-        <div class="prop-control">
-          <span class="prop-edit-wrap">
-            <input
-              class="prop-edit mono"
-              type="number"
-              min="-12"
-              max="12"
-              step="1"
-              aria-label="Pitch in semitones"
-              disabled={clip.audioDisabled}
-              value={clip.pitchSemitones ?? 0}
-              onchange={onPitchCommit}
-              data-tip="Pitch in semitones — 0 keeps the original voice; positive values add a chipmunk effect"
-            />
-            <span class="prop-unit mono">st</span>
-          </span>
+    {/if}
+    <div class="prop-row">
+      <span class="prop-label">PITCH</span>
+      <div class="prop-control">
+        <span class="prop-edit-wrap">
           <input
-            class="slider"
-            type="range"
+            class="prop-edit mono"
+            type="number"
             min="-12"
             max="12"
             step="1"
-            aria-label="Pitch shift"
-            disabled={clip.audioDisabled}
+            aria-label="Pitch in semitones"
+            disabled={!hasAudio}
             value={clip.pitchSemitones ?? 0}
-            onpointerdown={() => dispatch({ type: 'BEGIN' })}
-            onkeydown={beginAdjustmentKey}
-            oninput={onPitchInput}
+            onchange={onPitchCommit}
+            data-tip="Pitch in semitones — 0 keeps the original voice; positive values add a chipmunk effect"
           />
-          <button
-            class="btn btn--icon"
-            aria-label="Reset pitch to natural"
-            disabled={clip.audioDisabled}
-            data-tip="Natural pitch (0 semitones)"
-            onclick={() => {
-              dispatch({ type: 'BEGIN' });
-              dispatch({ type: 'PITCH', v: 0 });
-            }}><RotateCcw size={14} aria-hidden="true" /></button
-          >
-        </div>
+          <span class="prop-unit mono">st</span>
+        </span>
+        <input
+          class="slider"
+          type="range"
+          min="-12"
+          max="12"
+          step="1"
+          aria-label="Pitch shift"
+          disabled={!hasAudio}
+          value={clip.pitchSemitones ?? 0}
+          onpointerdown={() => dispatch({ type: 'BEGIN' })}
+          onkeydown={beginAdjustmentKey}
+          oninput={onPitchInput}
+        />
+        <button
+          class="btn btn--icon"
+          aria-label="Reset pitch to natural"
+          disabled={!hasAudio}
+          data-tip="Natural pitch (0 semitones)"
+          onclick={() => {
+            dispatch({ type: 'BEGIN' });
+            dispatch({ type: 'PITCH', v: 0 });
+          }}><RotateCcw size={14} aria-hidden="true" /></button
+        >
       </div>
+    </div>
+    <div class="prop-row prop-vol">
+      <span class="prop-label">GAIN</span>
+      <div class="prop-control">
+        <span class="prop-edit-wrap">
+          <input
+            class="prop-edit mono"
+            type="number"
+            min="0"
+            max="200"
+            step="1"
+            aria-label="Clip gain"
+            disabled={!hasAudio}
+            value={Math.round(clip.gain * 100)}
+            onchange={onGainCommit}
+            data-tip="Volume — type or use the slider"
+          />
+          <span class="prop-unit mono">%</span>
+        </span>
+        <input
+          class="slider"
+          type="range"
+          min="0"
+          max="2"
+          step="0.01"
+          aria-label="Clip gain slider"
+          disabled={!hasAudio}
+          value={clip.gain}
+          onpointerdown={() => dispatch({ type: 'BEGIN' })}
+          onkeydown={beginAdjustmentKey}
+          oninput={onGainInput}
+        />
+      </div>
+    </div>
+    {#each channels as channel}
       <div class="prop-row prop-vol">
-        <span class="prop-label">GAIN</span>
+        <span class="prop-label">{channel.label}</span>
         <div class="prop-control">
           <span class="prop-edit-wrap">
             <input
@@ -521,11 +561,10 @@
               min="0"
               max="200"
               step="1"
-              aria-label="Clip gain"
-              disabled={clip.audioDisabled}
-              value={Math.round(clip.gain * 100)}
-              onchange={onGainCommit}
-              data-tip="Volume — type or use the slider"
+              aria-label={`${channel.label === 'LEFT' ? 'Left' : 'Right'} channel gain`}
+              disabled={!hasAudio}
+              value={Math.round((clip[channel.key] ?? 1) * 100)}
+              onchange={(e) => onChannelInput(e, channel.key, true)}
             />
             <span class="prop-unit mono">%</span>
           </span>
@@ -535,51 +574,16 @@
             min="0"
             max="2"
             step="0.01"
-            aria-label="Clip gain slider"
-            disabled={clip.audioDisabled}
-            value={clip.gain}
+            aria-label={`${channel.label === 'LEFT' ? 'Left' : 'Right'} channel gain slider`}
+            disabled={!hasAudio}
+            value={clip[channel.key] ?? 1}
             onpointerdown={() => dispatch({ type: 'BEGIN' })}
             onkeydown={beginAdjustmentKey}
-            oninput={onGainInput}
+            oninput={(e) => onChannelInput(e, channel.key)}
           />
         </div>
       </div>
-    {/if}
-
-    {#if hasAudio}
-      {#each channels as channel}
-        <div class="prop-row prop-vol">
-          <span class="prop-label">{channel.label}</span>
-          <div class="prop-control">
-            <span class="prop-edit-wrap">
-              <input
-                class="prop-edit mono"
-                type="number"
-                min="0"
-                max="200"
-                step="1"
-                aria-label={`${channel.label === 'LEFT' ? 'Left' : 'Right'} channel gain`}
-                value={Math.round((clip[channel.key] ?? 1) * 100)}
-                onchange={(e) => onChannelInput(e, channel.key, true)}
-              />
-              <span class="prop-unit mono">%</span>
-            </span>
-            <input
-              class="slider"
-              type="range"
-              min="0"
-              max="2"
-              step="0.01"
-              aria-label={`${channel.label === 'LEFT' ? 'Left' : 'Right'} channel gain slider`}
-              value={clip[channel.key] ?? 1}
-              onpointerdown={() => dispatch({ type: 'BEGIN' })}
-              onkeydown={beginAdjustmentKey}
-              oninput={(e) => onChannelInput(e, channel.key)}
-            />
-          </div>
-        </div>
-      {/each}
-    {/if}
+    {/each}
     {#if asset.kind === 'video'}
       <div class="prop-row">
         <span class="prop-label">AUDIO</span>

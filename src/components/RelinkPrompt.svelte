@@ -1,12 +1,19 @@
 <script lang="ts">
+  import { pickMediaFiles, recoverMediaFile } from '../engine/mediaHandles.js';
   import { ui } from '../state/ui.svelte.js';
-  import { assets } from '../state/document.svelte.js';
+  import { assets, project } from '../state/document.svelte.js';
   import { formatTC } from '../utils/helpers.js';
   import type { Asset } from '../utils/helpers.js';
   import { X, CircleCheck } from '@lucide/svelte';
 
   // Re-importing relinks offline assets by filename — same handler the asset bin uses.
-  let { onImport }: { onImport: (files: File[]) => void } = $props();
+  let {
+    onImport,
+    onRestore
+  }: {
+    onImport: (files: File[]) => void;
+    onRestore: (assetId: string, file: File) => void;
+  } = $props();
 
   let fileInput = $state<HTMLInputElement>();
 
@@ -18,8 +25,24 @@
     return a.kind === 'audio' ? 'AUD' : a.kind === 'image' ? 'IMG' : 'VID';
   }
 
-  function pickFiles() {
-    fileInput?.click();
+  async function pickFiles() {
+    const offline = [...missing];
+    const recovered = await Promise.all(
+      offline.map(
+        async (asset) => [asset.id, await recoverMediaFile(project.id, asset.id, true)] as const
+      )
+    );
+    const restoredIds = new Set<string>();
+    for (const [assetId, file] of recovered) {
+      if (file) {
+        restoredIds.add(assetId);
+        onRestore(assetId, file);
+      }
+    }
+    if (restoredIds.size === offline.length) return;
+
+    const files = await pickMediaFiles(() => fileInput?.click());
+    if (files.length) onImport(files);
   }
 
   function onFiles(e: Event) {
@@ -54,9 +77,8 @@
       <div class="export-body">
         {#if missing.length}
           <div class="np-note mono">
-            This project was reopened, but its media isn't stored in the browser — only the edit.
-            Re-import the {missing.length} file{missing.length === 1 ? '' : 's'} below to bring {missing.length ===
-            1
+            Some original media files could not be reopened automatically. Re-import the {missing.length}
+            file{missing.length === 1 ? '' : 's'} below to bring {missing.length === 1
               ? 'its'
               : 'their'} clips back online.
           </div>

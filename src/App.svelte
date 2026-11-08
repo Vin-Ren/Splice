@@ -28,7 +28,8 @@
     addAssets,
     addAssetToTimeline,
     addAssetToNewTrack,
-    projectLoad
+    projectLoad,
+    project
   } from './state/document.svelte.js';
   import {
     ui,
@@ -41,6 +42,7 @@
   } from './state/ui.svelte.js';
   import { APP_VERSION, LAST_VERSION_KEY, isNewerVersion } from './version.js';
   import { uid, detectKind } from './utils/helpers.js';
+  import { canSplit } from './utils/editing.js';
   import type { Asset } from './utils/helpers.js';
   import { setWorker, engineSend } from './engine/bridge.js';
   import { AudioMixer, type AudioClipDesc } from './engine/AudioMixer.js';
@@ -56,6 +58,7 @@
 
   import { createExportController } from './editor/exportController.svelte.js';
   import { installEditorKeyboard } from './editor/keyboard.js';
+  import { rememberMediaHandle, recoverMediaFile } from './engine/mediaHandles.js';
   import { isClipMissing } from './editor/media.js';
 
   // AudioMixer lives on the main thread (AudioContext not universally available in workers)
@@ -410,22 +413,40 @@
     }
   }
 
-  // ── Relink prompt ──
-  // When a stored project becomes active (initial load, project switch, or .splice
-  // import) its media comes back as offline stubs — only the manifest is persisted.
-  // Prompt the user to re-import those files. Runs once on setup (initial load) and
-  // again on each project (re)load; the asset check is untracked so mid-session
-  // availability changes don't re-trigger it.
+  // Try stored references before showing the existing manual relink prompt.
   $effect(() => {
-    // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- read registers the dep
+    // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- registers reloads
     projectLoad.epoch;
+    const projectId = project.id;
+    let canceled = false;
     untrack(() => {
       ui.loopMarkerIds = null;
       ui.pendingLoopEndpoint = null;
       ui.markerNavigationAnchorId = null;
       ui.exportRangeOnly = false;
-      if (assets.some((a: Asset) => a.missing && !a.unsupported)) ui.relinkPromptOpen = true;
+      ui.relinkPromptOpen = false;
+      const offline = assets.filter((a: Asset) => a.missing);
+      void (async () => {
+        await Promise.all(
+          offline.map(async (asset) => {
+            const file = await recoverMediaFile(projectId, asset.id);
+            if (canceled || !file || !assets.includes(asset) || !asset.missing) return;
+            const duration = asset.duration;
+            asset.loading = true;
+            asset.missing = false;
+            await loadMediaIntoAsset(asset.id, file, asset.kind, false);
+            if (!canceled && asset.kind === 'image' && fileStore.get(asset.id) === file) {
+              const restored = assets.find((a) => a.id === asset.id);
+              if (restored) restored.duration = duration;
+            }
+          })
+        );
+        if (!canceled) ui.relinkPromptOpen = assets.some((a: Asset) => a.missing && !a.unsupported);
+      })();
     });
+    return () => {
+      canceled = true;
+    };
   });
 
   function buildAudioClips(): AudioClipDesc[] {
@@ -467,7 +488,8 @@
   async function loadMediaIntoAsset(
     assetId: string,
     file: File,
-    kind: ReturnType<typeof detectKind>
+    kind: ReturnType<typeof detectKind>,
+    remember = true
   ): Promise<void> {
     const requestId = ++nextMediaLoad;
     mediaLoadVersions.set(assetId, requestId);
@@ -491,6 +513,7 @@
 
     // Keep the raw File on the main thread so the Exporter can re-decode it.
     fileStore.set(assetId, file);
+    if (remember) void rememberMediaHandle(project.id, assetId, file);
 
     if (isImage) {
       // Bypass worker and audio decode — get dimensions from the bitmap directly.
@@ -675,6 +698,14 @@
     closeExport
   } = createExportController(() => mixer);
 
+  function beginExport() {
+    if (ui.playing) {
+      ui.playing = false;
+      mixer?.pause();
+    }
+    startExport();
+  }
+
   function _handleNewProject() {
     ui.newProjectOpen = true;
   }
@@ -852,6 +883,10 @@
     <div class="mobile-clip-bar" role="toolbar" aria-label="Clip actions">
       <button
         class="mcb-btn mcb-btn--primary"
+        aria-label="Split selected clip at playhead"
+        disabled={!doc.clips.some(
+          (clip) => clip.id === doc.selectedClipId && canSplit(clip, ui.playhead)
+        )}
         onclick={() => {
           if (doc.selectedClipId)
             dispatch({ type: 'SPLIT', clipId: doc.selectedClipId, t: ui.playhead });
@@ -870,7 +905,8 @@
         class="mcb-btn mcb-btn--danger"
         aria-label="Delete selected clips and close gaps"
         data-tip="Delete selection and close gaps. To keep the space, long-press a clip and choose Delete · keep space."
-        onclick={(e) => dispatch({ type: 'DELETE', leaveGap: e.altKey || e.shiftKey })}>Del</button
+        onclick={(e) => dispatch({ type: 'DELETE', leaveGap: e.altKey || e.shiftKey })}
+        >Delete</button
       >
       <button
         class="mcb-btn"
@@ -899,7 +935,7 @@
   <ConfirmDialog />
   <MarkerDialog />
   <ExportDialog
-    onStart={startExport}
+    onStart={beginExport}
     onCancel={cancelExport}
     onClose={closeExport}
     onRefine={refineExportEstimate}
@@ -913,6 +949,6 @@
   <ProjectManager />
   <ReportIssue />
   <NewProjectDialog onCreated={afterNewProject} />
-  <RelinkPrompt onImport={handleImport} />
+  <RelinkPrompt onImport={handleImport} onRestore={rebindFile} />
   <ChangelogDialog />
 </div>
