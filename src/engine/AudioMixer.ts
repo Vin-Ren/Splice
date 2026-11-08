@@ -4,12 +4,29 @@ import { decodeSourceAudio } from './audioDecode.js';
 import { audioAbortError, waitForAudio } from './audioAsync.js';
 import { PreviewAudioStream } from './audioPreview.js';
 import { audibleClips } from './audioTimeline.js';
-import type { AudioMeterLevels } from './mediaStore.js';
+import { fileStore, type AudioMeterLevels } from './mediaStore.js';
 
 // Only near-term audio blocks Play; later clips prepare while playback runs.
 const STARTUP_LOOKAHEAD = 0.5;
 const PLAYBACK_LOOKAHEAD = 6;
 const SCHEDULER_INTERVAL_MS = 100;
+const MIB = 1024 * 1024;
+
+function sourceAudioCacheBudget(): number {
+  const memory =
+    typeof navigator === 'undefined'
+      ? undefined
+      : (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  const budgetMiB = Math.max(32, Math.min(256, (memory ?? 4) * 32));
+  return budgetMiB * MIB;
+}
+
+function sourceAudioDecodeLimit(): number {
+  if (typeof navigator === 'undefined') return 2;
+  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
+  const cores = navigator.hardwareConcurrency ?? 8;
+  return memory <= 4 || cores <= 4 ? 1 : 2;
+}
 
 export interface AudioClipDesc {
   clipId: string;
@@ -44,8 +61,17 @@ export class AudioMixer {
   private meterBufR: Float32Array<ArrayBuffer>;
   /** Decoded AudioBuffers keyed by assetId */
   private buffers = new Map<string, AudioBuffer>();
+  /** LRU order and byte count for decoded source PCM. */
+  private bufferLru = new Map<string, number>();
+  private cachedBufferBytes = 0;
+  private readonly bufferCacheBudget = sourceAudioCacheBudget();
+  /** Successful decode state survives PCM eviction so the bin status stays accurate. */
+  private readyAssets = new Set<string>();
   private pendingDecodes = new Map<string, Promise<AudioBuffer | null>>();
   private decodeControllers = new Map<string, AbortController>();
+  private activeSourceDecodes = 0;
+  private sourceDecodeWaiters: Array<() => void> = [];
+  private readonly sourceDecodeLimit = sourceAudioDecodeLimit();
   private silentAssets = new Set<string>();
   private decodeErrors = new Map<string, Error>();
   private playGeneration = 0;
@@ -113,29 +139,42 @@ export class AudioMixer {
     this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.015);
   }
 
-  /**
-   * Decode a File/Blob (or raw bytes) and store it keyed by assetId.
-   * Call once per imported file, on the main thread.
-   */
+  /** Decode source audio on import or on demand and cache it by assetId. */
   loadBuffer(
     assetId: string,
     buffer: ArrayBuffer | Blob,
-    name = assetId
+    name = assetId,
+    signal?: AbortSignal
   ): Promise<AudioBuffer | null> {
     if (this.destroyed) return Promise.resolve(null);
-    this.releaseBuffers([assetId]);
+    if (signal?.aborted) return Promise.resolve(null);
+    const cached = this.buffers.get(assetId);
+    if (cached) {
+      this.touchBuffer(assetId);
+      return Promise.resolve(cached);
+    }
+    const pending = this.pendingDecodes.get(assetId);
+    if (pending) return pending;
     const controller = new AbortController();
     this.decodeControllers.set(assetId, controller);
     const promise = Promise.resolve().then(async () => {
       try {
-        const decoded = await waitForAudio(
-          decodeSourceAudio(this.ctx, buffer, controller.signal),
-          controller.signal
-        );
-        if (this.pendingDecodes.get(assetId) !== promise) return null;
-        if (decoded) this.buffers.set(assetId, decoded);
-        else this.silentAssets.add(assetId);
-        return decoded;
+        // Bound simultaneous full-file decodes during multi-file imports. Low-memory
+        // devices run one decode at a time; larger devices may decode two concurrently.
+        const release = await this.acquireSourceDecodeSlot();
+        try {
+          if (controller.signal.aborted) return null;
+          const decoded = await decodeSourceAudio(this.ctx, buffer, controller.signal);
+          if (controller.signal.aborted || this.pendingDecodes.get(assetId) !== promise)
+            return null;
+          if (decoded) {
+            this.readyAssets.add(assetId);
+            this.cacheBuffer(assetId, decoded);
+          } else this.silentAssets.add(assetId);
+          return decoded;
+        } finally {
+          release();
+        }
       } catch (error) {
         if (!controller.signal.aborted && this.pendingDecodes.get(assetId) === promise) {
           this.decodeErrors.set(
@@ -148,7 +187,10 @@ export class AudioMixer {
       }
     });
     this.pendingDecodes.set(assetId, promise);
+    const abortFromCaller = () => controller.abort();
+    signal?.addEventListener('abort', abortFromCaller, { once: true });
     const cleanup = () => {
+      signal?.removeEventListener('abort', abortFromCaller);
       if (this.pendingDecodes.get(assetId) === promise) {
         this.pendingDecodes.delete(assetId);
         this.decodeControllers.delete(assetId);
@@ -158,43 +200,116 @@ export class AudioMixer {
     return promise;
   }
 
-  /** Wait for imports before export takes its audio snapshot. */
+  /** Resolve the current source PCM for export, decoding evicted buffers on demand. */
   async getExportBuffers(
     assetIds: Iterable<string>,
     signal?: AbortSignal
   ): Promise<Map<string, AudioBuffer>> {
     if (signal?.aborted) throw audioAbortError();
     const ids = [...new Set(assetIds)];
-    await Promise.all(
-      ids.map(async (id) => {
-        // A relink can replace a pending import while we're waiting for it.
-        while (this.pendingDecodes.has(id)) {
-          await waitForAudio(this.pendingDecodes.get(id)!, signal);
-        }
-      })
-    );
     const buffers = new Map<string, AudioBuffer>();
-    if (signal?.aborted) throw audioAbortError();
     for (const id of ids) {
+      if (signal?.aborted) throw audioAbortError();
+      // A relink can replace a pending import while we're waiting for it.
+      while (this.pendingDecodes.has(id)) {
+        await waitForAudio(this.pendingDecodes.get(id)!, signal);
+      }
       const error = this.decodeErrors.get(id);
       if (error) throw error;
-      const buffer = this.buffers.get(id);
+      let buffer = this.buffers.get(id);
+      if (buffer) this.touchBuffer(id);
+      else if (!this.silentAssets.has(id)) {
+        // PCM may have been evicted after waveform generation. Re-decode from the
+        // retained File only when playback or export actually needs this source.
+        const file = fileStore.get(id);
+        if (file)
+          buffer =
+            (await waitForAudio(this.loadBuffer(id, file, file.name, signal), signal)) ?? undefined;
+      }
+      if (signal?.aborted) throw audioAbortError();
       if (buffer) buffers.set(id, buffer);
       else if (!this.silentAssets.has(id))
         throw new Error('Source audio is unavailable. Re-import the media before exporting.');
     }
+    this.pruneBuffers();
     return buffers;
+  }
+
+  /** Retained decoded source cache, excluding native Web Audio/codec allocations. */
+  get retainedBytes(): number {
+    return this.cachedBufferBytes;
   }
 
   /** Decoded AudioBuffer for an asset, if its audio was decoded (used by the Exporter). */
   getBuffer(assetId: string): AudioBuffer | null {
-    return this.buffers.get(assetId) ?? null;
+    const buffer = this.buffers.get(assetId) ?? null;
+    if (buffer) this.touchBuffer(assetId);
+    return buffer;
   }
 
   getAudioStatus(assetId: string): 'loading' | 'ready' | 'silent' | 'error' {
     if (this.pendingDecodes.has(assetId)) return 'loading';
     if (this.decodeErrors.has(assetId)) return 'error';
-    return this.buffers.has(assetId) ? 'ready' : 'silent';
+    return this.readyAssets.has(assetId) ? 'ready' : 'silent';
+  }
+
+  /** Evict source PCM while preserving decode status; active Web Audio nodes keep their refs. */
+  releaseCachedBuffer(assetId: string) {
+    if (this.pendingDecodes.has(assetId)) return;
+    this.dropCachedBuffer(assetId);
+  }
+
+  private touchBuffer(assetId: string) {
+    const bytes = this.bufferLru.get(assetId);
+    if (bytes === undefined) return;
+    this.bufferLru.delete(assetId);
+    this.bufferLru.set(assetId, bytes);
+  }
+
+  private acquireSourceDecodeSlot(): Promise<() => void> {
+    if (this.activeSourceDecodes < this.sourceDecodeLimit) {
+      this.activeSourceDecodes++;
+      return Promise.resolve(() => this.releaseSourceDecodeSlot());
+    }
+    return new Promise((resolve) =>
+      this.sourceDecodeWaiters.push(() => resolve(() => this.releaseSourceDecodeSlot()))
+    );
+  }
+
+  private releaseSourceDecodeSlot() {
+    const next = this.sourceDecodeWaiters.shift();
+    if (next) next();
+    else this.activeSourceDecodes--;
+  }
+
+  private cacheBuffer(assetId: string, buffer: AudioBuffer) {
+    this.dropCachedBuffer(assetId);
+    const bytes = buffer.length * buffer.numberOfChannels * 4;
+    this.buffers.set(assetId, buffer);
+    this.bufferLru.set(assetId, bytes);
+    this.cachedBufferBytes += bytes;
+    this.pruneBuffers();
+  }
+
+  private dropCachedBuffer(assetId: string) {
+    const buffer = this.buffers.get(assetId);
+    if (!buffer) return;
+    releaseAudioRegions(buffer);
+    this.buffers.delete(assetId);
+    this.cachedBufferBytes -= this.bufferLru.get(assetId) ?? 0;
+    this.bufferLru.delete(assetId);
+  }
+
+  private pruneBuffers() {
+    if (this.cachedBufferBytes <= this.bufferCacheBudget) return;
+    for (const assetId of this.bufferLru.keys()) {
+      if (this.cachedBufferBytes <= this.bufferCacheBudget) break;
+      // Keep the most recently accessed source warm even if it alone exceeds the
+      // cache budget. Active streams and scheduled AudioBufferSourceNodes also own
+      // their buffers independently of this cache map.
+      if (this.bufferLru.size <= 1) break;
+      this.dropCachedBuffer(assetId);
+    }
   }
 
   /** Drop decoded audio for the given assets (or all) so buffers don't accumulate
@@ -204,22 +319,24 @@ export class AudioMixer {
     if (!released || released.some((id) => this.playbackAssets.has(id))) this.pause();
     if (released) {
       for (const id of released) {
-        const buffer = this.buffers.get(id);
-        if (buffer) releaseAudioRegions(buffer);
-        this.buffers.delete(id);
+        this.dropCachedBuffer(id);
         this.pendingDecodes.delete(id);
         this.decodeControllers.get(id)?.abort();
         this.decodeControllers.delete(id);
         this.silentAssets.delete(id);
+        this.readyAssets.delete(id);
         this.decodeErrors.delete(id);
       }
     } else {
       releaseAudioRegions();
       this.buffers.clear();
+      this.bufferLru.clear();
+      this.cachedBufferBytes = 0;
       this.pendingDecodes.clear();
       for (const controller of this.decodeControllers.values()) controller.abort();
       this.decodeControllers.clear();
       this.silentAssets.clear();
+      this.readyAssets.clear();
       this.decodeErrors.clear();
     }
   }

@@ -24,7 +24,8 @@
     "test:regressions": "node scripts/check-regressions.mjs",
     "test:timeline": "node scripts/check-timeline.mjs",
     "test:visuals": "node scripts/check-visuals.mjs",
-    "test:export": "node scripts/check-export.mjs"
+    "test:export": "node scripts/check-export.mjs",
+    "test:export:pipeline": "node scripts/check-export-pipeline.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

@@ -103,8 +103,9 @@ export function rebuildAvcC(b: Uint8Array): Uint8Array {
  * the original blob unchanged. Never throws — on any error the original is returned.
  */
 export async function fixAvcMp4IfNeeded(blob: Blob): Promise<Blob> {
+  let input: Input | undefined;
   try {
-    const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+    input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
     const vt = await input.getPrimaryVideoTrack();
     if (!vt) return blob;
     const vcfg = await vt.getDecoderConfig();
@@ -155,5 +156,7 @@ export async function fixAvcMp4IfNeeded(blob: Blob): Promise<Blob> {
   } catch (e) {
     console.warn('[avcFix] repair failed — keeping original file', e);
     return blob;
+  } finally {
+    input?.dispose();
   }
 }

@@ -47,8 +47,10 @@
   import { fileStore, setMeterReader, setBufferReleaser } from './engine/mediaStore.js';
   import {
     computeWaveform,
+    getWaveform,
     generateThumbnails,
     thumbnailCount,
+    setPinnedWaveformAssets,
     releaseVisuals
   } from './engine/visuals.svelte.js';
 
@@ -61,6 +63,9 @@
   // Tracks in-flight audio decode promises for files sent via the worker path, so
   // source_error can fall back to the AudioBuffer duration for audio-only formats.
   const pendingAudioDecodes = new Map<string, Promise<AudioBuffer | null>>();
+  const waveformReadyAssets = new Set<string>();
+  const waveformComputingAssets = new Map<string, number>();
+  let waveformComputeSequence = 0;
   const mediaLoadVersions = new Map<string, number>();
   let nextMediaLoad = 0;
 
@@ -80,11 +85,15 @@
         for (const id of released) {
           pendingAudioDecodes.delete(id);
           mediaLoadVersions.delete(id);
+          waveformReadyAssets.delete(id);
+          waveformComputingAssets.delete(id);
         }
       } else {
         ui.playing = false;
         pendingAudioDecodes.clear();
         mediaLoadVersions.clear();
+        waveformReadyAssets.clear();
+        waveformComputingAssets.clear();
       }
       if (ui.exportJob?.status === 'running') cancelExport();
     });
@@ -151,7 +160,14 @@
         }
         case 'source_error': {
           const audioP = pendingAudioDecodes.get(msg.assetId);
-          const audioBuf = await (audioP ?? Promise.resolve(mixer?.getBuffer(msg.assetId) ?? null));
+          let audioBuf = await (audioP ?? Promise.resolve(mixer?.getBuffer(msg.assetId) ?? null));
+          if (!audioBuf && mixer?.getAudioStatus(msg.assetId) === 'ready') {
+            try {
+              audioBuf = (await mixer.getExportBuffers([msg.assetId])).get(msg.assetId) ?? null;
+            } catch {
+              audioBuf = null;
+            }
+          }
           if (mediaLoadVersions.get(msg.assetId) !== msg.requestId) break;
           pendingAudioDecodes.delete(msg.assetId);
           const idx = assets.findIndex((a: Asset) => a.id === msg.assetId);
@@ -161,7 +177,11 @@
           // undecodable/corrupt files. Only fall back to 'audio' when the file was actually
           // detected as audio — never silently relabel a video as audio (the old mkv bug).
           if (detectedKind === 'audio' && audioBuf && audioBuf.duration > 0) {
-            void computeWaveform(msg.assetId, audioBuf);
+            void cacheWaveform(
+              msg.assetId,
+              audioBuf,
+              () => mediaLoadVersions.get(msg.assetId) === msg.requestId
+            );
             assets.splice(idx, 1, {
               ...assets[idx],
               duration: audioBuf.duration,
@@ -303,6 +323,7 @@
       const audioClips: AudioClipDesc[] = JSON.parse(audioClipsJSON);
       // The mixer resumes its context and guards asynchronous tempo preparation
       // against a subsequent pause, seek or edit.
+      releaseUnusedAudioBuffers();
       untrack(() => mixer!.play(audioClips, ui.playhead, rate));
     } else {
       mixer.pause();
@@ -313,6 +334,70 @@
     const volume = ui.playbackVolumePercent / 100;
     mixer?.setPlaybackVolume(volume);
   });
+
+  function releaseUnusedAudioBuffers() {
+    const clips = doc.clips;
+    setPinnedWaveformAssets(clips.map((clip) => clip.sourceId));
+    const mutedTracks = new Set(doc.tracks.filter((track) => track.muted).map((track) => track.id));
+    const audible = clips.filter(
+      (clip) =>
+        !clip.audioDisabled &&
+        clip.gain > 0 &&
+        ((clip.leftGain ?? 1) > 0 || (clip.rightGain ?? 1) > 0) &&
+        !mutedTracks.has(clip.trackId)
+    );
+    const used = new Set(audible.map((clip) => clip.sourceId));
+    const playhead = untrack(() => ui.playhead);
+    const warmAssets = new Set(
+      audible
+        .filter(
+          (clip) =>
+            clip.trackStart < playhead + 6 &&
+            clip.trackStart + (clip.out - clip.in) / clip.speed > playhead
+        )
+        .map((clip) => clip.sourceId)
+    );
+    const missingBuffers: string[] = [];
+    for (const assetId of new Set(clips.filter((clip) => !clip.audioDisabled).map((c) => c.sourceId))) {
+      if (getWaveform(assetId) || mixer?.getAudioStatus(assetId) !== 'ready') continue;
+      const buffer = mixer.getBuffer(assetId);
+      const file = fileStore.get(assetId);
+      if (!file) continue;
+      if (buffer) void cacheWaveform(assetId, buffer, () => fileStore.get(assetId) === file);
+      else if (warmAssets.has(assetId)) missingBuffers.push(assetId);
+    }
+    if (missingBuffers.length && mixer) {
+      const currentMixer = mixer;
+      void currentMixer.getExportBuffers(missingBuffers).then((buffers) => {
+        for (const [assetId, buffer] of buffers) {
+          const file = fileStore.get(assetId);
+          if (file && !getWaveform(assetId))
+            void cacheWaveform(assetId, buffer, () => fileStore.get(assetId) === file);
+        }
+      }).catch(() => {});
+    }
+    for (const assetId of waveformReadyAssets)
+      if (!used.has(assetId)) mixer?.releaseCachedBuffer(assetId);
+  }
+
+  $effect(() => {
+    // Keep source PCM for assets used by the current timeline. Imports that exist only in
+    // the media bin can release PCM as soon as their reusable waveform peaks are ready.
+    releaseUnusedAudioBuffers();
+  });
+
+  async function cacheWaveform(assetId: string, buffer: AudioBuffer, isCurrent: () => boolean) {
+    const token = ++waveformComputeSequence;
+    waveformComputingAssets.set(assetId, token);
+    try {
+      await computeWaveform(assetId, buffer);
+      if (waveformComputingAssets.get(assetId) !== token || !isCurrent()) return;
+      waveformReadyAssets.add(assetId);
+      releaseUnusedAudioBuffers();
+    } finally {
+      if (waveformComputingAssets.get(assetId) === token) waveformComputingAssets.delete(assetId);
+    }
+  }
 
   // ── Relink prompt ──
   // When a stored project becomes active (initial load, project switch, or .splice
@@ -378,6 +463,8 @@
     const isCurrent = () =>
       mediaLoadVersions.get(assetId) === requestId && fileStore.get(assetId) === file;
     pendingAudioDecodes.delete(assetId);
+    waveformReadyAssets.delete(assetId);
+    waveformComputingAssets.delete(assetId);
     const existingIndex = assets.findIndex((a: Asset) => a.id === assetId);
     if (existingIndex >= 0) {
       assets[existingIndex].audioDuration = undefined;
@@ -429,7 +516,7 @@
     if (isNativeAudioOnly) {
       const audioBuf = await (mixer?.loadBuffer(assetId, file, file.name) ?? Promise.resolve(null));
       if (!isCurrent()) return;
-      if (audioBuf) void computeWaveform(assetId, audioBuf);
+      if (audioBuf) void cacheWaveform(assetId, audioBuf, isCurrent);
       const idx = assets.findIndex((a: Asset) => a.id === assetId);
       if (idx < 0) return;
       if (audioBuf && audioBuf.duration > 0) {
@@ -457,7 +544,7 @@
     // Build the waveform once the audio track (if any) decodes.
     void audioP.then((buf) => {
       if (isCurrent()) {
-        if (buf) void computeWaveform(assetId, buf);
+        if (buf) void cacheWaveform(assetId, buf, isCurrent);
         const idx = assets.findIndex((a: Asset) => a.id === assetId);
         if (idx >= 0)
           assets.splice(idx, 1, {
@@ -563,6 +650,7 @@
     buildExportClips,
     exportDuration,
     refineExportEstimate,
+    retryWebm,
     startExport,
     cancelExport,
     closeExport
@@ -796,6 +884,7 @@
     onCancel={cancelExport}
     onClose={closeExport}
     onRefine={refineExportEstimate}
+    onRetryWebm={retryWebm}
     dimensions={projectDimensions()}
     totalDuration={exportDuration()}
     clips={buildExportClips()}

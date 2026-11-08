@@ -1,11 +1,12 @@
+import { ensureAac } from './exportAac.js';
+export { ensureAac } from './exportAac.js';
 import { connectStereoLevels } from './stereoLevels.js';
 /**
- * Exporter — main-thread, mediabunny-based, single-encode.
+ * Export compatibility API, reference audio mixer, and main-thread software fallback.
  *
  * Composites the timeline onto a 2D OffscreenCanvas and encodes it once. The output
- * format is produced by a chain of `Encoder` strategies tried in order, so a failing
- * path degrades gracefully (e.g. native MP4 → software MP4 → WebM). Runs on the main
- * thread because audio mixing needs OfflineAudioContext (absent in workers).
+ * native execution is shared with the export planner; minih264 remains on the main
+ * thread and retains its encoded video intermediate while audio is mixed by window.
  */
 import {
   Input,
@@ -16,21 +17,19 @@ import {
   EncodedPacketSink,
   Output,
   Mp4OutputFormat,
-  WebMOutputFormat,
   BufferTarget,
-  CanvasSource,
   AudioBufferSource,
   EncodedVideoPacketSource,
-  getFirstEncodableVideoCodec,
-  canEncodeVideo,
-  type VideoCodec,
+  EncodedAudioPacketSource,
   type VideoSample
 } from 'mediabunny';
 import { createRawH264Encoder } from './h264wasm.js';
-import { fixAvcMp4IfNeeded } from './avcFix.js';
 import { prepareAudioRegion } from './audioRegions.js';
+import { exportAudioWindows } from './exportAudio.js';
 import { audibleClips } from './audioTimeline.js';
-import { waitForAudio } from './audioAsync.js';
+import type { ExportPlan } from './exportPlan.js';
+import type { ExportDestination } from './exportDestinations.js';
+import { codecFailure, checkExport, ExportError } from './exportErrors.js';
 
 import {
   loadSourceRates,
@@ -72,9 +71,14 @@ export interface ExportOptions {
   onProgress: (pct: number, etaSec: number | null) => void;
   shouldCancel: () => boolean;
   signal?: AbortSignal;
-  /** Force software openh264 even when native AVC is available (escape hatch for
+  /** Force software minih264 even when native AVC is available (escape hatch for
       browsers whose native H.264 output is malformed). */
   forceSoftwareH264?: boolean;
+  destination?: ExportDestination;
+  copyAudioPlan?: ExportPlan;
+  /** Bounded source-timeline audio stream used by the software mux path. */
+  audioWindows?: AsyncGenerator<AudioBuffer>;
+  failures?: string[];
 }
 
 export class ExportCanceled extends Error {
@@ -85,65 +89,10 @@ export class ExportCanceled extends Error {
 }
 
 // ── Encoding parameters ─────────────────────────────────────────────────────────
-// openh264 (CPU) speed preset by quality: faster presets for lower quality trade visual
+// minih264 (CPU) speed preset by quality: faster presets for lower quality trade visual
 // fidelity for a shorter encode — the software MP4 path's main speed lever (0…10).
 function softwareH264Speed(quality: Quality): number {
   return quality === 'high' ? 4 : quality === 'low' ? 9 : 6;
-}
-
-// AAC isn't reliably encodable on every browser: some Chrome builds report native AAC
-// as supported but throw on encode. Register the WASM AAC encoder (which takes
-// PRECEDENCE over native) lazily — `force` always installs it (used by the all-software
-// fallback so it can't inherit a flaky native AAC), otherwise only when native is absent.
-let softwareAacReady: Promise<void> | null = null;
-function registerSoftwareAac(): Promise<void> {
-  return (softwareAacReady ??= (async () => {
-    try {
-      (await import('@mediabunny/aac-encoder')).registerAacEncoder();
-    } catch (e) {
-      console.warn('[Exporter] AAC encoder registration failed', e);
-    }
-  })());
-}
-// A REAL encode probe. canEncodeAudio — even WITH a bitrate — reports configs as supported
-// that then throw on the FIRST sample (e.g. Chrome accepting native mp4a.40.2 @ 256 kbps in
-// the abstract but rejecting it at encode time). Pushing one tiny buffer through the actual
-// encoder is the only reliable test. It costs ~1 ms, so we run it UP FRONT (before the
-// multi-second frame render) and never discover a dead audio path only AFTER encoding every
-// frame, as a bare canEncodeAudio probe did.
-async function aacEncodes(bitrate: number): Promise<boolean> {
-  try {
-    const output = new Output({
-      format: new Mp4OutputFormat({ fastStart: 'in-memory' }),
-      target: new BufferTarget()
-    });
-    const audio = new AudioBufferSource({ codec: 'aac', bitrate });
-    output.addAudioTrack(audio);
-    await output.start();
-    await audio.add(new AudioBuffer({ numberOfChannels: 2, length: 4800, sampleRate: 48000 }));
-    audio.close();
-    await output.finalize();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Ensure an AAC encoder that ACTUALLY works is registered, throwing if none can be. Callers
- * MUST invoke this BEFORE their frame loop so a dead audio path fails fast — the encoder
- * chain then falls back to WebM/Opus immediately instead of after a wasted full render.
- * `force` installs the WASM encoder unconditionally (the all-software fallback, which must
- * not inherit a flaky native AAC); otherwise probe native first and only register the WASM
- * encoder (which takes precedence) when native genuinely can't encode the config.
- */
-async function ensureAac(force: boolean, bitrate = 256_000): Promise<void> {
-  if (!force && (await aacEncodes(bitrate))) return; // native really works
-  await registerSoftwareAac(); // install WASM AAC (takes precedence)
-  if (!(await aacEncodes(bitrate)))
-    throw new Error(
-      'no working AAC audio encoder (native rejected the config and the software AAC encoder could not be loaded)'
-    );
 }
 
 // ── Shared compositing / audio / progress ───────────────────────────────────────
@@ -151,6 +100,7 @@ async function ensureAac(force: boolean, bitrate = 256_000): Promise<void> {
 interface VideoSources {
   sinks: Map<string, VideoSampleSink>;
   bitmaps: Map<string, ImageBitmap>;
+  inputs: Input[];
 }
 
 /** Prepared, format-independent inputs shared by every encoder strategy. */
@@ -158,9 +108,11 @@ interface EncodeContext {
   opts: ExportOptions; // width/height already rounded to even
   videoClips: ExportClip[];
   src: VideoSources;
-  audioBuf: AudioBuffer | null;
+  hasAudio: boolean;
+  audioWindows?: AsyncGenerator<AudioBuffer>;
   videoBitrate: number;
   audioBitrate: number;
+  timing: ReturnType<typeof createTimings>;
 }
 
 /** object-fit: contain rect (letterbox), shared by preview and export. */
@@ -177,23 +129,27 @@ async function prepareVideoSources(
 ): Promise<VideoSources> {
   const sinks = new Map<string, VideoSampleSink>();
   const bitmaps = new Map<string, ImageBitmap>();
-  for (const assetId of new Set(videoClips.map((c) => c.assetId))) {
-    const file = files.get(assetId);
-    if (!file) {
-      console.warn(`[Exporter] no file for asset ${assetId} — skipping`);
-      continue;
+  const inputs: Input[] = [];
+  try {
+    for (const assetId of new Set(videoClips.map((c) => c.assetId))) {
+      const file = files.get(assetId);
+      if (!file) {
+        console.warn(`[Exporter] no file for asset ${assetId} — skipping`);
+        continue;
+      }
+      if (videoClips.find((c) => c.assetId === assetId)?.kind !== 'image') {
+        const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+        inputs.push(input);
+        const vt = await input.getPrimaryVideoTrack();
+        if (vt && (await vt.canDecode())) sinks.set(assetId, new VideoSampleSink(vt));
+      }
     }
-    if (videoClips.find((c) => c.assetId === assetId)?.kind === 'image') {
-      bitmaps.set(assetId, await createImageBitmap(file));
-    } else {
-      const vt = await new Input({
-        source: new BlobSource(file),
-        formats: ALL_FORMATS
-      }).getPrimaryVideoTrack();
-      if (vt && (await vt.canDecode())) sinks.set(assetId, new VideoSampleSink(vt));
-    }
+    return { sinks, bitmaps, inputs };
+  } catch (error) {
+    for (const input of inputs) input.dispose();
+    for (const bitmap of bitmaps.values()) bitmap.close();
+    throw error;
   }
-  return { sinks, bitmaps };
 }
 
 /**
@@ -206,7 +162,7 @@ interface ClipPlan {
   clip: ExportClip;
   startFrame: number;
   endFrame: number; // exclusive
-  times: number[]; // source timestamps, one per active output frame
+  times: Iterable<number>; // source timestamps, one per active output frame
   gen: AsyncGenerator<VideoSample | null, void, unknown> | null;
 }
 
@@ -225,10 +181,12 @@ export function planVideoClips(
       totalFrames,
       Math.max(startFrame, Math.ceil((clip.trackStart + dur) / frameDur - EPS))
     );
-    const times: number[] = [];
-    for (let f = startFrame; f < endFrame; f++) {
-      times.push(Math.max(0, clip.in + (f * frameDur - clip.trackStart) * clip.speed));
-    }
+    const times = {
+      *[Symbol.iterator]() {
+        for (let f = startFrame; f < endFrame; f++)
+          yield Math.max(0, clip.in + (f * frameDur - clip.trackStart) * clip.speed);
+      }
+    };
     return { clip, startFrame, endFrame, times, gen: null };
   });
 }
@@ -254,37 +212,53 @@ function createCompositor(ctxData: EncodeContext, frameDur: number, totalFrames:
         .sort((a, b) => b.clip.trackIndex - a.clip.trackIndex); // back-to-front
 
       const draws: { sample?: VideoSample; bitmap?: ImageBitmap }[] = [];
-      for (const p of active) {
-        if (p.clip.kind === 'image') {
-          draws.push({ bitmap: ctxData.src.bitmaps.get(p.clip.assetId) });
-        } else {
-          const sink = ctxData.src.sinks.get(p.clip.assetId);
-          if (!sink) continue;
-          p.gen ??= sink.samplesAtTimestamps(p.times);
-          let res: IteratorResult<VideoSample | null, void>;
-          try {
-            res = await p.gen.next();
-          } catch (err) {
-            console.error(
-              `[Exporter] decode failed · clip ${p.clip.clipId} (asset ${p.clip.assetId}) frame ${f}`,
-              err
-            );
-            throw err;
+      try {
+        for (const p of active) {
+          if (p.clip.kind === 'image') {
+            let bitmap = ctxData.src.bitmaps.get(p.clip.assetId);
+            if (!bitmap) {
+              bitmap = await createImageBitmap(ctxData.opts.files.get(p.clip.assetId)!);
+              ctxData.src.bitmaps.set(p.clip.assetId, bitmap);
+            }
+            draws.push({ bitmap });
+          } else {
+            const sink = ctxData.src.sinks.get(p.clip.assetId);
+            if (!sink) continue;
+            p.gen ??= sink.samplesAtTimestamps(p.times);
+            let res: IteratorResult<VideoSample | null, void>;
+            try {
+              res = await p.gen.next();
+            } catch (err) {
+              console.error(
+                `[Exporter] decode failed · clip ${p.clip.clipId} (asset ${p.clip.assetId}) frame ${f}`,
+                err
+              );
+              throw err;
+            }
+            if (res.value) draws.push({ sample: res.value });
           }
-          if (res.value) draws.push({ sample: res.value });
         }
-      }
 
-      c2d.fillStyle = '#000';
-      c2d.fillRect(0, 0, w, h);
-      for (const d of draws) {
-        if (d.bitmap) {
-          const r = containRect(d.bitmap.width, d.bitmap.height, w, h);
-          c2d.drawImage(d.bitmap, r.x, r.y, r.w, r.h);
-        } else if (d.sample) {
-          const r = containRect(d.sample.displayWidth, d.sample.displayHeight, w, h);
-          d.sample.draw(c2d, r.x, r.y, r.w, r.h);
-          d.sample.close();
+        c2d.fillStyle = '#000';
+        c2d.fillRect(0, 0, w, h);
+        for (const d of draws) {
+          if (d.bitmap) {
+            const r = containRect(d.bitmap.width, d.bitmap.height, w, h);
+            c2d.drawImage(d.bitmap, r.x, r.y, r.w, r.h);
+          } else if (d.sample) {
+            const r = containRect(d.sample.displayWidth, d.sample.displayHeight, w, h);
+            d.sample.draw(c2d, r.x, r.y, r.w, r.h);
+          }
+        }
+      } finally {
+        for (const draw of draws) draw.sample?.close();
+        for (const [id, bitmap] of ctxData.src.bitmaps) {
+          if (
+            !plans.some((p) => p.clip.assetId === id && f + 1 >= p.startFrame && f + 1 < p.endFrame)
+          ) {
+            bitmap.close();
+            ctxData.src.bitmaps.delete(id);
+          }
         }
       }
     },
@@ -346,8 +320,8 @@ export async function mixAudio(
       if (elapsed >= region.duration) continue;
       node.start(Math.max(0, c.trackStart), region.offset + elapsed, region.duration - elapsed);
     }
-    const result = await waitForAudio(octx.startRendering(), signal);
-    if (shouldCancel()) throw new ExportCanceled();
+    const result = await octx.startRendering();
+    if (shouldCancel() || signal?.aborted) throw new ExportCanceled();
     return result;
   } catch (error) {
     if (shouldCancel() || signal?.aborted) throw new ExportCanceled();
@@ -359,23 +333,9 @@ export async function mixAudio(
 // isn't available in a worker) doesn't fully starve the UI. Prefers scheduler.yield
 // (no clamp); falls back to a reused MessageChannel hop (also unclamped, unlike
 // setTimeout's 4 ms). Only one yield is ever pending at a time (the loop awaits it).
-let _yieldChannel: MessageChannel | null = null;
-let _yieldResolve: (() => void) | null = null;
 function yieldToUI(): Promise<void> {
   const sched = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
-  if (sched?.yield) return sched.yield();
-  if (!_yieldChannel) {
-    _yieldChannel = new MessageChannel();
-    _yieldChannel.port1.onmessage = () => {
-      const r = _yieldResolve;
-      _yieldResolve = null;
-      r?.();
-    };
-  }
-  return new Promise<void>((resolve) => {
-    _yieldResolve = resolve;
-    _yieldChannel!.port2.postMessage(null);
-  });
+  return sched?.yield ? sched.yield() : new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 /** JS-heap usage string (Chrome-only) for diagnostics — flags runaway memory growth. */
@@ -444,9 +404,7 @@ async function runFrameLoop(
       console.warn(`[Exporter] ${label} slow frame ${f}: ${frameMs | 0} ms (render+encode)`);
     if (now - lastLog > 1000) {
       const fps = (done / ((now - loopStart) / 1000)).toFixed(1);
-      console.log(
-        `[Exporter] ${label} …${done}/${totalFrames} frames · ${fps} fps · render ${_t.render | 0} ms · encode ${_t.encode | 0} ms${heapStr()}`
-      );
+      console.log(`[Exporter] ${label} …${done}/${totalFrames} frames · ${fps} fps${heapStr()}`);
       lastLog = now;
     }
 
@@ -467,20 +425,19 @@ function frameCounts({ frameRate, totalDuration }: ExportOptions) {
 // ── Stage timing (diagnostic) ─────────────────────────────────────────────────────
 // Per-export accumulators that reveal whether an export is decode/composite-bound
 // (`render`) or encoder-bound (`encode`). Reset + logged once per export in exportTimeline.
-const _t = { render: 0, encode: 0, finalize: 0, frames: 0 };
-function _resetTimings() {
-  _t.render = 0;
-  _t.encode = 0;
-  _t.finalize = 0;
-  _t.frames = 0;
-}
-async function _time<T>(key: 'render' | 'encode' | 'finalize', fn: () => Promise<T>): Promise<T> {
-  const start = performance.now();
-  try {
-    return await fn();
-  } finally {
-    _t[key] += performance.now() - start;
-  }
+function createTimings() {
+  const values = { render: 0, encode: 0, finalize: 0, frames: 0 };
+  return {
+    values,
+    async time<T>(key: 'render' | 'encode' | 'finalize', fn: () => Promise<T>): Promise<T> {
+      const start = performance.now();
+      try {
+        return await fn();
+      } finally {
+        values[key] += performance.now() - start;
+      }
+    }
+  };
 }
 
 // ── Encoder strategies ──────────────────────────────────────────────────────────
@@ -491,107 +448,22 @@ interface Encoder {
 }
 
 /**
- * Native WebCodecs encode (mediabunny CanvasSource): VP9/Opus for WebM, H.264/AAC for
- * MP4. MP4 output is passed through fixAvcMp4IfNeeded to repair Firefox's malformed avcC.
- */
-class CanvasEncoder implements Encoder {
-  constructor(
-    private readonly container: Container,
-    private readonly preferHardware = false
-  ) {}
-  get label() {
-    return `native ${this.container}${this.preferHardware ? ' (prefer hardware)' : ''}`;
-  }
-
-  async encode(ctx: EncodeContext): Promise<Blob> {
-    const { opts, audioBuf } = ctx;
-    const { width, height, onProgress, shouldCancel } = opts;
-    const { frameDur, totalFrames } = frameCounts(opts);
-    const isMp4 = this.container === 'mp4';
-
-    const videoCodec: VideoCodec = isMp4
-      ? 'avc'
-      : ((await getFirstEncodableVideoCodec(['vp9', 'vp8', 'av1'], { width, height })) ?? 'vp9');
-    const audioCodec = isMp4 ? 'aac' : 'opus';
-
-    const output = new Output({
-      // fastStart writes the moov atom first — many players reject an avc1 MP4 without it.
-      format: isMp4 ? new Mp4OutputFormat({ fastStart: 'in-memory' }) : new WebMOutputFormat(),
-      target: new BufferTarget()
-    });
-    const canvas = new OffscreenCanvas(width, height);
-    const c2d = canvas.getContext('2d')!;
-    const video = new CanvasSource(canvas, {
-      codec: videoCodec,
-      bitrate: ctx.videoBitrate,
-      hardwareAcceleration: this.preferHardware ? 'prefer-hardware' : undefined
-    });
-    output.addVideoTrack(video);
-
-    if (audioBuf && audioCodec === 'aac') await ensureAac(false, ctx.audioBitrate);
-    const audio = audioBuf
-      ? new AudioBufferSource({ codec: audioCodec, bitrate: ctx.audioBitrate })
-      : null;
-    if (audio) output.addAudioTrack(audio);
-    await output.start();
-    console.log(
-      `[Exporter] ${this.label} starting · ${width}×${height} · ${videoCodec}${audio ? '+' + audioCodec : ' (no audio)'} · ${(ctx.videoBitrate / 1e6).toFixed(1)} Mbps · ${totalFrames} frames`
-    );
-
-    const comp = createCompositor(ctx, frameDur, totalFrames);
-    try {
-      await runFrameLoop(
-        totalFrames,
-        frameDur,
-        audio ? 90 : 98,
-        audio ? 1.5 : 0.3,
-        onProgress,
-        shouldCancel,
-        async (f, t) => {
-          await _time('render', () => comp.renderFrame(f, c2d, width, height));
-          await _time('encode', () => video.add(t, frameDur));
-          _t.frames++;
-        },
-        () => output.cancel(),
-        this.label
-      );
-    } finally {
-      await comp.close();
-    }
-    video.close();
-    if (audio && audioBuf) {
-      onProgress(95, 0);
-      await audio.add(audioBuf);
-      audio.close();
-    }
-
-    onProgress(99, 0);
-    await _time('finalize', () => output.finalize());
-    const blob = new Blob([(output.target as BufferTarget).buffer!], {
-      type: isMp4 ? 'video/mp4' : 'video/webm'
-    });
-    onProgress(100, 0);
-    return isMp4 ? fixAvcMp4IfNeeded(blob) : blob;
-  }
-}
-
-/**
- * Software H.264 (openh264 WASM) for browsers with no native AVC encoder, or whose
+ * Software H.264 (minih264 WASM) for browsers with no native AVC encoder, or whose
  * native output is unusable. Encodes a video-only MP4 frame by frame, then stream-copies
  * it into a fresh MP4 alongside an AAC audio track.
  */
 class SoftwareMp4Encoder implements Encoder {
-  readonly label = 'software mp4 (openh264)';
+  readonly label = 'software mp4 (minih264)';
 
   async encode(ctx: EncodeContext): Promise<Blob> {
-    const { opts, audioBuf } = ctx;
+    const { opts, hasAudio } = ctx;
     const { width, height, frameRate, quality, onProgress, shouldCancel } = opts;
     const { frameDur, totalFrames } = frameCounts(opts);
 
     // Validate the audio path BEFORE the (expensive) render so a dead AAC encoder falls back
     // to WebM immediately rather than after encoding every frame. Force the software AAC
     // encoder — this all-software fallback must not inherit a flaky native AAC.
-    if (audioBuf) await ensureAac(true, ctx.audioBitrate);
+    if (hasAudio) await ensureAac(true, ctx.audioBitrate);
 
     const enc = await createRawH264Encoder(
       width,
@@ -601,7 +473,7 @@ class SoftwareMp4Encoder implements Encoder {
       softwareH264Speed(quality)
     );
     console.log(
-      `[Exporter] ${this.label} starting · ${enc.width}×${enc.height} · openh264 speed=${softwareH264Speed(quality)} · ${totalFrames} frames`
+      `[Exporter] ${this.label} starting · ${enc.width}×${enc.height} · minih264 speed=${softwareH264Speed(quality)} · ${totalFrames} frames`
     );
     const canvas = new OffscreenCanvas(enc.width, enc.height);
     const c2d = canvas.getContext('2d', { willReadFrequently: true })!;
@@ -616,12 +488,12 @@ class SoftwareMp4Encoder implements Encoder {
         onProgress,
         shouldCancel,
         async (f) => {
-          await _time('render', () => comp.renderFrame(f, c2d, enc.width, enc.height));
-          await _time('encode', async () => {
+          await ctx.timing.time('render', () => comp.renderFrame(f, c2d, enc.width, enc.height));
+          await ctx.timing.time('encode', async () => {
             const px = c2d.getImageData(0, 0, enc.width, enc.height).data;
             enc.addFrame(new Uint8Array(px.buffer, px.byteOffset, px.byteLength));
           });
-          _t.frames++;
+          ctx.timing.values.frames++;
         },
         async () => {
           enc.cancel();
@@ -629,6 +501,14 @@ class SoftwareMp4Encoder implements Encoder {
         this.label
       );
       videoMp4 = enc.finish();
+      if (
+        opts.destination &&
+        videoMp4.byteLength * 1.02 + 16 * 1024 ** 2 > opts.destination.capacity
+      )
+        throw new ExportError(
+          'size-limit',
+          'Software MP4 intermediate exceeds destination capacity'
+        );
     } catch (err) {
       enc.cancel();
       throw err;
@@ -639,123 +519,173 @@ class SoftwareMp4Encoder implements Encoder {
     onProgress(90, null);
     // AAC was already validated + registered (software, forced) before the render above.
     const output = new Output({
-      format: new Mp4OutputFormat({ fastStart: 'in-memory' }),
-      target: new BufferTarget()
+      format: new Mp4OutputFormat({ fastStart: opts.destination?.disk ? false : 'in-memory' }),
+      target: opts.destination ? await opts.destination.open() : new BufferTarget()
     });
     const video = new EncodedVideoPacketSource('avc');
     output.addVideoTrack(video);
-    const audio = audioBuf
-      ? new AudioBufferSource({ codec: 'aac', bitrate: ctx.audioBitrate })
-      : null;
-    if (audio) output.addAudioTrack(audio);
-    await output.start();
-
-    const ab = videoMp4.buffer.slice(
-      videoMp4.byteOffset,
-      videoMp4.byteOffset + videoMp4.byteLength
-    );
-    const vt = await new Input({
-      source: new BufferSource(ab),
-      formats: ALL_FORMATS
-    }).getPrimaryVideoTrack();
-    if (!vt) throw new Error('software encoder produced no readable video track');
-    const sink = new EncodedPacketSink(vt);
-    const meta = { decoderConfig: (await vt.getDecoderConfig()) ?? undefined };
-    let first = true;
-    for await (const pkt of sink.packets()) {
-      if (shouldCancel()) {
-        await output.cancel();
-        throw new ExportCanceled();
+    let audioFailure: unknown;
+    const accountAudio = (packet: { byteLength: number }) => {
+      try {
+        opts.destination?.accountPayload(packet.byteLength);
+      } catch (error) {
+        audioFailure ??= error;
+        void Promise.resolve()
+          .then(() => output.cancel())
+          .catch(() => {});
       }
-      await video.add(pkt, first ? meta : undefined);
-      first = false;
-    }
-    video.close();
-    if (audio && audioBuf) {
-      onProgress(95, 0);
-      await audio.add(audioBuf);
-      audio.close();
-    }
+    };
+    const audio = opts.copyAudioPlan
+      ? new EncodedAudioPacketSource(opts.copyAudioPlan.audioCodec!)
+      : hasAudio
+        ? new AudioBufferSource({
+            codec: 'aac',
+            bitrate: ctx.audioBitrate,
+            onEncodedPacket: accountAudio
+          })
+        : null;
+    if (audio) output.addAudioTrack(audio);
+    let input: Input | undefined;
+    try {
+      await output.start();
 
-    onProgress(99, 0);
-    await output.finalize();
-    onProgress(100, 0);
-    return new Blob([(output.target as BufferTarget).buffer!], { type: 'video/mp4' });
+      // finish() returns a tightly sized copy from the WASM heap, so reuse its backing
+      // ArrayBuffer instead of duplicating the entire encoded video before remuxing.
+      const ab =
+        videoMp4.byteOffset === 0 && videoMp4.byteLength === videoMp4.buffer.byteLength
+          ? (videoMp4.buffer as ArrayBuffer)
+          : (videoMp4.buffer.slice(
+              videoMp4.byteOffset,
+              videoMp4.byteOffset + videoMp4.byteLength
+            ) as ArrayBuffer);
+      input = new Input({ source: new BufferSource(ab), formats: ALL_FORMATS });
+      const vt = await input.getPrimaryVideoTrack();
+      if (!vt) throw new Error('software encoder produced no readable video track');
+      const sink = new EncodedPacketSink(vt);
+      const meta = { decoderConfig: (await vt.getDecoderConfig()) ?? undefined };
+      let first = true;
+      for await (const pkt of sink.packets()) {
+        if (shouldCancel()) {
+          await output.cancel();
+          throw new ExportCanceled();
+        }
+        opts.destination?.accountPayload(pkt.byteLength);
+        await video.add(pkt, first ? meta : undefined);
+        first = false;
+      }
+      video.close();
+      if (audio instanceof EncodedAudioPacketSource && opts.copyAudioPlan) {
+        const { copyPackets } = await import('./nativeExport.js');
+        for await (const { packet, config } of copyPackets(
+          opts.copyAudioPlan,
+          opts.copyAudioPlan.audioSegments,
+          false,
+          opts.signal ?? new AbortController().signal
+        )) {
+          if (shouldCancel()) throw new ExportCanceled();
+          opts.destination?.accountPayload(packet.byteLength);
+          await audio.add(
+            packet,
+            config ? { decoderConfig: config as AudioDecoderConfig } : undefined
+          );
+        }
+        audio.close();
+      } else if (audio instanceof AudioBufferSource && ctx.audioWindows) {
+        onProgress(95, 0);
+        for await (const window of ctx.audioWindows) {
+          if (shouldCancel()) throw new ExportCanceled();
+          await audio.add(window);
+        }
+        audio.close();
+      }
+
+      onProgress(99, 0);
+      await output.finalize();
+      if (audioFailure) throw audioFailure;
+      onProgress(100, 0);
+      checkExport(opts.signal);
+      return opts.destination
+        ? new Blob([], { type: 'video/mp4' })
+        : new Blob([(output.target as BufferTarget).buffer!], { type: 'video/mp4' });
+    } catch (error) {
+      if (audioFailure) throw audioFailure;
+      throw error;
+    } finally {
+      input?.dispose();
+      if (output.state !== 'finalized') await output.cancel().catch(() => {});
+    }
   }
-}
-
-const webmHardware = new CanvasEncoder('webm', true);
-const webm = new CanvasEncoder('webm');
-const nativeMp4Hardware = new CanvasEncoder('mp4', true);
-const nativeMp4 = new CanvasEncoder('mp4');
-const softwareMp4 = new SoftwareMp4Encoder();
-
-/** Ordered encoder chain for the requested format; later entries are graceful fallbacks. */
-async function selectChain(opts: ExportOptions): Promise<Encoder[]> {
-  if (opts.format === 'webm') return [webmHardware, webm];
-  const nativeAvc =
-    !opts.forceSoftwareH264 &&
-    (await canEncodeVideo('avc', { width: opts.width, height: opts.height }).catch(() => false));
-  if (nativeAvc) return [nativeMp4Hardware, nativeMp4, softwareMp4, webmHardware, webm];
-  // No usable native H.264: explicit MP4 tries software; Auto uses WebM.
-  return opts.format === 'mp4' ? [softwareMp4, webmHardware, webm] : [webmHardware, webm];
 }
 
 // ── Entry point ─────────────────────────────────────────────────────────────────
 
-export async function exportTimeline(opts: ExportOptions): Promise<Blob> {
-  // Encoders require even dimensions (openh264 + AVC). Round once so every path agrees.
+async function exportSoftwareTimeline(opts: ExportOptions): Promise<Blob> {
+  // Encoders require even dimensions (minih264 + AVC). Round once so every path agrees.
   opts = { ...opts, width: Math.max(2, opts.width & ~1), height: Math.max(2, opts.height & ~1) };
 
   const videoClips = opts.clips.filter((c) => c.trackKind === 'video');
-  const audioBuf = await mixAudio(
-    opts.clips,
-    opts.audioBuffers,
-    opts.totalDuration,
-    opts.shouldCancel,
-    opts.signal
-  );
+  const hasAudio = opts.copyAudioPlan
+    ? true
+    : audibleClips(opts.clips, 0, opts.totalDuration).some((clip) =>
+        opts.audioBuffers.has(clip.assetId)
+      );
+  const audioWindows = opts.copyAudioPlan
+    ? undefined
+    : (opts.audioWindows ??
+      (hasAudio
+        ? exportAudioWindows(
+            opts.clips,
+            opts.audioBuffers,
+            opts.totalDuration,
+            opts.signal ?? new AbortController().signal
+          )
+        : undefined));
+  const ownsAudioWindows = !!audioWindows && audioWindows !== opts.audioWindows;
   const src = await prepareVideoSources(videoClips, opts.files);
-  const rates =
-    opts.quality === 'source'
-      ? await loadSourceRates(
-          videoClips.filter(
-            (c) => c.trackStart < opts.totalDuration && c.trackStart + (c.out - c.in) / c.speed > 0
-          ),
-          opts.files
-        )
-      : new Map();
-  const resolved = resolveVideoBitrate(
-    opts.width,
-    opts.height,
-    opts.frameRate,
-    opts.quality,
-    videoClips,
-    opts.totalDuration,
-    rates
-  );
-  const resolvedAudio = resolveAudioBitrate(opts.quality, opts.clips, opts.totalDuration, rates);
-  const ctx: EncodeContext = {
-    opts,
-    videoClips,
-    src,
-    audioBuf,
-    videoBitrate: resolved.bitrate,
-    audioBitrate: resolvedAudio.bitrate
-  };
-
-  const chain = await selectChain(opts);
-  const { totalFrames } = frameCounts(opts);
-  console.log(
-    `[Exporter] export ${opts.width}×${opts.height} @${opts.frameRate}fps · ${totalFrames} frames · ${videoClips.length} video clip(s) · audio ${audioBuf ? 'yes' : 'no'}${heapStr()} · format ${opts.format} → ${chain.map((e) => e.label).join(' → ')}`
-  );
-
-  _lastFailures = [];
   try {
+    const rates =
+      opts.quality === 'source'
+        ? await loadSourceRates(
+            videoClips.filter(
+              (c) =>
+                c.trackStart < opts.totalDuration && c.trackStart + (c.out - c.in) / c.speed > 0
+            ),
+            opts.files
+          )
+        : new Map();
+    const resolved = resolveVideoBitrate(
+      opts.width,
+      opts.height,
+      opts.frameRate,
+      opts.quality,
+      videoClips,
+      opts.totalDuration,
+      rates
+    );
+    const resolvedAudio = resolveAudioBitrate(opts.quality, opts.clips, opts.totalDuration, rates);
+    const ctx: EncodeContext = {
+      opts,
+      videoClips,
+      src,
+      hasAudio,
+      audioWindows,
+      videoBitrate: resolved.bitrate,
+      audioBitrate: resolvedAudio.bitrate,
+      timing: createTimings()
+    };
+
+    const chain: Encoder[] = [new SoftwareMp4Encoder()];
+    const { totalFrames } = frameCounts(opts);
+    console.log(
+      `[Exporter] export ${opts.width}×${opts.height} @${opts.frameRate}fps · ${totalFrames} frames · ${videoClips.length} video clip(s) · audio ${opts.copyAudioPlan ? 'copied' : hasAudio ? 'yes' : 'no'}${heapStr()} · format ${opts.format} → ${chain.map((e) => e.label).join(' → ')}`
+    );
+
+    const failures = opts.failures ?? [];
     let lastErr: unknown;
     for (const encoder of chain) {
       try {
-        _resetTimings();
+        ctx.timing = createTimings();
+        const _t = ctx.timing.values;
         const t0 = performance.now();
         const blob = await encoder.encode(ctx);
         const total = performance.now() - t0;
@@ -765,22 +695,83 @@ export async function exportTimeline(opts: ExportOptions): Promise<Blob> {
         );
         return blob;
       } catch (err) {
-        if (err instanceof ExportCanceled) throw err;
+        if (err instanceof ExportCanceled || opts.signal?.aborted) throw err;
+        if (!codecFailure(err) && !encoder.label.includes('software')) throw err;
         lastErr = err;
         const msg = err instanceof Error ? err.message : String(err);
-        _lastFailures.push(`${encoder.label}: ${msg}`);
+        failures.push(`${encoder.label}: ${msg}`);
         console.warn(`[Exporter] ${encoder.label} failed — trying next`, err);
       }
     }
     throw lastErr ?? new Error('no encoder available');
   } finally {
+    if (ownsAudioWindows) await audioWindows?.return(undefined);
     for (const b of src.bitmaps.values()) b.close();
+    for (const input of src.inputs) input.dispose();
   }
 }
 
-// Encoder failures from the most recent export (the ones that were tried before the
-// one that succeeded). Lets the UI explain why a requested MP4 fell back to WebM.
-let _lastFailures: string[] = [];
-export function lastExportFailures(): string {
-  return _lastFailures.join('; ');
+/** Explicit, memory-heavy fallback. The native pipeline never enters it for Auto. */
+export async function executeSoftwareMp4(opts: ExportOptions): Promise<void> {
+  try {
+    await exportSoftwareTimeline({ ...opts, format: 'mp4', forceSoftwareH264: true });
+  } catch (error) {
+    if (error instanceof ExportError) throw error;
+    if (error instanceof ExportCanceled || opts.signal?.aborted)
+      throw new ExportError('canceled', 'Export canceled');
+    throw new ExportError('codec', `Software MP4 failed: ${String(error)}`, { cause: error });
+  }
+}
+
+/** Compatibility entry point for callers that require a downloadable Blob. All native
+ * exports and estimates use the same immutable planner and transactional executor. */
+export async function exportTimeline(opts: ExportOptions): Promise<Blob> {
+  if (opts.forceSoftwareH264) return exportSoftwareTimeline(opts);
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  opts.signal?.addEventListener('abort', cancel, { once: true });
+  const timer = setInterval(() => {
+    if (opts.shouldCancel() || opts.signal?.aborted) cancel();
+  }, 25);
+  try {
+    if (opts.shouldCancel() || opts.signal?.aborted) throw new ExportCanceled();
+    const { prepareExport } = await import('./exportPlan.js');
+    const { executeExport } = await import('./exportPipeline.js');
+    const { TransactionalDestination } = await import('./exportDestinations.js');
+    const plan = await prepareExport(
+      {
+        clips: opts.clips,
+        files: opts.files,
+        decodedAudioIds: [...opts.audioBuffers.keys()],
+        settings: {
+          fps: opts.frameRate,
+          quality: opts.quality,
+          format: opts.format,
+          resolution: 'custom',
+          fastConcat: false,
+          duration: opts.totalDuration
+        },
+        width: Math.max(2, opts.width & ~1),
+        height: Math.max(2, opts.height & ~1),
+        totalDuration: opts.totalDuration,
+        filename: 'export'
+      },
+      controller.signal
+    );
+    const result = await executeExport(plan, new TransactionalDestination(), {
+      signal: controller.signal,
+      audioBuffers: opts.audioBuffers,
+      worker: false,
+      onProgress: opts.onProgress
+    });
+    if (result.kind !== 'download') throw new Error('Expected buffered export');
+    opts.onProgress(100, 0);
+    return result.blob;
+  } catch (error) {
+    if (controller.signal.aborted) throw new ExportCanceled();
+    throw error;
+  } finally {
+    clearInterval(timer);
+    opts.signal?.removeEventListener('abort', cancel);
+  }
 }

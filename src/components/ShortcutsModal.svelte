@@ -75,7 +75,7 @@
       label: 'TIMELINE',
       rows: [
         { desc: 'Split at playhead', keys: ['S'] },
-        { desc: 'Bypass cut / trim snapping', keys: ['Alt'] },
+        { desc: 'Bypass timeline snapping', keys: ['Alt'] },
         { desc: 'Cancel active trim', keys: ['Esc'] },
         { desc: 'Toggle cut tool (also toolbar CUT)', keys: ['B'] },
         { desc: 'Set In point', keys: ['I'] },

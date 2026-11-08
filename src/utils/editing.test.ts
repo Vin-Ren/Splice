@@ -3,6 +3,8 @@ import {
   canSplit,
   resolveCut,
   resolveTrim,
+  timelineSnapTargets,
+  snapPlacement,
   fitZoom,
   rulerInterval,
   findMarkerNear,
@@ -37,6 +39,28 @@ const c = {
 } as Clip;
 const asset = { id: 'a', kind: 'video', duration: 20 } as Asset;
 describe('editing rules', () => {
+  it('collects timeline targets across tracks while excluding all moving clips', () => {
+    const other = { ...c, id: 'other', trackId: 'other', trackStart: 20 };
+    expect(timelineSnapTargets([c, other], [{ id: 'm', time: 9 } as Marker], 15, [c.id])).toEqual([
+      0, 15, 9, 20, 25
+    ]);
+    expect(timelineSnapTargets([c], [], undefined, [c.id])).toEqual([0]);
+  });
+  it.each([40, 160, 320])('snaps placement by the nearest valid edge at zoom %s', (zoom) => {
+    expect(snapPlacement(5 + 6 / zoom, 2, [5], zoom)).toEqual({ value: 5, snap: 5 });
+    expect(snapPlacement(5 + 6 / zoom, 2, [7], zoom)).toEqual({ value: 5, snap: 7 });
+    expect(snapPlacement(5 + 11 / zoom, 2, [5], zoom).snap).toBeNull();
+    expect(snapPlacement(5 + 6 / zoom, 2, [5], zoom, true).snap).toBeNull();
+    expect(snapPlacement(0, 2, [1.9], zoom).value).toBeGreaterThanOrEqual(0);
+  });
+  it('snaps blade cuts to other tracks without snapping to its own edges', () => {
+    const other = { ...c, id: 'other', trackId: 'other', trackStart: 4 };
+    const result = resolveCut(c, 4.1, 0, 40, false, [], [c, other]);
+    expect(result.value).toBe(4);
+    expect(result.snapTarget).toBe('clip');
+    expect(resolveCut(c, 4.1, 0, 40, true, [], [other]).snapped).toBe(false);
+    expect(resolveCut(c, 2.1, 0, 40, false, [], [c]).snapped).toBe(false);
+  });
   it('enforces minimum split pieces with numerical tolerance', () => {
     expect(canSplit(c, 2.1)).toBe(true);
     expect(canSplit(c, 2.09)).toBe(false);
@@ -97,6 +121,42 @@ describe('editing rules', () => {
   it('filters impossible snap targets and chooses the first on a tie', () => {
     expect(resolveTrim(c, asset, [], 'r', 11, [12], 1, false)!.snap).toBe(null);
     expect(resolveTrim(c, asset, [], 'r', 5, [4.9, 5.1], 40, false)!.snap).toBe(4.9);
+  });
+  it.each([40, 160, 320])(
+    'snaps trims to clip starts and ends across tracks at zoom %s',
+    (zoom) => {
+      const other = { ...c, id: 'other', trackId: 'other-track', trackStart: 4, in: 0, out: 4 };
+      for (const edge of ['l', 'r'] as const) {
+        for (const target of [4, 6]) {
+          const result = resolveTrim(
+            c,
+            asset,
+            [c, other],
+            edge,
+            target + 6 / zoom,
+            [],
+            zoom,
+            false
+          )!;
+          expect(result.value).toBe(target);
+          expect(result.snap).toBe(target);
+        }
+      }
+      expect(
+        resolveTrim(c, asset, [c, other], 'r', 6 + 11 / zoom, [], zoom, false)!.snap
+      ).toBeNull();
+      expect(resolveTrim(c, asset, [c, other], 'r', 6 + 6 / zoom, [], zoom, true)!.snap).toBeNull();
+      expect(resolveTrim(c, asset, [c], 'r', 7 - 6 / zoom, [], zoom, false)!.snap).toBeNull();
+    }
+  );
+  it('keeps cross-track trim targets within source and same-track collision limits', () => {
+    const other = { ...c, id: 'other', trackId: 'other-track', trackStart: 12 };
+    expect(resolveTrim(c, asset, [other], 'r', 12, [], 40, false)!.snap).toBeNull();
+    const neighbor = { ...c, id: 'neighbor', trackStart: 8 };
+    expect(
+      resolveTrim(c, asset, [neighbor, { ...other, trackStart: 8.1 }], 'r', 8.1, [], 40, false)!
+        .value
+    ).toBe(8);
   });
   it('extends images without a media tail limit', () => {
     expect(resolveTrim(c, { ...asset, kind: 'image' }, [], 'r', 100)!.value).toBe(100);

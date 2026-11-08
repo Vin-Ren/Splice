@@ -3,12 +3,17 @@
   import { filmstripCells } from '../utils/filmstrip.js';
   import { fileStore } from '../engine/mediaStore.js';
   import { onDestroy } from 'svelte';
-  import { resolveCut, resolveTrim, findMarkerNear, nextMarkerColor } from '../utils/editing.js';
+  import {
+    resolveCut,
+    resolveTrim,
+    findMarkerNear,
+    nextMarkerColor,
+    snapPlacement
+  } from '../utils/editing.js';
   import {
     uid,
     posterColor,
     clipDur,
-    snapValue,
     formatRuler,
     type Clip,
     type Asset,
@@ -129,7 +134,7 @@
   const waveViewBox = $derived(`0 0 ${nBars * 2} ${WAVE_H}`);
 
   function buildWavePath(
-    peaks: Float32Array | undefined,
+    peaks: Uint8Array | undefined,
     dur: number,
     clipIn: number,
     clipOut: number,
@@ -145,7 +150,7 @@
       let a = Math.max(0, Math.floor((t0 / dur) * total));
       const b = Math.min(total, Math.max(a + 1, Math.ceil((t1 / dur) * total)));
       let amp = 0;
-      for (; a < b; a++) if (peaks[a] > amp) amp = peaks[a];
+      for (; a < b; a++) if (peaks[a] > amp) amp = peaks[a] / 255;
       const x = ((i + 0.5) * 2).toFixed(1);
       const h = Math.max(0.5, amp * WAVE_MID * 0.92); // hairline floor so silence still reads
       segs.push(`M${x},${(WAVE_MID - h).toFixed(1)}v${(2 * h).toFixed(1)}`);
@@ -284,7 +289,7 @@
     void ui.zoom;
     return cutHover == null
       ? null
-      : resolveCut(clip, xToTime(cutHover), ui.playhead, ui.zoom, cutAlt, doc.markers);
+      : resolveCut(clip, xToTime(cutHover), ui.playhead, ui.zoom, cutAlt, doc.markers, doc.clips);
   });
   $effect(() => {
     if (!ui.bladeMode) cutHover = null;
@@ -341,7 +346,8 @@
         ui.playhead,
         ui.zoom,
         e.altKey,
-        doc.markers
+        doc.markers,
+        doc.clips
       );
       if (result.valid) onSplit(clip.id, result.value);
       return;
@@ -389,27 +395,10 @@
     function applyDragMove(clientX: number, altKey: boolean) {
       let desired = Math.max(0, xToTime(clientX) - grabOffset);
 
-      // Snap either the leading or trailing edge, whichever is closer (Alt bypasses)
-      if (!altKey) {
-        const sL = snapValue(desired, dragTargets, ui.zoom);
-        const sR = snapValue(desired + dur, dragTargets, ui.zoom);
-        if (
-          sL.snapped &&
-          (!sR.snapped || Math.abs(sL.value - desired) <= Math.abs(sR.value - (desired + dur)))
-        ) {
-          desired = sL.value;
-          onSnapHint(sL.value);
-        } else if (sR.snapped) {
-          desired = sR.value - dur;
-          onSnapHint(sR.value);
-        } else {
-          onSnapHint(null);
-        }
-      } else {
-        onSnapHint(null);
-      }
+      const snapped = snapPlacement(desired, dur, dragTargets, ui.zoom, altKey);
+      desired = snapped.value;
+      onSnapHint(snapped.snap);
 
-      desired = Math.max(0, desired);
       lastDesired = desired;
       onMove(clip.id, desired);
     }
@@ -593,7 +582,7 @@
   // Coordinate-based opener shared by right-click (desktop) and long-press (touch).
   function openClipMenu(x: number, y: number, bypass = cutAlt) {
     deletePress = null;
-    const here = resolveCut(clip, xToTime(x), ui.playhead, ui.zoom, bypass, doc.markers);
+    const here = resolveCut(clip, xToTime(x), ui.playhead, ui.zoom, bypass, doc.markers, doc.clips);
     onSelect(clip.id);
     const targetTime = Number((here.snapped ? here.value : xToTime(x)).toFixed(3));
     const near = here.marker ?? findMarkerNear(doc.markers, targetTime, 8 / ui.zoom);
@@ -736,7 +725,9 @@
             ? cut.marker.label
               ? ` · Marker: ${cut.marker.label}`
               : ' · Marker'
-            : ' · Playhead'
+            : cut.snapTarget === 'clip'
+              ? ' · Clip edge'
+              : ' · Playhead'
           : ''}</span
       >
     </div>
@@ -796,7 +787,9 @@
       class="clip-trim clip-trim--l"
       class:is-trimming={activeEdge === 'l'}
       onpointerdown={(e) => onTrimDown(e, 'l')}
-      data-tip={isImg ? 'Drag to change duration' : 'Drag to trim the head'}
+      data-tip="{isImg
+        ? 'Drag to change duration'
+        : 'Drag to trim the head'} · Snaps to clip edges and markers · Alt to bypass"
     >
       <span class="clip-trim-bar"></span>
     </div>
@@ -805,7 +798,9 @@
       class="clip-trim clip-trim--r"
       class:is-trimming={activeEdge === 'r'}
       onpointerdown={(e) => onTrimDown(e, 'r')}
-      data-tip={isImg ? 'Drag to change duration' : 'Drag to trim the tail'}
+      data-tip="{isImg
+        ? 'Drag to change duration'
+        : 'Drag to trim the tail'} · Snaps to clip edges and markers · Alt to bypass"
     >
       <span class="clip-trim-bar"></span>
     </div>

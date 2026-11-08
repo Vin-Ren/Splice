@@ -1172,7 +1172,7 @@ export function removeAsset(assetId: string) {
       /* already revoked */
     }
   }
-  fileStore.delete(assetId);
+  releaseFiles([assetId]);
   assets.splice(idx, 1);
   // Drop clips sourced from this asset (history step so it's undoable).
   const next = hist.present.clips.filter((c) => c.sourceId !== assetId);

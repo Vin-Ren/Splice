@@ -92,14 +92,15 @@ describe('planVideoClips', () => {
     it(`source timestamps are correct, clamped, and monotonic — ${name}`, () => {
       const frameDur = 1 / fps;
       const [plan] = planVideoClips([c], frameDur, totalFrames);
+      const times = [...plan.times];
       // One timestamp per active frame.
-      expect(plan.times.length).toBe(plan.endFrame - plan.startFrame);
-      for (let k = 0; k < plan.times.length; k++) {
+      expect(times.length).toBe(plan.endFrame - plan.startFrame);
+      for (let k = 0; k < times.length; k++) {
         const f = plan.startFrame + k;
         const expected = Math.max(0, c.in + (f * frameDur - c.trackStart) * c.speed);
-        expect(plan.times[k]).toBeCloseTo(expected, 9);
-        expect(plan.times[k]).toBeGreaterThanOrEqual(0);
-        if (k > 0) expect(plan.times[k]).toBeGreaterThanOrEqual(plan.times[k - 1]); // monotonic
+        expect(times[k]).toBeCloseTo(expected, 9);
+        expect(times[k]).toBeGreaterThanOrEqual(0);
+        if (k > 0) expect(times[k]).toBeGreaterThanOrEqual(times[k - 1]); // monotonic
       }
     });
   }

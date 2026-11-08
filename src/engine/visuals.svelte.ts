@@ -25,7 +25,11 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 const BUCKETS_PER_SEC = 500; // ≈ one peak every 2 ms — supports deep zoom-in on audio
 const MIN_BUCKETS = 2048;
 const MAX_BUCKETS = 600_000;
-const wavePeaks = new SvelteMap<string, Float32Array>();
+const wavePeaks = new SvelteMap<string, Uint8Array>();
+const waveLru = new Map<string, number>();
+let pinnedWaveforms = new Set<string>();
+const MAX_WAVE_CACHE_BYTES = 16 * 1024 * 1024;
+let waveCacheBytes = 0;
 const waveTasks = new Map<string, AbortController>();
 let waveWorker: Worker | undefined;
 let nextWaveJob = 0;
@@ -88,8 +92,39 @@ function waveformChunk(
   });
 }
 
-export function getWaveform(assetId: string): Float32Array | undefined {
-  return wavePeaks.get(assetId);
+export function getWaveform(assetId: string): Uint8Array | undefined {
+  const peaks = wavePeaks.get(assetId);
+  if (peaks) {
+    waveLru.delete(assetId);
+    waveLru.set(assetId, peaks.byteLength);
+  }
+  return peaks;
+}
+
+/** Keep waveforms for current timeline clips available for immediate redraw. */
+export function setPinnedWaveformAssets(assetIds: Iterable<string>) {
+  pinnedWaveforms = new Set(assetIds);
+}
+
+function releaseWaveform(assetId: string) {
+  const bytes = waveLru.get(assetId);
+  if (bytes !== undefined) {
+    waveCacheBytes -= bytes;
+    waveLru.delete(assetId);
+  }
+  wavePeaks.delete(assetId);
+}
+
+function storeWaveform(assetId: string, peaks: Uint8Array) {
+  releaseWaveform(assetId);
+  wavePeaks.set(assetId, peaks);
+  waveLru.set(assetId, peaks.byteLength);
+  waveCacheBytes += peaks.byteLength;
+  while (waveCacheBytes > MAX_WAVE_CACHE_BYTES) {
+    const oldest = [...waveLru.keys()].find((id) => !pinnedWaveforms.has(id));
+    if (!oldest) break;
+    releaseWaveform(oldest);
+  }
 }
 
 /** Compute peaks off-thread, copying at most ~1 MiB per channel at a time. */
@@ -120,7 +155,9 @@ export async function computeWaveform(assetId: string, buf: AudioBuffer): Promis
     }
     if (controller.signal.aborted) return;
     if (max > 0) for (let i = 0; i < buckets; i++) peaks[i] /= max;
-    wavePeaks.set(assetId, peaks);
+    const compact = new Uint8Array(buckets);
+    for (let i = 0; i < buckets; i++) compact[i] = Math.round(Math.min(1, peaks[i]) * 255);
+    storeWaveform(assetId, compact);
   } catch (error) {
     if (!controller.signal.aborted) console.warn('[visuals] waveform failed', assetId, error);
   } finally {
@@ -156,6 +193,7 @@ export function isGenerating(assetId: string): boolean {
 const THUMB_H = 60;
 const MAX_PER_ASSET = 96;
 const MAX_TOTAL = 512;
+const MAX_TOTAL_THUMBNAIL_BYTES = 24 * 1024 * 1024;
 const MAX_DECODERS = 2;
 interface ThumbnailState {
   id: string;
@@ -176,7 +214,8 @@ interface ThumbnailState {
   waiters: (() => void)[];
 }
 const states = new Map<string, ThumbnailState>();
-const lru = new Map<string, { state: ThumbnailState; time: number }>();
+const lru = new Map<string, { state: ThumbnailState; time: number; bytes: number }>();
+let thumbnailBytes = 0;
 const queue: ThumbnailState[] = [];
 const urlReferences = new Map<string, number>();
 const retiredUrls = new Set<string>();
@@ -223,20 +262,24 @@ function publish(state: ThumbnailState) {
     );
 }
 function removeFrame(state: ThumbnailState, time: number) {
+  const key = `${state.id}:${time}`;
+  const entry = lru.get(key);
+  if (entry) thumbnailBytes -= entry.bytes;
   const frame = state.cache.get(time);
   if (frame) {
     if (urlReferences.has(frame.url)) retiredUrls.add(frame.url);
     else revokeUrl(frame.url);
   }
   state.cache.delete(time);
-  lru.delete(`${state.id}:${time}`);
+  lru.delete(key);
 }
-function saveFrame(state: ThumbnailState, frame: Thumb) {
+function saveFrame(state: ThumbnailState, frame: Thumb, bytes: number) {
   if (state.cache.has(frame.t)) removeFrame(state, frame.t);
   state.cache.set(frame.t, frame);
-  lru.set(`${state.id}:${frame.t}`, { state, time: frame.t });
+  lru.set(`${state.id}:${frame.t}`, { state, time: frame.t, bytes });
+  thumbnailBytes += bytes;
   while (state.cache.size > MAX_PER_ASSET) removeFrame(state, state.cache.keys().next().value!);
-  while (lru.size > MAX_TOTAL) {
+  while (lru.size > MAX_TOTAL || thumbnailBytes > MAX_TOTAL_THUMBNAIL_BYTES) {
     const oldest = lru.values().next().value!;
     removeFrame(oldest.state, oldest.time);
     publish(oldest.state);
@@ -398,7 +441,7 @@ async function decodeBatch(state: ThumbnailState) {
         continue;
       }
       aliveUrls.add(url);
-      saveFrame(state, { t: time, url });
+      saveFrame(state, { t: time, url }, blob.size);
       state.overview.delete(time);
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
@@ -447,6 +490,7 @@ export function requestThumbnails(
 }
 
 export function releaseVisuals(ids?: Iterable<string>): void {
+  if (!ids) pinnedWaveforms.clear();
   const targets = ids
     ? [...ids]
     : [...new Set([...states.keys(), ...wavePeaks.keys(), ...waveTasks.keys()])];
@@ -456,7 +500,8 @@ export function releaseVisuals(ids?: Iterable<string>): void {
     if (state) dropState(state);
     states.delete(id);
     generating.delete(id);
-    wavePeaks.delete(id);
+    releaseWaveform(id);
+    pinnedWaveforms.delete(id);
     thumbs.delete(id);
   }
 }

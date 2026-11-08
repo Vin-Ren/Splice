@@ -1,0 +1,1377 @@
+{
+  "date": "2026-11-08T09:44:58.817Z",
+  "limitations": [
+    "Synthetic short clips; timings are local observations, not production speedup guarantees.",
+    "JS heap readings exclude native codec/GPU allocations and are not peak process memory.",
+    "No large allocations or disk-filling tests; quota failures are injected.",
+    "Headless lifecycle tests do not establish mobile or OS sleep behavior."
+  ],
+  "browsers": [
+    {
+      "name": "chromium",
+      "experiments": [
+        {
+          "name": "codecProbes",
+          "value": {
+            "video": [
+              {
+                "codec": "avc",
+                "preference": "prefer-hardware",
+                "advertised": false,
+                "error": "Error: This specific encoder configuration (avc1.640016, 1000000 bps, 640x360, hardware acceleration: prefer-hardware) is not supported by this browser. Consider using another codec or changing your video parameters."
+              },
+              {
+                "codec": "avc",
+                "preference": "no-preference",
+                "advertised": true,
+                "ms": 28,
+                "finalizeMs": 17.2,
+                "packets": 12,
+                "actualConfig": {
+                  "codec": "avc1.640016",
+                  "width": 640,
+                  "height": 360,
+                  "displayWidth": 640,
+                  "displayHeight": 360,
+                  "bitrate": 1000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "no-preference",
+                  "avc": {
+                    "format": "avc"
+                  }
+                },
+                "validation": {
+                  "frames": 12,
+                  "duration": 0.4,
+                  "width": 640,
+                  "bytes": 46806
+                }
+              },
+              {
+                "codec": "avc",
+                "preference": "prefer-software",
+                "advertised": true,
+                "ms": 33.2,
+                "finalizeMs": 14.4,
+                "packets": 12,
+                "actualConfig": {
+                  "codec": "avc1.640016",
+                  "width": 640,
+                  "height": 360,
+                  "displayWidth": 640,
+                  "displayHeight": 360,
+                  "bitrate": 1000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "prefer-software",
+                  "avc": {
+                    "format": "avc"
+                  }
+                },
+                "validation": {
+                  "frames": 12,
+                  "duration": 0.4,
+                  "width": 640,
+                  "bytes": 46806
+                }
+              },
+              {
+                "codec": "vp8",
+                "preference": "prefer-hardware",
+                "advertised": false,
+                "error": "Error: This specific encoder configuration (vp8, 1000000 bps, 640x360, hardware acceleration: prefer-hardware) is not supported by this browser. Consider using another codec or changing your video parameters."
+              },
+              {
+                "codec": "vp8",
+                "preference": "no-preference",
+                "advertised": true,
+                "ms": 34.8,
+                "finalizeMs": 15.2,
+                "packets": 12,
+                "actualConfig": {
+                  "codec": "vp8",
+                  "width": 640,
+                  "height": 360,
+                  "displayWidth": 640,
+                  "displayHeight": 360,
+                  "bitrate": 1000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "no-preference"
+                },
+                "validation": {
+                  "frames": 12,
+                  "duration": 0.4,
+                  "width": 640,
+                  "bytes": 20031
+                }
+              },
+              {
+                "codec": "vp8",
+                "preference": "prefer-software",
+                "advertised": true,
+                "ms": 27.1,
+                "finalizeMs": 11.2,
+                "packets": 12,
+                "actualConfig": {
+                  "codec": "vp8",
+                  "width": 640,
+                  "height": 360,
+                  "displayWidth": 640,
+                  "displayHeight": 360,
+                  "bitrate": 1000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "prefer-software"
+                },
+                "validation": {
+                  "frames": 12,
+                  "duration": 0.4,
+                  "width": 640,
+                  "bytes": 20031
+                }
+              },
+              {
+                "codec": "vp9",
+                "preference": "prefer-hardware",
+                "advertised": false,
+                "error": "Error: This specific encoder configuration (vp09.00.21.08, 1000000 bps, 640x360, hardware acceleration: prefer-hardware) is not supported by this browser. Consider using another codec or changing your video parameters."
+              },
+              {
+                "codec": "vp9",
+                "preference": "no-preference",
+                "advertised": true,
+                "ms": 65.7,
+                "finalizeMs": 31,
+                "packets": 12,
+                "actualConfig": {
+                  "codec": "vp09.00.21.08",
+                  "width": 640,
+                  "height": 360,
+                  "displayWidth": 640,
+                  "displayHeight": 360,
+                  "bitrate": 1000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "no-preference"
+                },
+                "validation": {
+                  "frames": 12,
+                  "duration": 0.4,
+                  "width": 640,
+                  "bytes": 24885
+                }
+              },
+              {
+                "codec": "vp9",
+                "preference": "prefer-software",
+                "advertised": true,
+                "ms": 61,
+                "finalizeMs": 27.6,
+                "packets": 12,
+                "actualConfig": {
+                  "codec": "vp09.00.21.08",
+                  "width": 640,
+                  "height": 360,
+                  "displayWidth": 640,
+                  "displayHeight": 360,
+                  "bitrate": 1000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "prefer-software"
+                },
+                "validation": {
+                  "frames": 12,
+                  "duration": 0.4,
+                  "width": 640,
+                  "bytes": 24885
+                }
+              },
+              {
+                "codec": "av1",
+                "preference": "prefer-hardware",
+                "advertised": false,
+                "error": "Error: This specific encoder configuration (av01.0.01M.08, 1000000 bps, 640x360, hardware acceleration: prefer-hardware) is not supported by this browser. Consider using another codec or changing your video parameters."
+              },
+              {
+                "codec": "av1",
+                "preference": "no-preference",
+                "advertised": true,
+                "ms": 72.6,
+                "finalizeMs": 50.2,
+                "packets": 12,
+                "actualConfig": {
+                  "codec": "av01.0.01M.08",
+                  "width": 640,
+                  "height": 360,
+                  "displayWidth": 640,
+                  "displayHeight": 360,
+                  "bitrate": 1000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "no-preference"
+                },
+                "validation": {
+                  "frames": 12,
+                  "duration": 0.4,
+                  "width": 640,
+                  "bytes": 21210
+                }
+              },
+              {
+                "codec": "av1",
+                "preference": "prefer-software",
+                "advertised": true,
+                "ms": 86.4,
+                "finalizeMs": 49.8,
+                "packets": 12,
+                "actualConfig": {
+                  "codec": "av01.0.01M.08",
+                  "width": 640,
+                  "height": 360,
+                  "displayWidth": 640,
+                  "displayHeight": 360,
+                  "bitrate": 1000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "prefer-software"
+                },
+                "validation": {
+                  "frames": 12,
+                  "duration": 0.4,
+                  "width": 640,
+                  "bytes": 21210
+                }
+              }
+            ],
+            "audio": [
+              {
+                "codec": "aac",
+                "advertised": false,
+                "error": "Error: This specific encoder configuration (mp4a.40.2, 160000 bps, 2 channels, 48000 Hz) is not supported by this browser. Consider using another codec or changing your audio parameters."
+              },
+              {
+                "codec": "opus",
+                "advertised": true,
+                "bytes": 370
+              }
+            ]
+          }
+        },
+        {
+          "name": "destinations",
+          "value": {
+            "storage": {
+              "quota": 3221225722,
+              "usage": 250,
+              "usageDetails": {
+                "fileSystem": 250
+              }
+            },
+            "formats": [
+              {
+                "codec": "vp8",
+                "fastStart": false,
+                "ms": 90.8,
+                "finalizeMs": 14.5,
+                "packets": 60,
+                "actualConfig": {
+                  "codec": "vp8",
+                  "width": 640,
+                  "height": 360,
+                  "displayWidth": 640,
+                  "displayHeight": 360,
+                  "bitrate": 1000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "no-preference"
+                },
+                "writes": 6,
+                "maxChunkBytes": 65536,
+                "validation": {
+                  "frames": 60,
+                  "duration": 2,
+                  "width": 640,
+                  "bytes": 168978
+                }
+              },
+              {
+                "codec": "avc",
+                "fastStart": false,
+                "ms": 82.5,
+                "finalizeMs": 11.7,
+                "packets": 60,
+                "actualConfig": {
+                  "codec": "avc1.640016",
+                  "width": 640,
+                  "height": 360,
+                  "displayWidth": 640,
+                  "displayHeight": 360,
+                  "bitrate": 1000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "no-preference",
+                  "avc": {
+                    "format": "avc"
+                  }
+                },
+                "writes": 5,
+                "maxChunkBytes": 65536,
+                "validation": {
+                  "frames": 60,
+                  "duration": 2,
+                  "width": 640,
+                  "bytes": 245246
+                }
+              },
+              {
+                "codec": "avc",
+                "fastStart": "fragmented",
+                "ms": 88.4,
+                "finalizeMs": 14.9,
+                "packets": 60,
+                "actualConfig": {
+                  "codec": "avc1.640016",
+                  "width": 640,
+                  "height": 360,
+                  "displayWidth": 640,
+                  "displayHeight": 360,
+                  "bitrate": 1000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "no-preference",
+                  "avc": {
+                    "format": "avc"
+                  }
+                },
+                "writes": 4,
+                "maxChunkBytes": 65536,
+                "validation": {
+                  "frames": 60,
+                  "duration": 2,
+                  "width": 640,
+                  "bytes": 245402
+                }
+              }
+            ],
+            "cancellation": [
+              {
+                "managed": false,
+                "writes": null,
+                "preservedOriginal": false,
+                "bytes": 39
+              },
+              {
+                "managed": true,
+                "writes": 1,
+                "preservedOriginal": true,
+                "bytes": 8
+              }
+            ],
+            "injectedFailure": {
+              "surfaced": true,
+              "writes": 1,
+              "error": "QuotaExceededError: Injected quota failure"
+            }
+          }
+        },
+        {
+          "name": "routing",
+          "value": {
+            "eligibility": {
+              "original": {
+                "eligible": true
+              },
+              "gainChanged": {
+                "eligible": false,
+                "reason": "audio gain or mute changes require re-encoding"
+              }
+            },
+            "runs": [
+              {
+                "route": "remux",
+                "trial": 0,
+                "ms": 4.8,
+                "videoPreserved": true,
+                "gainRatio": 1.0033088337560618,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.98,
+                  "width": 640,
+                  "bytes": 210497
+                }
+              },
+              {
+                "route": "hybrid",
+                "trial": 0,
+                "ms": 21,
+                "videoPreserved": true,
+                "gainRatio": 0.5004822125520252,
+                "validation": {
+                  "frames": 60,
+                  "duration": 2,
+                  "width": 640,
+                  "bytes": 210907
+                }
+              },
+              {
+                "route": "full",
+                "trial": 0,
+                "ms": 227.9,
+                "videoPreserved": false,
+                "gainRatio": 0.5004822125520252,
+                "validation": {
+                  "frames": 60,
+                  "duration": 2,
+                  "width": 640,
+                  "bytes": 205150
+                }
+              },
+              {
+                "route": "full",
+                "trial": 1,
+                "ms": 177.7,
+                "videoPreserved": false,
+                "gainRatio": 0.5004822125520252,
+                "validation": {
+                  "frames": 60,
+                  "duration": 2,
+                  "width": 640,
+                  "bytes": 205150
+                }
+              },
+              {
+                "route": "hybrid",
+                "trial": 1,
+                "ms": 21.5,
+                "videoPreserved": true,
+                "gainRatio": 0.5004822125520252,
+                "validation": {
+                  "frames": 60,
+                  "duration": 2,
+                  "width": 640,
+                  "bytes": 210907
+                }
+              },
+              {
+                "route": "remux",
+                "trial": 1,
+                "ms": 3.5,
+                "videoPreserved": true,
+                "gainRatio": 1.0033088337560618,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.98,
+                  "width": 640,
+                  "bytes": 210497
+                }
+              },
+              {
+                "route": "remux",
+                "trial": 2,
+                "ms": 4,
+                "videoPreserved": true,
+                "gainRatio": 1.0033088337560618,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.98,
+                  "width": 640,
+                  "bytes": 210497
+                }
+              },
+              {
+                "route": "hybrid",
+                "trial": 2,
+                "ms": 22.4,
+                "videoPreserved": true,
+                "gainRatio": 0.5004822125520252,
+                "validation": {
+                  "frames": 60,
+                  "duration": 2,
+                  "width": 640,
+                  "bytes": 210907
+                }
+              },
+              {
+                "route": "full",
+                "trial": 2,
+                "ms": 188.7,
+                "videoPreserved": false,
+                "gainRatio": 0.5004822125520252,
+                "validation": {
+                  "frames": 60,
+                  "duration": 2,
+                  "width": 640,
+                  "bytes": 205150
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "throughput",
+          "value": {
+            "runs": [
+              {
+                "trial": 0,
+                "direct": false,
+                "layers": 1,
+                "parallel": false,
+                "ms": 88.3,
+                "decodeMs": 32.50000000372529,
+                "encodeMs": 53.49999999627471,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 187825
+                }
+              },
+              {
+                "trial": 0,
+                "direct": true,
+                "layers": 1,
+                "parallel": false,
+                "ms": 84.4,
+                "decodeMs": 4.899999998509884,
+                "encodeMs": 69.89999999850988,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 184592
+                }
+              },
+              {
+                "trial": 0,
+                "direct": false,
+                "layers": 2,
+                "parallel": false,
+                "ms": 157.6,
+                "decodeMs": 36.19999999180436,
+                "encodeMs": 115.40000000596046,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 224658
+                }
+              },
+              {
+                "trial": 0,
+                "direct": false,
+                "layers": 2,
+                "parallel": true,
+                "ms": 164.3,
+                "decodeMs": 41.599999994039536,
+                "encodeMs": 118.40000001341105,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 224658
+                }
+              },
+              {
+                "trial": 0,
+                "direct": false,
+                "layers": 4,
+                "parallel": false,
+                "ms": 400.8,
+                "decodeMs": 57.399999998509884,
+                "encodeMs": 335.7000000104308,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 252391
+                }
+              },
+              {
+                "trial": 0,
+                "direct": false,
+                "layers": 4,
+                "parallel": true,
+                "ms": 332.9,
+                "decodeMs": 46.30000001192093,
+                "encodeMs": 279.19999999552965,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 252391
+                }
+              },
+              {
+                "trial": 1,
+                "direct": false,
+                "layers": 4,
+                "parallel": true,
+                "ms": 330.1,
+                "decodeMs": 47.79999999701977,
+                "encodeMs": 273.6000000014901,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 252391
+                }
+              },
+              {
+                "trial": 1,
+                "direct": false,
+                "layers": 4,
+                "parallel": false,
+                "ms": 391.6,
+                "decodeMs": 57.99999999627471,
+                "encodeMs": 326.1000000052154,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 252391
+                }
+              },
+              {
+                "trial": 1,
+                "direct": false,
+                "layers": 2,
+                "parallel": true,
+                "ms": 235.8,
+                "decodeMs": 60,
+                "encodeMs": 172.3999999947846,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 224658
+                }
+              },
+              {
+                "trial": 1,
+                "direct": false,
+                "layers": 2,
+                "parallel": false,
+                "ms": 210.5,
+                "decodeMs": 47.20000000298023,
+                "encodeMs": 158.5,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 224658
+                }
+              },
+              {
+                "trial": 1,
+                "direct": true,
+                "layers": 1,
+                "parallel": false,
+                "ms": 80,
+                "decodeMs": 7.399999998509884,
+                "encodeMs": 63,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 184592
+                }
+              },
+              {
+                "trial": 1,
+                "direct": false,
+                "layers": 1,
+                "parallel": false,
+                "ms": 101.5,
+                "decodeMs": 35.60000001639128,
+                "encodeMs": 59.79999999701977,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 187825
+                }
+              },
+              {
+                "trial": 2,
+                "direct": false,
+                "layers": 1,
+                "parallel": false,
+                "ms": 101.8,
+                "decodeMs": 35.900000005960464,
+                "encodeMs": 61.899999994784594,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 187825
+                }
+              },
+              {
+                "trial": 2,
+                "direct": true,
+                "layers": 1,
+                "parallel": false,
+                "ms": 80.7,
+                "decodeMs": 4.599999997764826,
+                "encodeMs": 66.20000000298023,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 184592
+                }
+              },
+              {
+                "trial": 2,
+                "direct": false,
+                "layers": 2,
+                "parallel": false,
+                "ms": 217.8,
+                "decodeMs": 49.69999999925494,
+                "encodeMs": 163,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 224658
+                }
+              },
+              {
+                "trial": 2,
+                "direct": false,
+                "layers": 2,
+                "parallel": true,
+                "ms": 295.1,
+                "decodeMs": 66.60000000149012,
+                "encodeMs": 218.19999999925494,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 224658
+                }
+              },
+              {
+                "trial": 2,
+                "direct": false,
+                "layers": 4,
+                "parallel": false,
+                "ms": 494,
+                "decodeMs": 66.8999999910593,
+                "encodeMs": 419.40000000968575,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 252391
+                }
+              },
+              {
+                "trial": 2,
+                "direct": false,
+                "layers": 4,
+                "parallel": true,
+                "ms": 493.2,
+                "decodeMs": 76.20000000298023,
+                "encodeMs": 409.8999999985099,
+                "validation": {
+                  "frames": 60,
+                  "duration": 1.967,
+                  "width": 640,
+                  "bytes": 252391
+                }
+              }
+            ],
+            "heapAfter": 27385015
+          }
+        },
+        {
+          "name": "pipelineStrategyBenchmark",
+          "value": {
+            "environment": {
+              "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.0.0 Safari/537.36",
+              "secureContext": true,
+              "crossOriginIsolated": false,
+              "logicalCores": 20,
+              "deviceMemoryGiB": 16,
+              "videoEncoder": true,
+              "audioEncoder": true,
+              "savePicker": true,
+              "opfs": true,
+              "offlineAudioContext": true,
+              "webgpu": true,
+              "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+              "heap": 60434461
+            },
+            "currentPlan": {
+              "video": "direct",
+              "audio": "encode",
+              "codec": "vp8"
+            },
+            "warmupMs": [
+              {
+                "video": "composite",
+                "audioWindowSeconds": 1,
+                "totalMs": 416.80000000074506
+              },
+              {
+                "video": "composite",
+                "audioWindowSeconds": 4,
+                "totalMs": 399.5
+              },
+              {
+                "video": "direct",
+                "audioWindowSeconds": 1,
+                "totalMs": 296.80000000074506
+              },
+              {
+                "video": "direct",
+                "audioWindowSeconds": 4,
+                "totalMs": 305.5
+              }
+            ],
+            "runs": [
+              {
+                "trial": 0,
+                "warmup": false,
+                "video": "composite",
+                "audioWindowSeconds": 1,
+                "totalMs": 409,
+                "stages": {
+                  "Audio window preparation (includes waits/backpressure)": 16,
+                  "Audio encoder/mux admission (includes waits/backpressure)": 4,
+                  "Source frame decode wait (summed) (includes waits/backpressure)": 130,
+                  "Canvas composition (includes waits/backpressure)": 229,
+                  "Video encoder/mux admission (includes waits/backpressure)": 14,
+                  "Mux finalization (includes waits/backpressure)": 6,
+                  "Main thread": 408
+                },
+                "bytes": 954866
+              },
+              {
+                "trial": 0,
+                "warmup": false,
+                "video": "composite",
+                "audioWindowSeconds": 4,
+                "totalMs": 403.5,
+                "stages": {
+                  "Audio window preparation (includes waits/backpressure)": 19,
+                  "Audio encoder/mux admission (includes waits/backpressure)": 3,
+                  "Source frame decode wait (summed) (includes waits/backpressure)": 134,
+                  "Canvas composition (includes waits/backpressure)": 219,
+                  "Video encoder/mux admission (includes waits/backpressure)": 14,
+                  "Mux finalization (includes waits/backpressure)": 5,
+                  "Main thread": 403
+                },
+                "bytes": 954866
+              },
+              {
+                "trial": 0,
+                "warmup": false,
+                "video": "direct",
+                "audioWindowSeconds": 1,
+                "totalMs": 296.5,
+                "stages": {
+                  "Audio window preparation (includes waits/backpressure)": 13,
+                  "Audio encoder/mux admission (includes waits/backpressure)": 3,
+                  "Source frame decode wait (summed) (includes waits/backpressure)": 24,
+                  "Video encoder/mux admission (includes waits/backpressure)": 238,
+                  "Mux finalization (includes waits/backpressure)": 11,
+                  "Main thread": 296
+                },
+                "bytes": 943781
+              },
+              {
+                "trial": 0,
+                "warmup": false,
+                "video": "direct",
+                "audioWindowSeconds": 4,
+                "totalMs": 298.19999999925494,
+                "stages": {
+                  "Audio window preparation (includes waits/backpressure)": 11,
+                  "Audio encoder/mux admission (includes waits/backpressure)": 3,
+                  "Source frame decode wait (summed) (includes waits/backpressure)": 16,
+                  "Video encoder/mux admission (includes waits/backpressure)": 254,
+                  "Mux finalization (includes waits/backpressure)": 9,
+                  "Main thread": 297
+                },
+                "bytes": 943781
+              },
+              {
+                "trial": 1,
+                "warmup": false,
+                "video": "direct",
+                "audioWindowSeconds": 4,
+                "totalMs": 343.80000000074506,
+                "stages": {
+                  "Audio window preparation (includes waits/backpressure)": 15,
+                  "Audio encoder/mux admission (includes waits/backpressure)": 4,
+                  "Source frame decode wait (summed) (includes waits/backpressure)": 17,
+                  "Video encoder/mux admission (includes waits/backpressure)": 292,
+                  "Mux finalization (includes waits/backpressure)": 9,
+                  "Main thread": 343
+                },
+                "bytes": 943781,
+                "validation": {
+                  "frames": 240,
+                  "duration": 8,
+                  "width": 640,
+                  "bytes": 943781
+                }
+              },
+              {
+                "trial": 1,
+                "warmup": false,
+                "video": "direct",
+                "audioWindowSeconds": 1,
+                "totalMs": 283.19999999925494,
+                "stages": {
+                  "Audio window preparation (includes waits/backpressure)": 14,
+                  "Audio encoder/mux admission (includes waits/backpressure)": 4,
+                  "Source frame decode wait (summed) (includes waits/backpressure)": 24,
+                  "Video encoder/mux admission (includes waits/backpressure)": 222,
+                  "Mux finalization (includes waits/backpressure)": 10,
+                  "Main thread": 282
+                },
+                "bytes": 943781,
+                "validation": {
+                  "frames": 240,
+                  "duration": 8,
+                  "width": 640,
+                  "bytes": 943781
+                }
+              },
+              {
+                "trial": 1,
+                "warmup": false,
+                "video": "composite",
+                "audioWindowSeconds": 4,
+                "totalMs": 386.1000000014901,
+                "stages": {
+                  "Audio window preparation (includes waits/backpressure)": 12,
+                  "Audio encoder/mux admission (includes waits/backpressure)": 4,
+                  "Source frame decode wait (summed) (includes waits/backpressure)": 138,
+                  "Canvas composition (includes waits/backpressure)": 207,
+                  "Video encoder/mux admission (includes waits/backpressure)": 13,
+                  "Mux finalization (includes waits/backpressure)": 3,
+                  "Main thread": 385
+                },
+                "bytes": 954866,
+                "validation": {
+                  "frames": 240,
+                  "duration": 8,
+                  "width": 640,
+                  "bytes": 954866
+                }
+              },
+              {
+                "trial": 1,
+                "warmup": false,
+                "video": "composite",
+                "audioWindowSeconds": 1,
+                "totalMs": 383,
+                "stages": {
+                  "Audio window preparation (includes waits/backpressure)": 15,
+                  "Audio encoder/mux admission (includes waits/backpressure)": 4,
+                  "Source frame decode wait (summed) (includes waits/backpressure)": 125,
+                  "Canvas composition (includes waits/backpressure)": 214,
+                  "Video encoder/mux admission (includes waits/backpressure)": 14,
+                  "Mux finalization (includes waits/backpressure)": 4,
+                  "Main thread": 382
+                },
+                "bytes": 954866,
+                "validation": {
+                  "frames": 240,
+                  "duration": 8,
+                  "width": 640,
+                  "bytes": 954866
+                }
+              },
+              {
+                "trial": 2,
+                "warmup": false,
+                "video": "composite",
+                "audioWindowSeconds": 1,
+                "totalMs": 402.19999999925494,
+                "stages": {
+                  "Audio window preparation (includes waits/backpressure)": 15,
+                  "Audio encoder/mux admission (includes waits/backpressure)": 3,
+                  "Source frame decode wait (summed) (includes waits/backpressure)": 137,
+                  "Canvas composition (includes waits/backpressure)": 223,
+                  "Video encoder/mux admission (includes waits/backpressure)": 14,
+                  "Mux finalization (includes waits/backpressure)": 3,
+                  "Main thread": 402
+                },
+                "bytes": 954866
+              },
+              {
+                "trial": 2,
+                "warmup": false,
+                "video": "composite",
+                "audioWindowSeconds": 4,
+                "totalMs": 386.30000000074506,
+                "stages": {
+                  "Audio window preparation (includes waits/backpressure)": 15,
+                  "Audio encoder/mux admission (includes waits/backpressure)": 4,
+                  "Source frame decode wait (summed) (includes waits/backpressure)": 128,
+                  "Canvas composition (includes waits/backpressure)": 217,
+                  "Video encoder/mux admission (includes waits/backpressure)": 13,
+                  "Mux finalization (includes waits/backpressure)": 2,
+                  "Main thread": 386
+                },
+                "bytes": 954866
+              },
+              {
+                "trial": 2,
+                "warmup": false,
+                "video": "direct",
+                "audioWindowSeconds": 1,
+                "totalMs": 291.19999999925494,
+                "stages": {
+                  "Audio window preparation (includes waits/backpressure)": 14,
+                  "Audio encoder/mux admission (includes waits/backpressure)": 3,
+                  "Source frame decode wait (summed) (includes waits/backpressure)": 23,
+                  "Video encoder/mux admission (includes waits/backpressure)": 235,
+                  "Mux finalization (includes waits/backpressure)": 8,
+                  "Main thread": 290
+                },
+                "bytes": 943781
+              },
+              {
+                "trial": 2,
+                "warmup": false,
+                "video": "direct",
+                "audioWindowSeconds": 4,
+                "totalMs": 297.19999999925494,
+                "stages": {
+                  "Audio window preparation (includes waits/backpressure)": 12,
+                  "Audio encoder/mux admission (includes waits/backpressure)": 3,
+                  "Source frame decode wait (summed) (includes waits/backpressure)": 24,
+                  "Video encoder/mux admission (includes waits/backpressure)": 243,
+                  "Mux finalization (includes waits/backpressure)": 9,
+                  "Main thread": 297
+                },
+                "bytes": 943781
+              }
+            ],
+            "validation": {
+              "videoRouteMeanAbsolutePixelDifference": 1.3564131221064815,
+              "audioWindowRmsDifference": 0,
+              "audioComparedSamples": 769296
+            },
+            "note": "Synthetic repeated two-second source, four sequential video/audio segments, 640x360 WebM/VP8. Timing excludes planner setup and output inspection."
+          }
+        },
+        {
+          "name": "workerComparison",
+          "value": {
+            "runs": [
+              {
+                "trial": 0,
+                "execution": "main",
+                "ms": 306.3,
+                "finalizeMs": 20,
+                "packets": 90,
+                "actualConfig": {
+                  "codec": "vp8",
+                  "width": 1280,
+                  "height": 720,
+                  "displayWidth": 1280,
+                  "displayHeight": 720,
+                  "bitrate": 3000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "no-preference"
+                },
+                "validation": {
+                  "frames": 90,
+                  "duration": 3,
+                  "width": 1280,
+                  "bytes": 314677
+                },
+                "endToEndMs": 417.1,
+                "heartbeat": {
+                  "count": 40,
+                  "medianMs": 10,
+                  "maxMs": 25.899999998509884
+                }
+              },
+              {
+                "trial": 0,
+                "execution": "worker",
+                "ms": 362.5,
+                "finalizeMs": 32.9,
+                "packets": 90,
+                "actualConfig": {
+                  "codec": "vp8",
+                  "width": 1280,
+                  "height": 720,
+                  "displayWidth": 1280,
+                  "displayHeight": 720,
+                  "bitrate": 3000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "no-preference"
+                },
+                "offlineAudioContext": false,
+                "validation": {
+                  "frames": 90,
+                  "duration": 3,
+                  "width": 1280,
+                  "bytes": 314677
+                },
+                "endToEndMs": 511.7,
+                "heartbeat": {
+                  "count": 52,
+                  "medianMs": 10,
+                  "maxMs": 10.199999999254942
+                }
+              },
+              {
+                "trial": 1,
+                "execution": "worker",
+                "ms": 348.6,
+                "finalizeMs": 25.1,
+                "packets": 90,
+                "actualConfig": {
+                  "codec": "vp8",
+                  "width": 1280,
+                  "height": 720,
+                  "displayWidth": 1280,
+                  "displayHeight": 720,
+                  "bitrate": 3000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "no-preference"
+                },
+                "offlineAudioContext": false,
+                "validation": {
+                  "frames": 90,
+                  "duration": 3,
+                  "width": 1280,
+                  "bytes": 314677
+                },
+                "endToEndMs": 502.2,
+                "heartbeat": {
+                  "count": 51,
+                  "medianMs": 10,
+                  "maxMs": 10.199999999254942
+                }
+              },
+              {
+                "trial": 1,
+                "execution": "main",
+                "ms": 333.9,
+                "finalizeMs": 27.7,
+                "packets": 90,
+                "actualConfig": {
+                  "codec": "vp8",
+                  "width": 1280,
+                  "height": 720,
+                  "displayWidth": 1280,
+                  "displayHeight": 720,
+                  "bitrate": 3000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "no-preference"
+                },
+                "validation": {
+                  "frames": 90,
+                  "duration": 3,
+                  "width": 1280,
+                  "bytes": 314677
+                },
+                "endToEndMs": 490.5,
+                "heartbeat": {
+                  "count": 49,
+                  "medianMs": 10,
+                  "maxMs": 24.800000000745058
+                }
+              },
+              {
+                "trial": 2,
+                "execution": "main",
+                "ms": 321.7,
+                "finalizeMs": 29.1,
+                "packets": 90,
+                "actualConfig": {
+                  "codec": "vp8",
+                  "width": 1280,
+                  "height": 720,
+                  "displayWidth": 1280,
+                  "displayHeight": 720,
+                  "bitrate": 3000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "no-preference"
+                },
+                "validation": {
+                  "frames": 90,
+                  "duration": 3,
+                  "width": 1280,
+                  "bytes": 314677
+                },
+                "endToEndMs": 417.6,
+                "heartbeat": {
+                  "count": 41,
+                  "medianMs": 10,
+                  "maxMs": 22.199999999254942
+                }
+              },
+              {
+                "trial": 2,
+                "execution": "worker",
+                "ms": 294.4,
+                "finalizeMs": 22.3,
+                "packets": 90,
+                "actualConfig": {
+                  "codec": "vp8",
+                  "width": 1280,
+                  "height": 720,
+                  "displayWidth": 1280,
+                  "displayHeight": 720,
+                  "bitrate": 3000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "no-preference"
+                },
+                "offlineAudioContext": false,
+                "validation": {
+                  "frames": 90,
+                  "duration": 3,
+                  "width": 1280,
+                  "bytes": 314677
+                },
+                "endToEndMs": 455.5,
+                "heartbeat": {
+                  "count": 46,
+                  "medianMs": 10,
+                  "maxMs": 10.199999999254942
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "backpressure",
+          "value": {
+            "runs": [
+              {
+                "delayMs": 0,
+                "writes": 65,
+                "bytes": 169071,
+                "maxActive": 1,
+                "totalMs": 80.7,
+                "ms": 80.6,
+                "finalizeMs": 10.6,
+                "packets": 60,
+                "actualConfig": {
+                  "codec": "vp8",
+                  "width": 640,
+                  "height": 360,
+                  "displayWidth": 640,
+                  "displayHeight": 360,
+                  "bitrate": 1000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "no-preference"
+                }
+              },
+              {
+                "delayMs": 2,
+                "writes": 65,
+                "bytes": 169071,
+                "maxActive": 1,
+                "totalMs": 264.3,
+                "ms": 264.3,
+                "finalizeMs": 51.3,
+                "packets": 60,
+                "actualConfig": {
+                  "codec": "vp8",
+                  "width": 640,
+                  "height": 360,
+                  "displayWidth": 640,
+                  "displayHeight": 360,
+                  "bitrate": 1000000,
+                  "alpha": "discard",
+                  "framerate": 30,
+                  "hardwareAcceleration": "no-preference"
+                }
+              }
+            ],
+            "note": "Discarding positional sink tests writer pressure; no output playback assertion here."
+          }
+        },
+        {
+          "name": "softwareAndCancellation",
+          "value": {
+            "ms": 708.9,
+            "validation": {
+              "frames": 60,
+              "duration": 2.026666666666667,
+              "width": 320,
+              "bytes": 218863
+            },
+            "canceled": true
+          }
+        }
+      ],
+      "version": "151.0.7922.34",
+      "environment": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.0.0 Safari/537.36",
+        "secureContext": true,
+        "crossOriginIsolated": false,
+        "logicalCores": 20,
+        "deviceMemoryGiB": 16,
+        "videoEncoder": true,
+        "audioEncoder": true,
+        "savePicker": true,
+        "opfs": true,
+        "offlineAudioContext": true,
+        "webgpu": true,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "heap": 21971159
+      },
+      "headlessVisibility": "visible",
+      "forcedFreeze": {
+        "ms": 965.4,
+        "finalizeMs": 1,
+        "packets": 90,
+        "actualConfig": {
+          "codec": "vp8",
+          "width": 640,
+          "height": 360,
+          "displayWidth": 640,
+          "displayHeight": 360,
+          "bitrate": 1000000,
+          "alpha": "discard",
+          "framerate": 30,
+          "hardwareAcceleration": "no-preference"
+        },
+        "wallMs": 966.9,
+        "events": [],
+        "validation": {
+          "frames": 90,
+          "duration": 3,
+          "width": 640,
+          "bytes": 267154
+        },
+        "requestedFreezeMs": 500,
+        "observedFreezeEvent": false,
+        "conclusion": "Inconclusive: protocol command accepted but no freeze event observed."
+      }
+    },
+    {
+      "name": "firefox",
+      "experiments": [],
+      "unavailable": "Error: browserType.launch: Executable doesn't exist at /home/ren/.cache/ms-playwright/firefox-1555/firefox/firefox\n╔════════════════════════════════════════════════════════════╗\n║ Looks like Playwright was just installed or updated.       ║\n║ Please run the following command to download new browsers: ║\n║                                                            ║\n║     npx playwright install                                 ║\n║                                                            ║\n║ <3 Playwright Team                                         ║\n╚════════════════════════════════════════════════════════════╝"
+    },
+    {
+      "name": "webkit",
+      "experiments": [],
+      "unavailable": "Error: browserType.launch: Executable doesn't exist at /home/ren/.cache/ms-playwright/webkit-2370/pw_run.sh\n╔════════════════════════════════════════════════════════════╗\n║ Looks like Playwright was just installed or updated.       ║\n║ Please run the following command to download new browsers: ║\n║                                                            ║\n║     npx playwright install                                 ║\n║                                                            ║\n║ <3 Playwright Team                                         ║\n╚════════════════════════════════════════════════════════════╝"
+    }
+  ]
+}

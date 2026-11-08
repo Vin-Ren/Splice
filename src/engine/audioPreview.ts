@@ -53,7 +53,8 @@ export class PreviewAudioStream {
     outPoint: number,
     private speed: number,
     private pitchSemitones: number,
-    private signal: AbortSignal
+    private signal: AbortSignal,
+    private windowSeconds = PREVIEW_WINDOW_SECONDS
   ) {
     if (
       !Number.isFinite(speed) ||
@@ -176,7 +177,7 @@ export class PreviewAudioStream {
     }
     const frames = Math.min(
       this.totalFrames - this.outputCursor,
-      Math.round(PREVIEW_WINDOW_SECONDS * this.source.sampleRate)
+      Math.round(this.windowSeconds * this.source.sampleRate)
     );
     // A little source lookahead primes WSOLA on the first window. Keep input
     // aligned to its 4096-frame blocks so output matches a continuous render.

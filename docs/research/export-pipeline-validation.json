@@ -1,0 +1,182 @@
+{
+  "date": "2026-11-08T04:52:38.170Z",
+  "browser": "151.0.7922.34",
+  "environment": "Linux headless Chromium, software graphics; short synthetic fixtures; timings include output inspection and are not comparative speed claims.",
+  "results": [
+    {
+      "test": "hybrid",
+      "worker": false,
+      "video": "copy",
+      "reasons": [],
+      "audio": "encode",
+      "hashesPreserved": true,
+      "frames": 30,
+      "duration": 2,
+      "rms": 0.07045848592852187,
+      "ms": 53.09999999962747
+    },
+    {
+      "test": "hybrid",
+      "worker": true,
+      "video": "copy",
+      "reasons": [],
+      "audio": "encode",
+      "hashesPreserved": true,
+      "frames": 30,
+      "duration": 2,
+      "rms": 0.07045848592852187,
+      "ms": 120.40000000037253
+    },
+    {
+      "test": "direct",
+      "worker": false,
+      "route": "direct",
+      "frames": 60,
+      "duration": 2,
+      "rms": null
+    },
+    {
+      "test": "direct",
+      "worker": true,
+      "route": "direct",
+      "frames": 60,
+      "duration": 2,
+      "rms": null
+    },
+    {
+      "test": "audio-copy",
+      "sourcePreserving": true,
+      "video": "copy",
+      "audio": "copy",
+      "frames": 30,
+      "duration": 2,
+      "rms": 0.14181262332168587
+    },
+    {
+      "test": "audio-copy",
+      "sourcePreserving": false,
+      "video": "direct",
+      "audio": "copy",
+      "frames": 60,
+      "duration": 2,
+      "rms": 0.14181262332168587
+    },
+    {
+      "test": "disk",
+      "preserved": true,
+      "kind": "saved",
+      "frames": 30,
+      "duration": 2,
+      "rms": 0.07045848592852187
+    },
+    {
+      "test": "encoded-limit",
+      "worker": false,
+      "code": "size-limit"
+    },
+    {
+      "test": "encoded-limit",
+      "worker": true,
+      "code": "size-limit"
+    },
+    {
+      "test": "decode-trials",
+      "decodeConcurrency": 1,
+      "frames": 60,
+      "duration": 2,
+      "rms": null
+    },
+    {
+      "test": "decode-trials",
+      "decodeConcurrency": 2,
+      "frames": 60,
+      "duration": 2,
+      "rms": null
+    },
+    {
+      "test": "decode-trials",
+      "decodeConcurrency": 4,
+      "frames": 60,
+      "duration": 2,
+      "rms": null
+    },
+    {
+      "test": "backpressure",
+      "maxActiveWrites": 1,
+      "maxChunk": 27061,
+      "closed": true
+    },
+    {
+      "test": "quota",
+      "opens": 1,
+      "aborted": true,
+      "code": "destination"
+    },
+    {
+      "test": "mp4-disk",
+      "kind": "saved",
+      "frames": 60,
+      "duration": 2,
+      "rms": null
+    },
+    {
+      "test": "mp4-mixed-disk",
+      "kind": "saved",
+      "frames": 60,
+      "duration": 2.026666666666667,
+      "rms": 0.07021942508963834
+    },
+    {
+      "test": "software-audio-copy",
+      "audio": "copy",
+      "frames": 60,
+      "duration": 2,
+      "rms": 0.14181262332168587
+    },
+    {
+      "test": "worker-fallback",
+      "frames": 60,
+      "duration": 2,
+      "rms": null
+    },
+    {
+      "test": "audio-windows",
+      "config": {
+        "channels": 1,
+        "sampleRate": 44100,
+        "speed": 1,
+        "pitch": 0,
+        "start": -0.15
+      },
+      "differenceRms": 4.442382263451612e-10,
+      "maxWindow": 48000,
+      "samples": 192000
+    },
+    {
+      "test": "audio-windows",
+      "config": {
+        "channels": 2,
+        "sampleRate": 48000,
+        "speed": 2,
+        "pitch": 7,
+        "start": 0.2
+      },
+      "differenceRms": 0,
+      "maxWindow": 48000,
+      "samples": 192000
+    },
+    {
+      "test": "audio-windows",
+      "config": {
+        "channels": 6,
+        "sampleRate": 44100,
+        "speed": 0.75,
+        "pitch": -3,
+        "start": -0.2
+      },
+      "differenceRms": 0.00025072935655032143,
+      "maxWindow": 48000,
+      "samples": 192000
+    }
+  ]
+}

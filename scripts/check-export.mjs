@@ -118,7 +118,7 @@ try {
       .locator('.export-field')
       .filter({ hasText: 'SIZE ESTIMATE' })
       .innerText();
-    assert.match(remuxField, /≈ 2\.[89] MB/);
+    assert.match(remuxField, /≈ 2\.[89] MiB/);
     assert.equal(await dialog.locator('.export-estimate .export-note').count(), 0);
     assert.equal(
       await dialog.getByRole('button', { name: /REFINE WITH SAMPLE ENCODE/i }).count(),
@@ -143,7 +143,7 @@ try {
       .locator('.export-field')
       .filter({ hasText: 'SIZE ESTIMATE' })
       .innerText();
-    assert.match(sampledField, /≈ [34]\.[0-9] MB/);
+    assert.match(sampledField, /≈ [34]\.[0-9] MiB/);
     assert.equal(await dialog.locator('.export-estimate .export-note').count(), 0);
     assert.equal(
       await dialog.getByRole('button', { name: /REFINE WITH SAMPLE ENCODE/i }).count(),
@@ -270,6 +270,9 @@ try {
     await page.evaluate(async (fast) => {
       const { project } = await import('/src/state/document.svelte.ts');
       project.settings.fastConcat = fast;
+      project.settings.format = 'webm';
+      project.settings.fps = 24;
+      project.settings.quality = 'low';
       if (fast) project.settings.resolution = 'source';
     }, fast);
     await page.getByRole('button', { name: 'EXPORT', exact: true }).click();
@@ -282,7 +285,35 @@ try {
     await rangeOption.uncheck();
     assert.equal(await page.getByTestId('export-duration').innerText(), '0:02');
     await rangeOption.check();
-    await page.getByRole('button', { name: 'START EXPORT', exact: true }).click();
+    if (!fast) {
+      await page.evaluate(() => {
+        window.showSaveFilePicker = async () => {
+          throw new DOMException('Dismissed', 'AbortError');
+        };
+      });
+      await page.getByRole('button', { name: 'START EXPORT', exact: true }).click();
+      await page.waitForFunction(
+        async () => (await import('/src/state/ui.svelte.ts')).ui.exportJob?.status === 'setup'
+      );
+      await page.evaluate(() => {
+        window.showSaveFilePicker = async () => {
+          throw new DOMException('Denied', 'NotAllowedError');
+        };
+      });
+      await page.getByRole('button', { name: 'START EXPORT', exact: true }).click();
+      await page.waitForFunction(
+        async () =>
+          (await import('/src/state/ui.svelte.ts')).ui.exportJob?.status === 'destination-choice'
+      );
+      await page.getByRole('button', { name: 'USE BUFFERED DOWNLOAD', exact: true }).click();
+    } else await page.getByRole('button', { name: 'BUFFERED DOWNLOAD', exact: true }).click();
+    // Edits after the start interaction must not alter the captured job.
+    await page.evaluate(async () => {
+      const { project } = await import('/src/state/document.svelte.ts');
+      project.settings.format = 'mp4';
+      project.settings.fps = 60;
+      project.settings.quality = 'high';
+    });
     await page.waitForFunction(() =>
       /EXPORT COMPLETE|EXPORT FAILED/.test(
         document.querySelector('.export-status')?.textContent ?? ''
@@ -308,7 +339,7 @@ try {
     await page.getByRole('button', { name: 'CLOSE', exact: true }).click();
   }
   console.log(
-    '✓ selected marker range exports a rebased 0.75s file with and without Fast Remux enabled'
+    '✓ marker exports retain captured settings; picker dismissal returns to setup and permission rejection requires an explicit buffered choice'
   );
 
   assert.deepEqual(errors, [], 'Expected no uncaught page errors');

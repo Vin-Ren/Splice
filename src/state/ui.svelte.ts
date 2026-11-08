@@ -32,7 +32,10 @@ export interface PreviewFrame {
 }
 
 export interface ExportJob {
-  status: 'setup' | 'running' | 'done' | 'error' | 'canceled';
+  status:
+    'setup' | 'running' | 'done' | 'error' | 'canceled' | 'format-retry';
+  saved?: boolean;
+  committing?: boolean;
   pct: number;
   etaSec: number | null;
   message?: string;
@@ -127,6 +130,8 @@ export const ui = $state({
   // export job (null = idle / dialog closed). Render settings now live per-project
   // in the document store (project.settings).
   exportJob: null as ExportJob | null,
+  exportReady: false,
+  exportPreparation: '',
   // Human-readable progress log for the current/last export — a running narrative
   // (stage transitions, fast-remux vs re-encode, milestones, result) shown in the
   // export dialog so a long render isn't an opaque progress bar. Reset per export.

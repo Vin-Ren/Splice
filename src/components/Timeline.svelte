@@ -4,7 +4,8 @@
     rulerInterval,
     nextMarkerColor,
     findMarkerNear,
-    snapToMarker,
+    timelineSnapTargets,
+    snapPlacement,
     nextMarker,
     prevMarker
   } from '../utils/editing.js';
@@ -32,6 +33,7 @@
   } from '../state/ui.svelte.js';
   import {
     uid,
+    snapValue,
     clipInterval,
     formatRuler,
     type Clip,
@@ -334,7 +336,7 @@
     ui.scrubbing = true; // suspend the playback clock so the drag isn't overwritten
     let t0 = xToTime(e.clientX);
     if (!e.altKey) {
-      const snap = snapToMarker(t0, doc.markers, ui.zoom, 8);
+      const snap = snapValue(t0, timelineTargets(false), ui.zoom, 10);
       if (snap.snapped) {
         t0 = snap.value;
         snapTime = snap.value;
@@ -346,7 +348,7 @@
       if (ev.pointerId !== pid) return;
       let t = xToTime(ev.clientX);
       if (!ev.altKey) {
-        const snap = snapToMarker(t, doc.markers, ui.zoom, 8);
+        const snap = snapValue(t, timelineTargets(false), ui.zoom, 10);
         if (snap.snapped) {
           t = snap.value;
           snapTime = snap.value;
@@ -396,24 +398,13 @@
       let targetTime = xToTime(ev.clientX);
       // Snap to zero, playhead, other markers, and cut boundaries unless Alt is held
       if (!ev.altKey) {
-        const snapTargets = [0, ui.playhead];
-        for (const other of doc.markers) {
-          if (other.id !== marker.id) snapTargets.push(other.time);
-        }
-        for (const c of doc.clips) {
-          const iv = clipInterval(c);
-          snapTargets.push(iv.start, iv.end);
-        }
-        const snapThresholdSec = 8 / ui.zoom;
-        let closest: number | null = null;
-        let minDiff = snapThresholdSec;
-        for (const t of snapTargets) {
-          const diff = Math.abs(t - targetTime);
-          if (diff <= minDiff) {
-            minDiff = diff;
-            closest = t;
-          }
-        }
+        const targets = timelineSnapTargets(
+          doc.clips,
+          doc.markers.filter((m) => m.id !== marker.id),
+          ui.playhead
+        );
+        const result = snapValue(targetTime, targets, ui.zoom, 10);
+        const closest = result.snapped ? result.value : null;
         if (closest !== null) {
           targetTime = closest;
           snapTime = closest;
@@ -532,18 +523,25 @@
     ]);
   }
 
-  function laneTargets(trackId: string, excludeId?: string): number[] {
-    const targets = [0, ui.playhead];
-    for (const m of doc.markers) {
-      targets.push(m.time);
-    }
-    doc.clips
-      .filter((c: Clip) => c.trackId === trackId && c.id !== excludeId)
-      .forEach((c: Clip) => {
-        const iv = clipInterval(c);
-        targets.push(iv.start, iv.end);
-      });
-    return targets;
+  function timelineTargets(includePlayhead = true, excludedIds: string[] = []) {
+    return timelineSnapTargets(
+      doc.clips,
+      doc.markers,
+      includePlayhead ? ui.playhead : undefined,
+      excludedIds
+    );
+  }
+
+  function dropPosition(e: DragEvent, asset?: Asset) {
+    const result = snapPlacement(
+      xToTime(e.clientX),
+      asset ? (asset.duration > 0 ? asset.duration : 5) : 0,
+      timelineTargets(),
+      ui.zoom,
+      e.altKey
+    );
+    snapTime = result.snap;
+    return result.value;
   }
 
   function addMarkerAtPlayhead() {
@@ -676,13 +674,7 @@
       let best = 10 / ui.zoom;
       let correction = 0;
       const selected = new Set(snap.map((s) => s.id));
-      const targets = [0, ui.playhead, ...doc.markers.map((m) => m.time)];
-      for (const c of baseClips) {
-        if (!selected.has(c.id)) {
-          const iv = clipInterval(c);
-          targets.push(iv.start, iv.end);
-        }
-      }
+      const targets = timelineSnapTargets(baseClips, doc.markers, ui.playhead, [...selected]);
       for (const c of baseClips.filter((c) => selected.has(c.id))) {
         const iv = clipInterval(c);
         for (const edge of [iv.start, iv.end])
@@ -793,7 +785,7 @@
       if (!dragged || isTouch) {
         let t = xToTime(startX);
         if (!e.altKey) {
-          const snap = snapToMarker(t, doc.markers, ui.zoom, 8);
+          const snap = snapValue(t, timelineTargets(false), ui.zoom, 10);
           if (snap.snapped) t = snap.value;
         }
         seek(t);
@@ -983,9 +975,9 @@
 
   function openBgMenu(x: number, y: number) {
     const clickTime = xToTime(x);
-    const snap = snapToMarker(clickTime, doc.markers, ui.zoom, 8);
+    const snap = snapValue(clickTime, timelineTargets(), ui.zoom, 10);
     const targetTime = snap.snapped ? snap.value : Number(clickTime.toFixed(3));
-    const near = snap.snapped ? snap.marker : findMarkerNear(doc.markers, targetTime, 8 / ui.zoom);
+    const near = findMarkerNear(doc.markers, targetTime, 8 / ui.zoom);
     const isNearPlayhead = Math.abs(targetTime - ui.playhead) * ui.zoom <= 10;
 
     const markerActions = [];
@@ -1058,33 +1050,28 @@
     const da = (window as any)._dragAsset as Asset | undefined;
     const compatible = isCompatible(trackKind, da?.kind);
     const suggestKind = da ? (da.kind === 'audio' ? 'audio' : 'video') : null;
-    let t = xToTime(e.clientX);
-    if (!e.altKey) {
-      const snap = snapToMarker(t, doc.markers, ui.zoom, 8);
-      if (snap.snapped) t = snap.value;
-    }
+    const t = dropPosition(e, da);
     dropHint = { trackId, px: t * ui.zoom, compatible, suggestKind };
   }
 
   function onLaneDragLeave(e: DragEvent) {
     if (!(e.relatedTarget && (e.currentTarget as Element).contains(e.relatedTarget as Node))) {
       dropHint = null;
+      snapTime = null;
     }
   }
 
   function onLaneDrop(e: DragEvent, trackId: string, trackKind: string) {
     dropHint = null;
+    snapTime = null;
     const id = e.dataTransfer?.getData('text/asset-id');
     if (!id) return;
     e.preventDefault();
     const da = (window as any)._dragAsset as Asset | undefined;
     const assetObj = assets.find((a: Asset) => a.id === id);
     if (!assetObj || assetObj.missing) return;
-    let t = xToTime(e.clientX);
-    if (!e.altKey) {
-      const snap = snapToMarker(t, doc.markers, ui.zoom, 8);
-      if (snap.snapped) t = snap.value;
-    }
+    const t = dropPosition(e, assetObj);
+    snapTime = null;
     if (!da || isCompatible(trackKind, da.kind)) {
       const newId = uid('c');
       dispatch({ type: 'DROP', id: newId, asset: assetObj, t, trackId });
@@ -1108,14 +1095,17 @@
     if (!da) return;
     e.preventDefault();
     newTrackHint = da.kind === 'audio' ? 'audio' : 'video';
+    dropPosition(e, da);
   }
   function onNewTrackDragLeave(e: DragEvent) {
     if (!(e.relatedTarget && (e.currentTarget as Element).contains(e.relatedTarget as Node))) {
       newTrackHint = null;
+      snapTime = null;
     }
   }
   function onNewTrackDrop(e: DragEvent) {
     newTrackHint = null;
+    snapTime = null;
     const id = e.dataTransfer?.getData('text/asset-id');
     if (!id) return;
     e.preventDefault();
@@ -1124,11 +1114,8 @@
     if (!assetObj || assetObj.missing) return;
     const kind = da ? (da.kind === 'audio' ? 'audio' : 'video') : 'video';
     const newId = uid('c');
-    let t = xToTime(e.clientX);
-    if (!e.altKey) {
-      const snap = snapToMarker(t, doc.markers, ui.zoom, 8);
-      if (snap.snapped) t = snap.value;
-    }
+    const t = dropPosition(e, assetObj);
+    snapTime = null;
     dispatch({
       type: 'CREATE_TRACK_AND_DROP',
       id: newId,
@@ -1537,7 +1524,7 @@
                     selected={doc.selectedClipIds.includes(clip.id)}
                     selectedCount={doc.selectedClipIds.length}
                     trackKind={track.kind}
-                    otherClips={doc.clips.filter((c: Clip) => c.trackId === track.id)}
+                    otherClips={doc.clips}
                     onSelect={handleSelectClip}
                     onGroupDragStart={startGroupDrag}
                     onMove={handleMoveClip}
@@ -1560,7 +1547,7 @@
                         doc.tracks.find((t) => t.id === tid)?.kind ?? '',
                         track.kind === 'audio' ? 'audio' : assetMap[clip.sourceId]?.kind
                       )}
-                    targets={laneTargets(track.id, clip.id)}
+                    targets={timelineTargets(true, [clip.id])}
                   />
                 {/each}
 

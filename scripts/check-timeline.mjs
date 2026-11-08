@@ -485,6 +485,146 @@ try {
   assert.equal(trimmed.restored, 4);
   console.log('✓ trim Escape cancellation and single-step undo');
   await reset();
+  await page.evaluate(async () => {
+    const { doc } = await import('/src/state/document.svelte.ts');
+    doc.tracks.push({ id: 'reference', kind: 'audio', name: 'Reference', muted: false });
+    Object.assign(
+      doc.clips.find((c) => c.id === 'moving'),
+      {
+        trackId: 'reference',
+        trackStart: 2,
+        out: 1
+      }
+    );
+  });
+  for (const [side, targetTime] of [
+    ['r', 3],
+    ['l', 2]
+  ]) {
+    const handle = await page.locator(`.clip[title="Left"] .clip-trim--${side}`).boundingBox();
+    const origin = await page.locator('.clip[title="Left"]').boundingBox();
+    const y = handle.y + handle.height / 2;
+    await page.mouse.move(handle.x + handle.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(origin.x + (targetTime + 0.1) * 40, y);
+    assert.equal(await page.locator('.snap-guide').count(), 1);
+    const readEdge = () =>
+      page.evaluate(async (side) => {
+        const { doc } = await import('/src/state/document.svelte.ts');
+        const c = doc.clips.find((c) => c.id === 'left');
+        return side === 'l' ? c.trackStart : c.trackStart + (c.out - c.in) / c.speed;
+      }, side);
+    assert.equal(await readEdge(), targetTime);
+    await page.keyboard.down('Alt');
+    await page.mouse.move(origin.x + (targetTime + 0.12) * 40, y);
+    assert.equal(await page.locator('.snap-guide').count(), 0);
+    assert.ok(Math.abs((await readEdge()) - (targetTime + 0.12)) < 0.03);
+    await page.keyboard.up('Alt');
+    await page.mouse.move(origin.x + (targetTime + 0.1) * 40, y);
+    await page.mouse.up();
+    assert.equal(await readEdge(), targetTime);
+    assert.equal(await page.locator('.snap-guide').count(), 0);
+    await page.evaluate(async () =>
+      (await import('/src/state/document.svelte.ts')).dispatch({ type: 'UNDO' })
+    );
+  }
+  console.log('✓ both trim edges snap across tracks, show a guide, support Alt and undo');
+  await reset();
+  await page.evaluate(async () => {
+    const { doc } = await import('/src/state/document.svelte.ts');
+    doc.tracks.push({ id: 'reference', kind: 'audio', name: 'Reference', muted: false });
+    doc.tracks.push({ id: 'empty', kind: 'audio', name: 'Empty', muted: false });
+    Object.assign(
+      doc.clips.find((c) => c.id === 'moving'),
+      {
+        trackId: 'reference',
+        trackStart: 9,
+        out: 1
+      }
+    );
+  });
+  const laneOrigin = await page.locator('.tl-lane').first().boundingBox();
+  const ruler = await page.locator('.tl-ruler').boundingBox();
+  const timelineX = (time) => laneOrigin.x + time * 40;
+  await page.mouse.click(timelineX(9.1), ruler.y + 12);
+  assert.equal(await page.evaluate(() => window.timelineTestUi.playhead), 9);
+  await page.keyboard.down('Alt');
+  await page.mouse.click(timelineX(9.12), ruler.y + 12);
+  await page.keyboard.up('Alt');
+  assert.ok(Math.abs((await page.evaluate(() => window.timelineTestUi.playhead)) - 9.12) < 0.03);
+  await page.evaluate(() => {
+    window.timelineTestUi.playhead = 0;
+  });
+  const rightClip = await page.locator('.clip[title="Right"]').boundingBox();
+  await page.mouse.move(rightClip.x + 30, rightClip.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(timelineX(9.1) + 30, rightClip.y + 30);
+  assert.equal(await page.locator('.snap-guide').count(), 1);
+  await page.mouse.up();
+  assert.equal(
+    await page.evaluate(
+      async () =>
+        (await import('/src/state/document.svelte.ts')).doc.clips.find((c) => c.id === 'right')
+          .trackStart
+    ),
+    9
+  );
+  await page.evaluate(async () => {
+    const { doc, dispatch } = await import('/src/state/document.svelte.ts');
+    dispatch({ type: 'UNDO' });
+    Object.assign(
+      doc.clips.find((c) => c.id === 'moving'),
+      { trackStart: 2 }
+    );
+    window.timelineTestUi.bladeMode = true;
+  });
+  const bladeClip = await page.locator('.clip[title="Left"]').boundingBox();
+  await page.mouse.move(timelineX(2.1), bladeClip.y + 30);
+  assert.match(await page.locator('.clip[title="Left"] .cut-preview').innerText(), /Clip edge/);
+  await page.mouse.click(timelineX(2.1), bladeClip.y + 30);
+  assert.equal(
+    await page.evaluate(
+      async () =>
+        (await import('/src/state/document.svelte.ts')).doc.clips.find((c) => c.id === 'left').out
+    ),
+    2
+  );
+  await page.evaluate(async () => {
+    const { doc, dispatch } = await import('/src/state/document.svelte.ts');
+    dispatch({ type: 'UNDO' });
+    window.timelineTestUi.bladeMode = false;
+    Object.assign(
+      doc.clips.find((c) => c.id === 'moving'),
+      { trackStart: 9 }
+    );
+  });
+  const emptyLane = page.locator('.tl-lane').nth(2);
+  const emptyBox = await emptyLane.boundingBox();
+  const transfer = await page.evaluateHandle(async () => {
+    const { assets } = await import('/src/state/document.svelte.ts');
+    window._dragAsset = assets.find((a) => a.id === 'insert');
+    const data = new DataTransfer();
+    data.setData('text/asset-id', 'insert');
+    return data;
+  });
+  const dropEvent = { dataTransfer: transfer, clientX: timelineX(7.1), clientY: emptyBox.y + 30 };
+  await emptyLane.dispatchEvent('dragover', dropEvent);
+  assert.equal(await page.locator('.snap-guide').count(), 1);
+  await emptyLane.dispatchEvent('dragover', { ...dropEvent, altKey: true });
+  assert.equal(await page.locator('.snap-guide').count(), 0);
+  await emptyLane.dispatchEvent('drop', dropEvent);
+  assert.equal(
+    await page.evaluate(
+      async () =>
+        (await import('/src/state/document.svelte.ts')).doc.clips.find(
+          (c) => c.sourceId === 'insert'
+        ).trackStart
+    ),
+    7
+  );
+  assert.equal(await page.locator('.snap-guide').count(), 0);
+  console.log('✓ seek, move, blade and asset drops snap across tracks; drops align either edge');
+  await reset();
   const noOp = await page.evaluate(async () => {
     const { doc, dispatch } = await import('/src/state/document.svelte.ts');
     dispatch({ type: 'SELECT', id: 'left' });

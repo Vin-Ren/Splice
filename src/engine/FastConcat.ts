@@ -22,6 +22,7 @@ import {
   type AudioCodec,
   type EncodedPacket
 } from 'mediabunny';
+import type { ExportDestination } from './exportDestinations.js';
 import { ExportCanceled } from './Exporter.js';
 
 export { ExportCanceled };
@@ -48,6 +49,7 @@ export interface FastConcatOptions {
   resolution: string; // project.settings.resolution; must be 'source'
   format: 'auto' | 'mp4' | 'webm'; // requested container; gates source-codec compatibility
   totalDuration?: number;
+  destination?: ExportDestination;
   onProgress: (pct: number, etaSec: number | null) => void;
   shouldCancel: () => boolean;
 }
@@ -89,6 +91,7 @@ const KEYFRAME_TOL = 1e-6;
  */
 export async function analyzeFastConcat(opts: FastConcatOptions): Promise<Analysis> {
   const { clips, files, resolution } = opts;
+  if (opts.shouldCancel()) throw new ExportCanceled();
 
   if (resolution !== 'source')
     return { eligible: false, reason: 'a resolution change requires re-encoding' };
@@ -141,6 +144,7 @@ export async function analyzeFastConcat(opts: FastConcatOptions): Promise<Analys
   const segments: Segment[] = [];
 
   for (const c of ordered) {
+    if (opts.shouldCancel()) throw new ExportCanceled();
     const file = files.get(c.assetId);
     if (!file)
       return { eligible: false, reason: 'some media is offline — re-import to fast-export' };
@@ -243,87 +247,107 @@ export async function fastConcatExport(opts: FastConcatOptions): Promise<Blob> {
 
   const container = pickContainer(videoCodec!);
   const output = new Output({
-    format: container === 'mp4' ? new Mp4OutputFormat() : new WebMOutputFormat(),
-    target: new BufferTarget()
+    format:
+      container === 'mp4'
+        ? new Mp4OutputFormat({ fastStart: opts.destination?.disk ? false : 'in-memory' })
+        : new WebMOutputFormat(),
+    target: opts.destination ? await opts.destination.open() : new BufferTarget()
   });
   const videoSource = new EncodedVideoPacketSource(videoCodec!);
   output.addVideoTrack(videoSource);
   const audioSource = audioCodec ? new EncodedAudioPacketSource(audioCodec) : null;
   if (audioSource) output.addAudioTrack(audioSource);
 
-  await output.start();
+  let success = false;
+  try {
+    await output.start();
 
-  const totalDur = segments.reduce((s, seg) => s + (seg.out - seg.in), 0) || 1;
-  let doneDur = 0;
-  const t0 = performance.now();
+    const totalDur = segments.reduce((s, seg) => s + (seg.out - seg.in), 0) || 1;
+    let doneDur = 0;
+    const t0 = performance.now();
 
-  for (const seg of segments) {
-    if (shouldCancel()) {
-      await output.cancel();
-      throw new ExportCanceled();
-    }
-    const offset = seg.trackStart - seg.in; // add to every source timestamp
-    const input = new Input({ source: new BlobSource(seg.file), formats: ALL_FORMATS });
-
-    // ── Video ──
-    const vt = await input.getPrimaryVideoTrack();
-    if (!vt) throw new Error('source lost its video track');
-    const vMeta = { decoderConfig: (await vt.getDecoderConfig()) ?? undefined };
-    const vSink = new EncodedPacketSink(vt);
-    const startPacket =
-      seg.in > EPS ? await vSink.getKeyPacket(seg.in) : await vSink.getFirstPacket();
-    let firstOfSeg = true;
-    if (startPacket) {
-      for await (const pkt of vSink.packets(startPacket)) {
-        if (shouldCancel()) {
-          await output.cancel();
-          throw new ExportCanceled();
-        }
-        if (pkt.timestamp >= seg.out - EPS) break; // reached the out point
-        const shifted = pkt.clone({ timestamp: pkt.timestamp + offset });
-        await videoSource.add(shifted, firstOfSeg ? vMeta : undefined);
-        firstOfSeg = false;
+    for (const seg of segments) {
+      if (shouldCancel()) {
+        await output.cancel();
+        throw new ExportCanceled();
       }
-    }
+      const offset = seg.trackStart - seg.in; // add to every source timestamp
+      const input = new Input({ source: new BlobSource(seg.file), formats: ALL_FORMATS });
 
-    // ── Audio (optional) ──
-    if (audioSource) {
-      const at = await input.getPrimaryAudioTrack();
-      if (at) {
-        const aMeta = { decoderConfig: (await at.getDecoderConfig()) ?? undefined };
-        const aSink = new EncodedPacketSink(at);
-        const aStart =
-          seg.in > EPS
-            ? ((await aSink.getPacket(seg.in)) ?? (await aSink.getFirstPacket()))
-            : await aSink.getFirstPacket();
-        let firstA = true;
-        if (aStart) {
-          for await (const pkt of aSink.packets(aStart)) {
-            if (pkt.timestamp >= seg.out - EPS) break;
-            if (pkt.timestamp + pkt.duration <= seg.in - EPS) continue; // before the in point
-            const shifted: EncodedPacket = pkt.clone({
-              timestamp: Math.max(0, pkt.timestamp + offset)
-            });
-            await audioSource.add(shifted, firstA ? aMeta : undefined);
-            firstA = false;
+      try {
+        // ── Video ──
+        const vt = await input.getPrimaryVideoTrack();
+        if (!vt) throw new Error('source lost its video track');
+        const vMeta = { decoderConfig: (await vt.getDecoderConfig()) ?? undefined };
+        const vSink = new EncodedPacketSink(vt);
+        const startPacket =
+          seg.in > EPS ? await vSink.getKeyPacket(seg.in) : await vSink.getFirstPacket();
+        let firstOfSeg = true;
+        if (startPacket) {
+          for await (const pkt of vSink.packets(startPacket)) {
+            if (shouldCancel()) {
+              await output.cancel();
+              throw new ExportCanceled();
+            }
+            if (pkt.timestamp >= seg.out - EPS) break; // reached the out point
+            const shifted = pkt.clone({ timestamp: pkt.timestamp + offset });
+            opts.destination?.accountPayload(shifted.byteLength);
+            await videoSource.add(shifted, firstOfSeg ? vMeta : undefined);
+            firstOfSeg = false;
           }
         }
+
+        // ── Audio (optional) ──
+        if (audioSource) {
+          const at = await input.getPrimaryAudioTrack();
+          if (at) {
+            const aMeta = { decoderConfig: (await at.getDecoderConfig()) ?? undefined };
+            const aSink = new EncodedPacketSink(at);
+            const aStart =
+              seg.in > EPS
+                ? ((await aSink.getPacket(seg.in)) ?? (await aSink.getFirstPacket()))
+                : await aSink.getFirstPacket();
+            let firstA = true;
+            if (aStart) {
+              for await (const pkt of aSink.packets(aStart)) {
+                if (shouldCancel()) throw new ExportCanceled();
+                if (pkt.timestamp >= seg.out - EPS) break;
+                if (pkt.timestamp + pkt.duration <= seg.in - EPS) continue; // before the in point
+                const shifted: EncodedPacket = pkt.clone({
+                  timestamp: Math.max(0, pkt.timestamp + offset)
+                });
+                opts.destination?.accountPayload(shifted.byteLength);
+                await audioSource.add(shifted, firstA ? aMeta : undefined);
+                firstA = false;
+              }
+            }
+          }
+        }
+      } finally {
+        input.dispose();
       }
+      doneDur += seg.out - seg.in;
+      const pct = Math.min(99, Math.round((doneDur / totalDur) * 99));
+      const elapsed = (performance.now() - t0) / 1000;
+      const eta = doneDur > 0 ? (elapsed / doneDur) * (totalDur - doneDur) : null;
+      onProgress(pct, eta);
     }
 
-    doneDur += seg.out - seg.in;
-    const pct = Math.min(99, Math.round((doneDur / totalDur) * 99));
-    const elapsed = (performance.now() - t0) / 1000;
-    const eta = doneDur > 0 ? (elapsed / doneDur) * (totalDur - doneDur) : null;
-    onProgress(pct, eta);
+    videoSource.close();
+    audioSource?.close();
+    await output.finalize();
+    if (shouldCancel()) throw new ExportCanceled();
+    success = true;
+    if (opts.destination) return new Blob([], { type: `video/${container}` });
+
+    const buffer = (output.target as BufferTarget).buffer!;
+    const mime = container === 'mp4' ? 'video/mp4' : 'video/webm';
+    onProgress(100, 0);
+    return new Blob([buffer], { type: mime });
+  } finally {
+    if (!success) {
+      await output.cancel().catch(() => {});
+      await opts.destination?.abort();
+    }
   }
-
-  videoSource.close();
-  audioSource?.close();
-  await output.finalize();
-
-  const buffer = (output.target as BufferTarget).buffer!;
-  const mime = container === 'mp4' ? 'video/mp4' : 'video/webm';
-  onProgress(100, 0);
-  return new Blob([buffer], { type: mime });
 }

@@ -2,18 +2,31 @@
   import { ui, getLoopRange } from '../state/ui.svelte.js';
   import { project } from '../state/document.svelte.js';
   import { fileStore } from '../engine/mediaStore.js';
+  import { sizeWarning, savePickerAvailable } from '../engine/exportDestinations.js';
   import { estimateExport, type ExportEstimate } from '../engine/exportEstimate.js';
   import type { ExportClip } from '../engine/Exporter.js';
   import { formatRuler } from '../utils/helpers.js';
   import ExportSettingsFields from './ExportSettingsFields.svelte';
-  import { X, Zap, CircleCheck, TriangleAlert, Download } from '@lucide/svelte';
+  import { X, CircleCheck, TriangleAlert, Download, Copy, Check } from '@lucide/svelte';
 
   function fmtSize(bytes: number | undefined): string {
     if (!bytes) return '';
-    if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+    if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
     return bytes >= 1024 * 1024
-      ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
-      : `${(bytes / 1024).toFixed(0)} KB`;
+      ? `${(bytes / 1024 / 1024).toFixed(1)} MiB`
+      : `${(bytes / 1024).toFixed(0)} KiB`;
+  }
+
+  function fmtDuration(seconds: number | null | undefined): string {
+    if (seconds == null || !Number.isFinite(seconds)) return 'Unavailable';
+    if (seconds < 1) return '<1s';
+    const total = Math.ceil(seconds);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const remainder = total % 60;
+    if (hours) return `≈ ${hours}h ${minutes}m`;
+    if (minutes) return `≈ ${minutes}m ${String(remainder).padStart(2, '0')}s`;
+    return `≈ ${remainder}s`;
   }
 
   let {
@@ -21,11 +34,13 @@
     onCancel,
     onClose,
     onRefine,
+    onRetryWebm,
     dimensions,
     totalDuration,
     clips
   }: {
     onStart: () => void;
+    onRetryWebm: () => void;
     onCancel: () => void;
     onClose: () => void;
     onRefine: (
@@ -33,7 +48,8 @@
       dimensions: { width: number; height: number },
       duration: number,
       clips: ExportClip[],
-      shouldCancel?: () => boolean
+      shouldCancel?: () => boolean,
+      signal?: AbortSignal
     ) => Promise<ExportEstimate | null>;
     dimensions: { width: number; height: number };
     totalDuration: number;
@@ -57,21 +73,23 @@
     estimate = null;
     estimating = true;
     let stale = false;
+    const controller = new AbortController();
     // Debounce edits and ignore results from superseded settings or closed dialogs.
     const timer = setTimeout(async () => {
       if (stale || revision !== settingsRevision) return;
 
-      // Compatible remuxes use packet sizes; other exports wait for the sample.
+      // Show a quick bitrate estimate while the sample measures actual export speed.
       try {
-        const quick = settings.fastConcat
-          ? await estimateExport(settings, size, plan, duration, files)
-          : null;
+        const quick = await estimateExport(
+          { ...settings, fastConcat: false },
+          size,
+          plan,
+          duration,
+          files,
+          controller.signal
+        );
+        if (quick && !stale) estimate = quick;
         if (stale || revision !== settingsRevision) return;
-        if (quick?.note.startsWith('Fast Remux')) {
-          estimate = quick;
-          estimating = false;
-          return;
-        }
       } catch {
         // Sampling can still provide an estimate if source metadata is unavailable.
       }
@@ -83,7 +101,8 @@
           size,
           duration,
           plan,
-          () => stale || revision !== settingsRevision
+          () => stale || revision !== settingsRevision,
+          controller.signal
         );
         if (stale || revision !== settingsRevision) return;
         if (sampleResult) {
@@ -99,17 +118,46 @@
     }, 150);
     return () => {
       stale = true;
+      controller.abort();
       clearTimeout(timer);
     };
   });
 
   // Keep the log scrolled to the newest line as it grows.
   let logEl: HTMLDivElement | undefined = $state();
+  let logCopyState = $state<'idle' | 'copied' | 'failed'>('idle');
+  let logCopyTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- registers the dep
     ui.exportLog.length;
     if (logEl) logEl.scrollTop = logEl.scrollHeight;
   });
+
+  async function copyExportLog() {
+    const text = ui.exportLog.join('\n');
+    try {
+      try {
+        if (!navigator.clipboard?.writeText) throw new Error('Clipboard API unavailable');
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.append(textarea);
+        textarea.select();
+        const copied = document.execCommand('copy');
+        textarea.remove();
+        if (!copied) throw new Error('Clipboard access is unavailable');
+      }
+      logCopyState = 'copied';
+    } catch {
+      logCopyState = 'failed';
+    }
+    if (logCopyTimer) clearTimeout(logCopyTimer);
+    logCopyTimer = setTimeout(() => (logCopyState = 'idle'), 1800);
+  }
 
   function fmtEta(sec: number | null): string {
     if (sec == null) return 'estimating…';
@@ -127,7 +175,9 @@
     const a = document.createElement('a');
     a.href = job.url;
     a.download = job.filename ?? 'export.mp4';
+    document.body.append(a);
     a.click();
+    a.remove();
   }
 </script>
 
@@ -184,32 +234,17 @@
                   AAC audio may use a software encoder.
                 {:else if project.settings.format === 'mp4'}
                   MP4 uses H.264 video and AAC audio, with software encoders when needed. If MP4
-                  encoding fails, export falls back to WebM.
+                  encoding fails, you can choose a WebM retry.
                 {:else}
                   WebM uses VP9, VP8 or AV1 video with Opus audio, depending on browser support.
                 {/if}
                 Encoding speed depends on your browser, device and media.
               </p>
             </section>
-            <section class="export-section" aria-labelledby="export-remux-title">
-              <label class="export-field export-field--check">
-                <span class="project-section-title" id="export-remux-title"
-                  ><Zap size={14} aria-hidden="true" /> Fast Remux</span
-                >
-                <input
-                  type="checkbox"
-                  class="export-check"
-                  bind:checked={project.settings.fastConcat}
-                />
-              </label>
-              <div class="export-note">
-                Copy compatible clips without re-encoding, keeping their source quality and format.
-                Edits that need re-encoding use the output settings above.
-              </div>
-            </section>
+            <p class="export-note" aria-live="polite">{ui.exportPreparation}</p>
             <section
               class="export-section export-estimate"
-              aria-label="Estimated file size"
+                aria-label="Estimated file size and export time"
               aria-live="polite"
             >
               <div class="export-field">
@@ -222,6 +257,30 @@
                       : 'Unavailable'}</span
                 >
               </div>
+              <div class="export-field">
+                <span class="export-label mono">EXPORT TIME</span>
+                <span class="mono"
+                  >{estimate?.durationSeconds != null
+                    ? fmtDuration(estimate.durationSeconds)
+                    : estimating
+                      ? 'Estimating…'
+                      : 'Unavailable'}</span
+                >
+              </div>
+              {#if sizeWarning(estimate?.bytes)}<p class="export-note">
+                  {sizeWarning(estimate?.bytes)}
+                </p>{/if}
+              <p class="export-note">
+                {#if savePickerAvailable()}
+                  Save to Disk opens a file picker and writes directly to the chosen file. Keep this
+                  tab in the foreground; browser or device suspension can interrupt export.
+                {:else}
+                  This browser uses its standard download flow. Keep this tab in the foreground;
+                  browser or device suspension can interrupt export.
+                {/if}
+                Decoded source audio remains cached. Software MP4 retains an encoded intermediate
+                and full mixed audio.
+              </p>
             </section>
           </div>
         {:else if ui.exportJob.status === 'running'}
@@ -238,10 +297,17 @@
           </div>
           <div class="export-eta mono">{fmtEta(ui.exportJob.etaSec)}</div>
           <div class="export-actions">
-            <button class="btn btn--mono btn--danger-ghost" onclick={onCancel}>CANCEL</button>
+            <button
+              class="btn btn--mono btn--danger-ghost"
+              disabled={ui.exportJob.committing}
+              onclick={onCancel}>CANCEL</button
+            >
           </div>
         {:else if ui.exportJob.status === 'done'}
-          <div class="export-status mono"><CircleCheck size={16} /> EXPORT COMPLETE</div>
+          <div class="export-status mono">
+            <CircleCheck size={16} />
+            {ui.exportJob.saved ? 'SAVED' : 'EXPORT COMPLETE'}
+          </div>
           <div class="export-sub">
             {ui.exportJob.filename}{ui.exportJob.sizeBytes
               ? ` · ${fmtSize(ui.exportJob.sizeBytes)}`
@@ -253,9 +319,18 @@
             </div>{/if}
           <div class="export-actions">
             <button class="btn btn--mono" onclick={onClose}>CLOSE</button>
-            <button class="btn btn--mono btn--solid" onclick={download}
-              ><Download size={14} /> DOWNLOAD</button
-            >
+            {#if !ui.exportJob.saved}<button class="btn btn--mono btn--solid" onclick={download}
+                ><Download size={14} /> DOWNLOAD</button
+              >{/if}
+          </div>
+        {:else if ui.exportJob.status === 'format-retry'}
+          <div class="export-status mono">
+            MP4 UNAVAILABLE
+          </div>
+          <p class="export-note">{ui.exportJob.message}</p>
+          <div class="export-actions">
+            <button class="btn btn--mono" onclick={onClose}>CLOSE</button>
+            <button class="btn btn--mono" onclick={onRetryWebm}>CHOOSE WEBM RETRY</button>
           </div>
         {:else if ui.exportJob.status === 'canceled'}
           <div class="export-status mono">EXPORT CANCELED</div>
@@ -274,7 +349,19 @@
              isn't an opaque bar. Shown once the export has started. -->
         {#if ui.exportLog.length && ui.exportJob.status !== 'setup'}
           <div class="export-log-wrap">
-            <div class="export-log-label mono">LOG</div>
+            <div class="export-log-head">
+              <div class="export-log-label mono">LOG</div>
+              <button
+                class="btn btn--mono export-log-copy"
+                aria-label="Copy export log"
+                aria-live="polite"
+                onclick={copyExportLog}
+              >
+                {#if logCopyState === 'copied'}<Check size={12} /> COPIED
+                {:else if logCopyState === 'failed'}COPY FAILED
+                {:else}<Copy size={12} /> COPY LOG{/if}
+              </button>
+            </div>
             <div class="export-log mono" bind:this={logEl}>
               {#each ui.exportLog as line}
                 <div class="export-log-line">{line}</div>
@@ -288,8 +375,8 @@
           <button class="btn btn--mono" onclick={onClose}>CANCEL</button>
           <button
             class="btn btn--mono btn--solid"
-            disabled={ui.exportRangeOnly && !markerRange}
-            onclick={onStart}>START EXPORT</button
+            disabled={!ui.exportReady || (ui.exportRangeOnly && !markerRange)}
+            onclick={onStart}>{savePickerAvailable() ? 'SAVE TO DISK' : 'DOWNLOAD EXPORT'}</button
           >
         </footer>
       {/if}
@@ -325,10 +412,6 @@
     gap: 12px;
     min-width: 0;
   }
-  .export-section + .export-section {
-    padding-top: 16px;
-    border-top: 1px solid var(--divider);
-  }
   .export-field {
     display: flex;
     align-items: center;
@@ -343,11 +426,6 @@
   }
   .export-field--check {
     cursor: pointer;
-  }
-  .export-field--check .project-section-title {
-    display: flex;
-    align-items: center;
-    gap: 6px;
   }
   .export-footer {
     justify-content: flex-end;
@@ -416,6 +494,18 @@
     letter-spacing: 0.14em;
     color: var(--muted);
   }
+  .export-log-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .export-log-copy {
+    align-self: flex-start;
+    min-height: 24px;
+    padding: 3px 6px;
+    font-size: 9px;
+  }
   .export-log {
     max-height: 140px;
     overflow: hidden auto;
@@ -426,6 +516,8 @@
     line-height: 1.6;
     color: var(--muted);
     overscroll-behavior: contain;
+    user-select: text;
+    -webkit-user-select: text;
   }
   .export-log-line {
     white-space: pre-wrap;

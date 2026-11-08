@@ -2,6 +2,7 @@ import {
   MARKER_COLORS,
   clipDur,
   clipInterval,
+  snapValue,
   type Clip,
   type Asset,
   type Marker,
@@ -10,6 +11,48 @@ import {
 export const MIN_CLIP_DURATION = 0.1;
 export const EDIT_EPS = 1e-9;
 export { MARKER_COLORS } from './helpers.js';
+
+export function timelineSnapTargets(
+  clips: Clip[],
+  markers: Marker[],
+  playhead?: number,
+  excludedIds: string[] = []
+) {
+  const excluded = new Set(excludedIds);
+  const targets = [0, ...(playhead == null ? [] : [playhead]), ...markers.map((m) => m.time)];
+  for (const clip of clips) {
+    if (excluded.has(clip.id)) continue;
+    const interval = clipInterval(clip);
+    targets.push(interval.start, interval.end);
+  }
+  return targets;
+}
+
+// Snap either edge of a moving/new clip while keeping its start on the timeline.
+export function snapPlacement(
+  start: number,
+  duration: number,
+  targets: number[],
+  zoom: number,
+  bypass = false
+) {
+  start = Math.max(0, start);
+  if (bypass) return { value: start, snap: null };
+  const left = snapValue(start, targets, zoom, 10);
+  const right = snapValue(
+    start + duration,
+    targets.filter((t) => t >= duration),
+    zoom,
+    10
+  );
+  if (
+    left.snapped &&
+    (!right.snapped || Math.abs(left.value - start) <= Math.abs(right.value - start - duration))
+  )
+    return { value: left.value, snap: left.value };
+  if (right.snapped) return { value: right.value - duration, snap: right.value };
+  return { value: start, snap: null };
+}
 // Prefer unused colors, then the least-used color in palette order.
 export function nextMarkerColor(markers: Marker[]): MarkerColor {
   const counts = MARKER_COLORS.map((color) => markers.filter((m) => m.color === color).length);
@@ -30,13 +73,14 @@ export function resolveCut(
   playhead: number,
   zoom: number,
   bypass = false,
-  markers: Marker[] = []
+  markers: Marker[] = [],
+  clips: Clip[] = []
 ): {
   value: number;
   snapped: boolean;
   valid: boolean;
   marker?: Marker | null;
-  snapTarget?: 'playhead' | 'marker';
+  snapTarget?: 'playhead' | 'marker' | 'clip';
 } {
   if (bypass) {
     return { value: time, snapped: false, valid: canSplit(c, time) };
@@ -46,7 +90,7 @@ export function resolveCut(
   let hit = false;
   let bestDiff = maxDiff;
   let snappedMarker: Marker | null = null;
-  let snapTarget: 'playhead' | 'marker' | undefined;
+  let snapTarget: 'playhead' | 'marker' | 'clip' | undefined;
 
   // Check playhead
   if (canSplit(c, playhead)) {
@@ -70,6 +114,17 @@ export function resolveCut(
         snappedMarker = m;
         snapTarget = 'marker';
       }
+    }
+  }
+
+  for (const target of timelineSnapTargets(clips, [], undefined, [c.id])) {
+    const d = Math.abs(time - target);
+    if (canSplit(c, target) && d <= maxDiff && (!hit || d < bestDiff)) {
+      bestDiff = d;
+      bestTime = target;
+      hit = true;
+      snappedMarker = null;
+      snapTarget = 'clip';
     }
   }
 
@@ -129,8 +184,15 @@ export function resolveTrim(
   let value = Math.max(lo, Math.min(hi, time));
   let snap: number | null = null;
   let distance = 10 / zoom;
-  if (!bypass)
-    for (const target of targets) {
+  if (!bypass) {
+    // Align either trim edge with cuts on every track, excluding the moving clip.
+    const snapTargets = [0, ...targets];
+    for (const other of clips) {
+      if (other.id === c.id) continue;
+      const interval = clipInterval(other);
+      snapTargets.push(interval.start, interval.end);
+    }
+    for (const target of snapTargets) {
       const d = Math.abs(time - target);
       if (
         target >= lo - EDIT_EPS &&
@@ -143,6 +205,7 @@ export function resolveTrim(
         distance = d;
       }
     }
+  }
   const end = c.trackStart + clipDur(c);
   const image = asset?.kind === 'image';
   const next =
