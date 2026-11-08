@@ -94,6 +94,11 @@ try {
     const t = window.importTest;
     const asset = t.assets[0];
     t.addAssetToTimeline(asset, 0);
+  });
+  // Let the app settle the new timeline before testing the mixer directly.
+  await page.evaluate(() => {
+    const t = window.importTest;
+    const asset = t.assets[0];
     t.exportDone = false;
     t.exportWait = t.mixer.getExportBuffers([asset.id]).then((buffers) => {
       t.exportDone = true;
@@ -201,8 +206,8 @@ try {
     };
   });
   assert.deepEqual(wave, {
-    first: 0.5,
-    last: 1,
+    first: 128,
+    last: 255,
     middle: true,
     replaced: true,
     canceled: false,

@@ -22,6 +22,9 @@ jobs:
       - run: pnpm exec playwright install chromium --with-deps
       - run: pnpm test:smoke
       - run: pnpm test:improvements
+      - run: pnpm test:transform:controls
+      - run: pnpm test:transform:worker
+      - run: pnpm test:export:pipeline
       - run: pnpm check
       - run: pnpm lint
       - run: pnpm test

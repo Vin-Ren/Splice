@@ -999,6 +999,16 @@ body {
   font-size: 10px;
   letter-spacing: 0.1em;
 }
+.canvas-resolution {
+  position: absolute;
+  right: 8px;
+  bottom: 7px;
+  color: #8a8a8a;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
 .canvas-mode {
   position: absolute;
   left: 8px;

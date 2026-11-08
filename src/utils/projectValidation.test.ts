@@ -102,3 +102,40 @@ describe('project file validation', () => {
     });
   });
 });
+
+describe('project transform validation', () => {
+  it('accepts legacy clips with no transform so schema migration can supply identity', () => {
+    expect(validProjectData(project())).toBe(true);
+  });
+
+  it('accepts valid persisted transforms and rejects malformed values', () => {
+    const p = project() as unknown as {
+      clips: Array<{
+        transform?: {
+          x: number;
+          y: number;
+          scaleX: number;
+          scaleY: number;
+          rotation: number;
+          flipX: boolean;
+          flipY: boolean;
+        };
+      }>;
+    };
+    p.clips[0].transform = {
+      x: 0.25,
+      y: 0.6,
+      scaleX: 1.4,
+      scaleY: 0.8,
+      rotation: -32,
+      flipX: false,
+      flipY: false
+    };
+    expect(validProjectData(p)).toBe(true);
+    p.clips[0].transform.scaleX = 0;
+    expect(validProjectData(p)).toBe(false);
+    p.clips[0].transform.scaleX = 1.4;
+    p.clips[0].transform.x = Infinity;
+    expect(validProjectData(p)).toBe(false);
+  });
+});

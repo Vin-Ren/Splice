@@ -1,3 +1,4 @@
+import { waitForResolvedFunction } from './check-harness.mjs';
 import assert from 'node:assert/strict';
 import {
   createCheckServer,
@@ -90,7 +91,7 @@ try {
   await page
     .locator('input[type=file][multiple]')
     .setInputFiles({ name: 'stacked.webm', mimeType: 'video/webm', buffer: Buffer.from(bytes) });
-  await page.waitForFunction(async () => {
+  await waitForResolvedFunction(page, async () => {
     const { assets } = await import('/src/state/document.svelte.ts');
     return assets[0] && !assets[0].loading && assets[0].audioDuration > 20;
   });
@@ -127,7 +128,8 @@ try {
     });
   });
   await page.locator('.clip').last().waitFor();
-  await page.waitForFunction(
+  await waitForResolvedFunction(
+    page,
     () =>
       window.lastEditList?.clips.length === 4 &&
       window.lastEditList.clips.every((clip) => !clip.missing)
@@ -154,7 +156,7 @@ try {
     'Paused selection must not resubmit the media edit list'
   );
   await page.getByRole('button', { name: 'Play playback', exact: true }).click();
-  await page.waitForFunction(async () => {
+  await waitForResolvedFunction(page, async () => {
     const { ui } = await import('/src/state/ui.svelte.ts');
     return ui.playing && !ui.playbackPreparing && ui.playhead > 0.1;
   });
@@ -187,6 +189,40 @@ try {
     '✓ paused, repeated, rapid and Shift selection across stacked video/audio tracks leaves playback running'
   );
 
+  // Changing the speed slider in several steps pauses once, then starts one
+  // fresh audio stream at the final speed on release. Re-cuing every pointer
+  // input made slowed playback sound like disconnected fragments.
+  await resetStats();
+  const speedSlider = page.getByRole('slider', { name: 'Clip speed slider' });
+  const speedBox = await speedSlider.boundingBox();
+  const speedStartRatio = await speedSlider.evaluate(
+    (node) => (Number(node.value) - Number(node.min)) / (Number(node.max) - Number(node.min))
+  );
+  const speedStart = {
+    x: speedBox.x + speedBox.width * speedStartRatio,
+    y: speedBox.y + speedBox.height / 2
+  };
+  await page.mouse.move(speedStart.x, speedStart.y);
+  await page.mouse.down();
+  await page.mouse.move(speedStart.x - 10, speedStart.y, { steps: 2 });
+  await page.mouse.move(speedStart.x - 24, speedStart.y, { steps: 3 });
+  await settle();
+  assert.equal(
+    await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).ui.playing),
+    false,
+    'Speed adjustment should pause audio while the slider is moving'
+  );
+  assert.equal((await stats()).streams, 0, 'Speed input repeatedly re-cued audio before release');
+  await page.mouse.up();
+  await waitForResolvedFunction(page, async () => {
+    const { ui } = await import('/src/state/ui.svelte.ts');
+    return ui.playing && !ui.playbackPreparing;
+  });
+  assert.ok((await stats()).streams > 0, 'Playback did not resume at the selected slow speed');
+  console.log(
+    '✓ speed slider avoids audio fragmentation during adjustment and resumes once on release'
+  );
+
   // Non-audio changes must also leave playback running.
   await resetStats();
   await page.evaluate(async () => {
@@ -206,14 +242,15 @@ try {
     dispatch({ type: 'BEGIN' });
     dispatch({ type: 'GAIN', v: 0.4 });
   });
-  await page.waitForFunction(() => window.playbackStats.streams > 0);
-  await page.waitForFunction(
+  await waitForResolvedFunction(page, () => window.playbackStats.streams > 0);
+  await waitForResolvedFunction(
+    page,
     async () => !(await import('/src/state/ui.svelte.ts')).ui.playbackPreparing
   );
   await resetStats();
   await page.evaluate(async () => (await import('/src/state/ui.svelte.ts')).seek(8));
-  await page.waitForFunction(() => window.playbackStats.streams > 0);
-  await page.waitForFunction(async () => {
+  await waitForResolvedFunction(page, () => window.playbackStats.streams > 0);
+  await waitForResolvedFunction(page, async () => {
     const { ui } = await import('/src/state/ui.svelte.ts');
     return ui.playing && !ui.playbackPreparing && ui.playhead >= 8;
   });
@@ -225,7 +262,8 @@ try {
     window.holdPreviewReplies = true;
   });
   await page.getByRole('button', { name: 'Play playback', exact: true }).click();
-  await page.waitForFunction(
+  await waitForResolvedFunction(
+    page,
     async () =>
       (await import('/src/state/ui.svelte.ts')).ui.playbackPreparing &&
       window.heldPreviewReplies.length === 4
@@ -249,7 +287,7 @@ try {
     window.holdPreviewReplies = false;
     window.heldPreviewReplies.splice(0).forEach((deliver) => deliver());
   });
-  await page.waitForFunction(async () => {
+  await waitForResolvedFunction(page, async () => {
     const { ui } = await import('/src/state/ui.svelte.ts');
     return ui.playing && !ui.playbackPreparing && ui.playhead > 0;
   });
@@ -257,20 +295,21 @@ try {
   await page.evaluate(async () =>
     (await import('/src/state/document.svelte.ts')).dispatch({ type: 'TOGGLE_MUTE', id: 'track0' })
   );
-  await page.waitForFunction(() => window.playbackStats.streams > 0);
-  await page.waitForFunction(
+  await waitForResolvedFunction(page, () => window.playbackStats.streams > 0);
+  await waitForResolvedFunction(
+    page,
     async () => !(await import('/src/state/ui.svelte.ts')).ui.playbackPreparing
   );
   await resetStats();
   await page.evaluate(async () =>
     (await import('/src/state/document.svelte.ts')).dispatch({ type: 'UNDO' })
   );
-  await page.waitForFunction(() => window.playbackStats.streams > 0);
+  await waitForResolvedFunction(page, () => window.playbackStats.streams > 0);
   await page.getByRole('button', { name: 'Pause playback', exact: true }).click();
   console.log(
     '✓ selection during preparation preserves in-flight windows; mute and undo still update stacked playback'
   );
   assert.deepEqual(errors, []);
 } finally {
-  await closeCheckHarness(browser, server);
+  await closeCheckHarness(server, browser);
 }

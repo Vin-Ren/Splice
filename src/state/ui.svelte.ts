@@ -32,8 +32,7 @@ export interface PreviewFrame {
 }
 
 export interface ExportJob {
-  status:
-    'setup' | 'running' | 'done' | 'error' | 'canceled' | 'format-retry';
+  status: 'setup' | 'running' | 'done' | 'error' | 'canceled' | 'format-retry';
   saved?: boolean;
   committing?: boolean;
   pct: number;
@@ -116,6 +115,9 @@ export const ui = $state({
   // shows (asset properties vs. project settings).
   lastFocused: 'asset' as 'asset' | 'clip',
   previewMode: 'timeline' as 'timeline' | 'asset',
+  // Transform inspector/handles share this editor preference; corner scaling is
+  // always proportional, while side handles are available only when unlocked.
+  transformAspectLocked: true,
   railWidth: 180,
   menu: null as MenuState | null,
   flashId: null as string | null,

@@ -45,6 +45,8 @@ export interface Clip {
   trackStart: number;
   trackId: string;
   missing?: boolean;
+  /** Optional so existing projects migrate to the identity transform. */
+  readonly transform?: Readonly<import('./mediaTransform.js').MediaTransform>;
 }
 
 export const MARKER_COLORS = ['cyan', 'yellow', 'green', 'purple', 'blue', 'orange'] as const;
@@ -346,8 +348,11 @@ export function detectKind(filename: string): AssetKind {
 
 // ─── Render / project settings (shared by the export dialog and the document store) ───
 export type ExportResolution = 'source' | '480p' | '720p' | '1080p' | '1440p' | '2160p' | 'custom';
+export type CanvasAspectRatio = 'source' | '16:9' | '9:16' | '1:1' | '4:3' | '3:2' | 'custom';
 export interface ExportSettings {
   resolution: ExportResolution;
+  /** Canvas ratio used by source and height-based resolution presets. */
+  aspectRatio?: CanvasAspectRatio;
   fps: number;
   quality: 'source' | 'high' | 'medium' | 'low';
   format: 'auto' | 'mp4' | 'webm';
@@ -376,6 +381,7 @@ export const RESOLUTION_HEIGHTS: Record<Exclude<ExportResolution, 'source' | 'cu
 
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   resolution: 'source',
+  aspectRatio: 'source',
   fps: 30,
   quality: 'source',
   format: 'auto',

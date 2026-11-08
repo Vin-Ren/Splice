@@ -18,6 +18,12 @@ import {
   type ExportSettings,
   type PasteEntry
 } from '../utils/helpers.js';
+import {
+  canonicalMediaTransform,
+  validMediaTransform,
+  withIdentityTransform,
+  type MediaTransform
+} from '../utils/mediaTransform.js';
 import { fileStore, bufferReleaser } from '../engine/mediaStore.js';
 import { getWaveform, releaseVisuals } from '../engine/visuals.svelte.js';
 
@@ -51,7 +57,7 @@ export function hasClipboard(): boolean {
 // Schema 4 added per-project name + render settings and namespaced storage (one
 // blob per project under `splice.proj.<id>`, with an active-project pointer and a
 // registry so a project switcher can be added later).
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const ACTIVE_KEY = 'splice.activeProject';
 const REGISTRY_KEY = 'splice.projects';
 const LEGACY_KEY = 'splice.doc.v2'; // pre-multi-project single-doc key (migrated on first load)
@@ -93,7 +99,8 @@ const NON_HISTORY = new Set([
   'CHANNEL_GAIN',
   'PITCH',
   'TRIM',
-  'MOVE_MARKER'
+  'MOVE_MARKER',
+  'SET_TRANSFORM'
 ]);
 
 // Convenience: build the selection fields from a single primary id (or none).
@@ -129,6 +136,7 @@ export interface Action {
   color?: MarkerColor;
   marker?: Marker;
   updates?: Partial<Omit<Marker, 'id'>>;
+  transform?: MediaTransform;
 }
 
 export function docReducer(doc: Doc, a: Action): Doc {
@@ -366,6 +374,22 @@ export function docReducer(doc: Doc, a: Action): Doc {
       if (!result || sameGeometry(c, result.clip)) return doc;
       return { ...doc, clips: clips.map((x) => (x.id === c.id ? result.clip : x)) };
     }
+    case 'SET_TRANSFORM': {
+      if (!a.clipId || !validMediaTransform(a.transform)) return doc;
+      const c = clips.find((x) => x.id === a.clipId);
+      if (
+        !c ||
+        tracks.find((t) => t.id === c.trackId)?.kind !== 'video' ||
+        !['video', 'image'].includes(assets.find((x) => x.id === c.sourceId)?.kind ?? '')
+      )
+        return doc;
+      return {
+        ...doc,
+        clips: clips.map((x) =>
+          x.id === c.id ? { ...x, transform: canonicalMediaTransform(a.transform) } : x
+        )
+      };
+    }
     case 'SPEED': {
       if (!Number.isFinite(a.v)) return doc;
       const base = a.baseClips ?? clips;
@@ -542,13 +566,45 @@ function emptyProject(id: string): LoadedProject {
   };
 }
 
+function normalizeProjectSettings(raw?: Partial<ExportSettings>): ExportSettings {
+  const settings = { ...DEFAULT_EXPORT_SETTINGS, ...(raw ?? {}) };
+  // Older projects used explicit W×H for custom resolution. Preserve that shape
+  // as a custom ratio instead of applying the new source-ratio default.
+  if (raw?.aspectRatio === undefined)
+    settings.aspectRatio = raw?.resolution === 'custom' ? 'custom' : 'source';
+  return settings;
+}
+
+/** Migrate only known .splice generations; future versions stay visibly incompatible. */
+function migratePortableProject(value: Record<string, unknown>): Record<string, unknown> | null {
+  const fileVersion = value.fileVersion,
+    schemaVersion = value.schemaVersion;
+  if (
+    !Number.isInteger(fileVersion) ||
+    !Number.isInteger(schemaVersion) ||
+    ![0, 1].includes(fileVersion as number) ||
+    (schemaVersion as number) < 1 ||
+    (schemaVersion as number) > SCHEMA_VERSION ||
+    (fileVersion === 0 && schemaVersion === SCHEMA_VERSION) ||
+    !validProjectData(value)
+  )
+    return null;
+  if (schemaVersion === SCHEMA_VERSION && fileVersion === 1) return value;
+  return {
+    ...value,
+    fileVersion: 1,
+    schemaVersion: SCHEMA_VERSION,
+    clips: (value.clips as Clip[]).map(withIdentityTransform)
+  };
+}
+
 // Parse a stored per-project blob into a LoadedProject (or null if invalid/wrong schema).
 function parseProjectBlob(id: string, raw: string | null): LoadedProject | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw);
     if (!validProjectData(parsed)) return null;
-    if (parsed.schemaVersion !== SCHEMA_VERSION) return null;
+    if (![4, SCHEMA_VERSION].includes(parsed.schemaVersion)) return null;
     let { clips, tracks } = parsed;
     const { selectedClipId } = parsed;
     if (!Array.isArray(clips) || !Array.isArray(tracks)) return null;
@@ -562,7 +618,7 @@ function parseProjectBlob(id: string, raw: string | null): LoadedProject | null 
     clips = clips
       .filter((c: Clip) => seenIds.has(c.trackId))
       .map((c: Clip) => ({
-        ...c,
+        ...withIdentityTransform(c),
         pitchSemitones: Number.isFinite(c.pitchSemitones)
           ? Math.max(-12, Math.min(12, c.pitchSemitones!))
           : 0
@@ -600,7 +656,7 @@ function parseProjectBlob(id: string, raw: string | null): LoadedProject | null 
     return {
       id,
       name: typeof parsed.name === 'string' && parsed.name ? parsed.name : DEFAULT_PROJECT_NAME,
-      settings: { ...DEFAULT_EXPORT_SETTINGS, ...(parsed.settings ?? {}) },
+      settings: normalizeProjectSettings(parsed.settings),
       doc: {
         clips,
         tracks,
@@ -629,13 +685,20 @@ function loadActiveProject(): LoadedProject {
       activeId = uid('p');
       localStorage.setItem(ACTIVE_KEY, activeId);
       if (legacy) {
-        // Re-stamp the legacy blob (schema 3) under the new key + current schema.
+        // Explicitly migrate the known pre-multiproject schema 3 blob. Never
+        // restamp unknown or future data as if it were a current project.
         try {
           const old = JSON.parse(legacy);
-          localStorage.setItem(
-            projKey(activeId),
-            JSON.stringify({ ...old, schemaVersion: SCHEMA_VERSION })
-          );
+          if (old?.schemaVersion === 3 && validProjectData(old)) {
+            localStorage.setItem(
+              projKey(activeId),
+              JSON.stringify({
+                ...old,
+                schemaVersion: SCHEMA_VERSION,
+                clips: old.clips.map(withIdentityTransform)
+              })
+            );
+          }
         } catch {
           /* ignore corrupt legacy blob */
         }
@@ -947,16 +1010,17 @@ export function projectFileName(): string {
 // Import a .splice file as a NEW project (fresh id, becomes active). Returns an error
 // string on failure, or null on success.
 export function importProjectJSON(text: string): string | null {
-  let parsed: { magic?: string };
+  let parsed: { magic?: string; fileVersion?: number; schemaVersion?: number };
   try {
     parsed = JSON.parse(text);
   } catch {
     return 'Not a valid .splice file (could not parse JSON).';
   }
   if (!parsed || parsed.magic !== PROJECT_FILE_MAGIC) return 'Not a Splice project file.';
+  const migrated = migratePortableProject(parsed as Record<string, unknown>);
+  if (!migrated) return 'Project file is corrupt or incompatible.';
   const id = uid('p');
-  // Stamp the current schema so parseProjectBlob accepts it, then reuse its validation.
-  const loaded = parseProjectBlob(id, JSON.stringify({ ...parsed, schemaVersion: SCHEMA_VERSION }));
+  const loaded = parseProjectBlob(id, JSON.stringify(migrated));
   if (!loaded) return 'Project file is corrupt or incompatible.';
   if (trimSnapshot) dispatch({ type: 'CANCEL_TRIM' });
   persistNow(); // save current project before switching into the imported one
@@ -982,8 +1046,49 @@ function sameGeometry(a: Clip, b: Clip) {
   );
 }
 let trimSnapshot: Doc | null = null;
+let transformSnapshot: Doc | null = null;
+let transformClipId: string | null = null;
 let markerDragSnapshot: Doc | null = null;
 export function dispatch(action: Action) {
+  if (action.type === 'BEGIN_TRANSFORM') {
+    transformSnapshot ??= hist.present;
+    transformClipId ??= action.clipId ?? null;
+    return;
+  }
+  if (action.type === 'COMMIT_TRANSFORM') {
+    if (!transformSnapshot) return;
+    const before = transformSnapshot;
+    transformSnapshot = null;
+    transformClipId = null;
+    if (JSON.stringify(before.clips) !== JSON.stringify(hist.present.clips)) {
+      hist.past = [...hist.past, before];
+      hist.future = [];
+      scheduleSave();
+    }
+    return;
+  }
+  if (action.type === 'CANCEL_TRANSFORM') {
+    if (transformSnapshot && transformClipId) {
+      const before = transformSnapshot.clips.find((c) => c.id === transformClipId);
+      if (before) {
+        hist.present = {
+          ...hist.present,
+          clips: hist.present.clips.map((c) => {
+            if (c.id !== transformClipId) return c;
+            if (before.transform === undefined) {
+              const { transform: _transform, ...rest } = c;
+              return rest;
+            }
+            return { ...c, transform: before.transform };
+          })
+        };
+      }
+    }
+    transformSnapshot = null;
+    transformClipId = null;
+    scheduleSave();
+    return;
+  }
   if (action.type === 'BEGIN_TRIM') {
     trimSnapshot ??= hist.present;
     return;

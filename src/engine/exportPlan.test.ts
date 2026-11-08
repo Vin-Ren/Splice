@@ -76,6 +76,24 @@ describe('immutable export plans', () => {
     expect(Object.isFrozen(plan.snapshot.clips[0])).toBe(true);
     expect(Object.isFrozen(plan)).toBe(true);
   });
+  it('copies and freezes nested transforms in the captured export snapshot', async () => {
+    const source = snapshot();
+    source.clips[0].transform = {
+      x: 0.4,
+      y: 0.6,
+      scaleX: 1.5,
+      scaleY: 1,
+      rotation: 12,
+      flipX: false,
+      flipY: false
+    };
+    const plan = await prepareExport(source);
+    expect(Object.isFrozen(plan.snapshot.clips[0].transform)).toBe(true);
+    expect(matchesExportSnapshot(plan, source)).toBe(true);
+    source.clips[0].transform.x = 0.7;
+    expect(plan.snapshot.clips[0].transform?.x).toBe(0.4);
+    expect(matchesExportSnapshot(plan, source)).toBe(false);
+  });
   it('explicit MP4 candidates never include WebM and images require compositing', async () => {
     const plan = await prepareExport(snapshot());
     expect(plan.candidates.every((c) => c.container === 'mp4')).toBe(true);

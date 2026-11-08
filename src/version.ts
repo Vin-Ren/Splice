@@ -4,7 +4,7 @@
 // time a user loads a version newer than the one they last saw (tracked in
 // localStorage under LAST_VERSION_KEY), then records the new version.
 
-export const APP_VERSION = '0.1.7';
+export const APP_VERSION = '0.1.8';
 
 // localStorage key holding the last version the user has been shown the changelog for.
 export const LAST_VERSION_KEY = 'splice_last_version';
@@ -19,6 +19,20 @@ export interface ChangelogEntry {
 // Most recent first — the dialog renders them in this order. Add a new entry (and bump
 // APP_VERSION) on each release; the changelog pops up for users on an older version.
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.1.8',
+    date: '2026-11-08',
+    title: 'Media transforms and flexible canvas settings',
+    changes: [
+      'Move, resize, rotate and flip video and images directly in the preview, with edge and center snapping, keyboard nudging, and undoable gestures.',
+      'Set precise positions, scale percentages and rotation in Properties, link or separate width and height scaling, and use Fit, Fill and Center presets.',
+      'Choose custom canvas dimensions or match a source from project and export settings, with the same framing in preview and exported video.',
+      'Export transformed video and still-image layers together, with improved frame caching and cleanup when switching projects.',
+      'Improved export planning, direct-to-file saving, cancellation and memory use; compatible exports can preserve unchanged source video or audio.',
+      'Refined marker loops, media import cancellation and project management.',
+      'Fixed scale percentage entry, selection of overlapping media, undo during a drag, and extra undo steps from unchanged clicks.'
+    ]
+  },
   {
     version: '0.1.7',
     date: '2026-11-07',

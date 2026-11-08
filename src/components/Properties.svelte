@@ -14,6 +14,9 @@
   import type { Asset } from '../utils/helpers.js';
   import { getWaveform } from '../engine/visuals.svelte.js';
   import TimecodeInput from './TimecodeInput.svelte';
+  import { IDENTITY_TRANSFORM } from '../utils/mediaTransform.js';
+
+  let { dimensions }: { dimensions: { width: number; height: number } } = $props();
 
   // When an asset was the last thing selected, show the asset's details instead of the clip.
   const focusedAsset = $derived(
@@ -40,6 +43,104 @@
     dispatch({ type: 'CHANNEL_GAIN', channel, v: typed ? v / 100 : v });
   }
   const isImage = $derived(asset?.kind === 'image');
+  const canTransform = $derived(
+    !!clip &&
+      doc.tracks.find((t) => t.id === clip.trackId)?.kind === 'video' &&
+      (asset?.kind === 'video' || asset?.kind === 'image')
+  );
+  const mediaTransform = $derived({ ...IDENTITY_TRANSFORM, ...clip?.transform });
+  function setTransform(key: 'x' | 'y' | 'scaleX' | 'scaleY' | 'rotation', e: Event) {
+    if (!clip) return;
+    const value = Number((e.currentTarget as HTMLInputElement).value);
+    if (!Number.isFinite(value)) return;
+    const next =
+      key === 'x'
+        ? clamp(value / dimensions.width, -10000, 10000)
+        : key === 'y'
+          ? clamp(value / dimensions.height, -10000, 10000)
+          : key === 'scaleX' || key === 'scaleY'
+            ? value / 100
+            : value;
+    const transform = {
+      ...mediaTransform,
+      [key]: key === 'scaleX' || key === 'scaleY' ? clamp(next, 0.01, 100) : next
+    };
+    if (ui.transformAspectLocked && key === 'scaleX')
+      transform.scaleY = clamp(
+        mediaTransform.scaleY * (transform.scaleX / mediaTransform.scaleX),
+        0.01,
+        100
+      );
+    if (ui.transformAspectLocked && key === 'scaleY')
+      transform.scaleX = clamp(
+        mediaTransform.scaleX * (transform.scaleY / mediaTransform.scaleY),
+        0.01,
+        100
+      );
+    dispatch({ type: 'BEGIN_TRANSFORM', clipId: clip.id });
+    dispatch({ type: 'SET_TRANSFORM', clipId: clip.id, transform });
+    dispatch({ type: 'COMMIT_TRANSFORM' });
+  }
+  function applyTransform(transform: typeof mediaTransform) {
+    if (!clip) return;
+    dispatch({ type: 'BEGIN_TRANSFORM', clipId: clip.id });
+    dispatch({ type: 'SET_TRANSFORM', clipId: clip.id, transform });
+    dispatch({ type: 'COMMIT_TRANSFORM' });
+  }
+  function centerTransform() {
+    applyTransform({ ...mediaTransform, x: 0.5, y: 0.5 });
+  }
+  function fitTransform() {
+    applyTransform({ ...IDENTITY_TRANSFORM });
+  }
+  function fillTransform() {
+    if (!asset) return;
+    const projectAspect = dimensions.width / dimensions.height;
+    const sourceAspect = asset.width / asset.height;
+    const scale = Math.max(projectAspect / sourceAspect, sourceAspect / projectAspect);
+    applyTransform({ ...IDENTITY_TRANSFORM, scaleX: scale, scaleY: scale });
+  }
+  function rotateTransform(delta: number) {
+    applyTransform({ ...mediaTransform, rotation: mediaTransform.rotation + delta });
+  }
+  function resetTransform() {
+    fitTransform();
+  }
+  let nudgeKey = '';
+  function transformKeydown(e: KeyboardEvent) {
+    if (!clip || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    const label = (e.target as HTMLElement).getAttribute('aria-label') ?? '';
+    if (!label.includes('position')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (nudgeKey !== e.key) {
+      nudgeKey = e.key;
+      dispatch({ type: 'BEGIN_TRANSFORM', clipId: clip.id });
+    }
+    const step = (e.shiftKey ? 10 : 1) / keyDimension(e.key);
+    const key = e.key === 'ArrowLeft' || e.key === 'ArrowRight' ? 'x' : 'y';
+    const sign = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1;
+    dispatch({
+      type: 'SET_TRANSFORM',
+      clipId: clip.id,
+      transform: { ...mediaTransform, [key]: mediaTransform[key] + sign * step }
+    });
+  }
+  function keyDimension(key: string) {
+    return key === 'ArrowLeft' || key === 'ArrowRight' ? dimensions.width : dimensions.height;
+  }
+  function transformKeyup(e: KeyboardEvent) {
+    if (nudgeKey === e.key) {
+      nudgeKey = '';
+      dispatch({ type: 'COMMIT_TRANSFORM' });
+    }
+  }
+  function finishNudge() {
+    if (nudgeKey) {
+      nudgeKey = '';
+      dispatch({ type: 'COMMIT_TRANSFORM' });
+    }
+  }
   const timelineDur = $derived(clip ? clipDur(clip) : 0);
   const startT = $derived(clip ? clip!.trackStart : 0);
   const endT = $derived(startT + timelineDur);
@@ -68,9 +169,20 @@
   }
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
   let speedBase: typeof doc.clips | undefined;
+  let resumeAfterSpeedAdjustment = false;
   function beginSpeedAdjustment() {
+    if (speedBase) return;
     speedBase = doc.clips.map((c) => ({ ...c }));
+    resumeAfterSpeedAdjustment = ui.playing;
+    if (resumeAfterSpeedAdjustment) ui.playing = false;
     dispatch({ type: 'BEGIN' });
+  }
+  function finishSpeedAdjustment() {
+    speedBase = undefined;
+    if (resumeAfterSpeedAdjustment) {
+      resumeAfterSpeedAdjustment = false;
+      ui.playing = true;
+    }
   }
   function beginSpeedKey(e: KeyboardEvent) {
     if (
@@ -204,6 +316,122 @@
   {:else if clip && asset}
     <div class="props-title mono-caps" title={asset.name}>{asset.name}</div>
 
+    {#if canTransform}
+      <div class="prop-row">
+        <span
+          class="prop-label"
+          title="Project-frame pixels; the frame dimensions follow project settings"
+          >POSITION PX</span
+        >
+        <div class="prop-control">
+          <span class="prop-unit mono">X</span>
+          <input
+            class="prop-edit mono"
+            type="number"
+            min={-dimensions.width * 10000}
+            max={dimensions.width * 10000}
+            step="1"
+            value={(mediaTransform.x * dimensions.width).toFixed(1)}
+            aria-label="Media X position pixels"
+            onkeydown={transformKeydown}
+            onkeyup={transformKeyup}
+            onblur={finishNudge}
+            onchange={(e) => setTransform('x', e)}
+          />
+          <span class="prop-unit mono">Y</span>
+          <input
+            class="prop-edit mono"
+            type="number"
+            min={-dimensions.height * 10000}
+            max={dimensions.height * 10000}
+            step="1"
+            value={(mediaTransform.y * dimensions.height).toFixed(1)}
+            aria-label="Media Y position pixels"
+            onkeydown={transformKeydown}
+            onkeyup={transformKeyup}
+            onblur={finishNudge}
+            onchange={(e) => setTransform('y', e)}
+          />
+        </div>
+      </div>
+      <div class="prop-row">
+        <span class="prop-label">SCALE %</span>
+        <div class="prop-control">
+          <span class="prop-unit mono">X</span>
+          <input
+            class="prop-edit mono"
+            type="number"
+            min="1"
+            max="10000"
+            step="1"
+            value={(mediaTransform.scaleX * 100).toFixed(0)}
+            aria-label="Media horizontal scale percent"
+            onchange={(e) => setTransform('scaleX', e)}
+          />
+          <span class="prop-unit mono">Y</span>
+          <input
+            class="prop-edit mono"
+            type="number"
+            min="1"
+            max="10000"
+            step="1"
+            value={(mediaTransform.scaleY * 100).toFixed(0)}
+            aria-label="Media vertical scale percent"
+            onchange={(e) => setTransform('scaleY', e)}
+          />
+          <button
+            class="btn btn--mono"
+            class:active={ui.transformAspectLocked}
+            aria-label="Toggle linked media scale"
+            aria-pressed={ui.transformAspectLocked}
+            title="Keep scale proportions linked"
+            onclick={() => (ui.transformAspectLocked = !ui.transformAspectLocked)}
+            >{ui.transformAspectLocked ? 'Linked' : 'Free'}</button
+          >
+        </div>
+      </div>
+      <div class="prop-row">
+        <span class="prop-label">ROTATION °</span>
+        <div class="prop-control">
+          <input
+            class="prop-edit mono"
+            type="number"
+            step="1"
+            value={mediaTransform.rotation.toFixed(1)}
+            aria-label="Media rotation degrees"
+            onchange={(e) => setTransform('rotation', e)}
+          />
+          <button
+            class="btn btn--mono"
+            onclick={() => rotateTransform(-90)}
+            aria-label="Rotate media 90 degrees counterclockwise">−90°</button
+          >
+          <button
+            class="btn btn--mono"
+            onclick={() => rotateTransform(90)}
+            aria-label="Rotate media 90 degrees clockwise">+90°</button
+          >
+          <button class="btn btn--mono" onclick={resetTransform} aria-label="Reset media transform"
+            >Reset</button
+          >
+        </div>
+      </div>
+      <div class="prop-row">
+        <span class="prop-label">PRESETS</span>
+        <div class="prop-control">
+          <button class="btn btn--mono" onclick={centerTransform} aria-label="Center media"
+            >Center</button
+          >
+          <button class="btn btn--mono" onclick={fitTransform} aria-label="Fit media to project"
+            >Fit</button
+          >
+          <button class="btn btn--mono" onclick={fillTransform} aria-label="Fill project with media"
+            >Fill</button
+          >
+        </div>
+      </div>
+    {/if}
+
     {#if !isImage}
       <div class="prop-row">
         <span class="prop-label">SPEED</span>
@@ -229,17 +457,13 @@
             max="4"
             step="0.05"
             value={clip.speed}
+            aria-label="Clip speed slider"
             onpointerdown={beginSpeedAdjustment}
-            onpointerup={() => {
-              speedBase = undefined;
-            }}
-            onpointercancel={() => {
-              speedBase = undefined;
-            }}
+            onpointerup={finishSpeedAdjustment}
+            onpointercancel={finishSpeedAdjustment}
             onkeydown={beginSpeedKey}
-            onkeyup={() => {
-              speedBase = undefined;
-            }}
+            onkeyup={finishSpeedAdjustment}
+            onblur={finishSpeedAdjustment}
             oninput={onSpeedInput}
           />
         </div>

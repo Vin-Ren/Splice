@@ -1,6 +1,6 @@
 import { onMount } from 'svelte';
 import { assets, doc, project, flushProjectSave } from '../state/document.svelte.js';
-import { ui, getLoopRange, getDuration, RESOLUTION_HEIGHTS } from '../state/ui.svelte.js';
+import { ui, getLoopRange, getDuration } from '../state/ui.svelte.js';
 import { trimToExportRange } from '../utils/exportRange.js';
 import type { Asset, ExportSettings } from '../utils/helpers.js';
 import type { AudioMixer } from '../engine/AudioMixer.js';
@@ -25,6 +25,7 @@ import { disposeExportWorker } from '../engine/exportWorker.js';
 import { recheckExportPerformance } from '../engine/exportCapabilities.js';
 import { fileStore } from '../engine/mediaStore.js';
 import { isClipMissing } from './media.js';
+import { resolveProjectDimensions } from '../utils/projectDimensions.js';
 
 /** Editor export setup, sampling, cancellation and page-lifecycle protection.
  * Called during component initialization so Svelte owns effect cleanup.
@@ -80,41 +81,37 @@ export function createExportController(getMixer: () => AudioMixer | null) {
     ui.exportJob = { status: 'setup', pct: 0, etaSec: null };
   }
 
-  // Compute the project resolution from the chosen preset, keeping source aspect.
-  // This drives BOTH the export and the live preview canvas (encoders + the preview
-  // compositor require even dimensions), so the two always match.
+  // Resolve the project canvas size from its resolution and aspect settings.
+  // This drives BOTH export and the live preview canvas, so the two always match.
   function projectDimensions(): { width: number; height: number } {
-    const res = project.settings.resolution;
-
-    // Custom: use the explicit W×H if valid, otherwise fall back to 1920×1080.
-    if (res === 'custom') {
-      const cw = project.settings.customWidth ?? 1920;
-      const ch = project.settings.customHeight ?? 1080;
-      if (Number.isFinite(cw) && cw > 0 && Number.isFinite(ch) && ch > 0) {
-        return { width: cw - (cw % 2), height: ch - (ch % 2) };
-      }
-      return { width: 1920, height: 1080 };
-    }
-
     // Resolve the source asset — prefer the explicit base asset, then fall back to
     // the first online video/image clip on the timeline.
     const baseId = project.settings.baseAssetId;
-    const baseAsset = baseId ? assets.find((a: Asset) => a.id === baseId && a.width > 0) : null;
+    const baseAsset = baseId
+      ? assets.find(
+          (a: Asset) =>
+            a.id === baseId &&
+            (a.kind === 'video' || a.kind === 'image') &&
+            a.width > 0 &&
+            a.height > 0
+        )
+      : null;
     const firstVideo =
       baseAsset ??
       doc.clips
         .filter((c) => !isClipMissing(c))
         .map((c) => assets.find((a: Asset) => a.id === c.sourceId))
-        .find((a) => a && (a.kind === 'video' || a.kind === 'image') && a.width > 0);
-    const srcW = firstVideo?.width || 1280;
-    const srcH = firstVideo?.height || 720;
-
-    if (res === 'source') {
-      return { width: srcW - (srcW % 2), height: srcH - (srcH % 2) };
-    }
-    const targetH = RESOLUTION_HEIGHTS[res as Exclude<typeof res, 'source' | 'custom'>];
-    const w = Math.round((srcW / srcH) * targetH);
-    return { width: w - (w % 2), height: targetH - (targetH % 2) };
+        .find(
+          (a) => a && (a.kind === 'video' || a.kind === 'image') && a.width > 0 && a.height > 0
+        ) ??
+      assets.find(
+        (a: Asset) => (a.kind === 'video' || a.kind === 'image') && a.width > 0 && a.height > 0
+      ) ??
+      null;
+    return resolveProjectDimensions(
+      project.settings,
+      firstVideo ? { width: firstVideo.width, height: firstVideo.height } : null
+    );
   }
 
   function buildExportClips(): ExportClip[] {
@@ -135,6 +132,7 @@ export function createExportController(getMixer: () => AudioMixer | null) {
           out: c.out,
           speed: c.speed,
           pitchSemitones: c.pitchSemitones ?? 0,
+          transform: c.transform,
           gain: c.audioDisabled ? 0 : c.gain,
           leftGain: c.leftGain,
           rightGain: c.rightGain,
@@ -318,7 +316,9 @@ export function createExportController(getMixer: () => AudioMixer | null) {
   async function startExport() {
     if (active) return;
     const plan = prepared;
-    if (!plan || !ui.exportReady || !matchesExportSnapshot(plan, captureSnapshot())) {
+    const currentSnapshot = captureSnapshot();
+    const snapshotMatches = !!plan && matchesExportSnapshot(plan, currentSnapshot);
+    if (!plan || !ui.exportReady || !snapshotMatches) {
       ui.exportReady = false;
       recalibration++;
       return;
@@ -384,9 +384,9 @@ export function createExportController(getMixer: () => AudioMixer | null) {
       flushProjectSave();
       checkExport(signal);
       logExport(
-        `Source PCM · export working set ${(
-          retainedAudioBytes(audioBuffers) / 1024 ** 2
-        ).toFixed(1)} MiB · mixer cache ${((getMixer()?.retainedBytes ?? 0) / 1024 ** 2).toFixed(1)} MiB. ${plan.qualifications.join(' ')}`
+        `Source PCM · export working set ${(retainedAudioBytes(audioBuffers) / 1024 ** 2).toFixed(
+          1
+        )} MiB · mixer cache ${((getMixer()?.retainedBytes ?? 0) / 1024 ** 2).toFixed(1)} MiB. ${plan.qualifications.join(' ')}`
       );
       const result = await executeExport(plan, destination, {
         signal,

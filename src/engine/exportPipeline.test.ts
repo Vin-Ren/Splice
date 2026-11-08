@@ -4,12 +4,12 @@ import { ExportError } from './exportErrors.js';
 import type { ExportPlan } from './exportPlan.js';
 import type { ExportDestination } from './exportDestinations.js';
 import { BufferTarget } from 'mediabunny';
-const { native } = vi.hoisted(() => ({ native: vi.fn() }));
+const { native, software } = vi.hoisted(() => ({ native: vi.fn(), software: vi.fn() }));
 vi.mock('./nativeExport.js', () => ({ executeNative: native }));
 vi.mock('./exportWorker.js', () => ({ executeInWorker: async () => false }));
 vi.mock('./exportAudio.js', () => ({ exportAudioWindows: async function* () {} }));
 vi.mock('./exportAac.js', () => ({ ensureAac: async () => {} }));
-vi.mock('./Exporter.js', () => ({ ensureAac: async () => {}, executeSoftwareMp4: async () => {} }));
+vi.mock('./Exporter.js', () => ({ ensureAac: async () => {}, executeSoftwareMp4: software }));
 function fixtures() {
   const plan = {
     snapshot: {
@@ -48,8 +48,49 @@ function fixtures() {
 }
 beforeEach(() => {
   native.mockReset();
+  software.mockReset();
 });
 describe('export attempt ownership', () => {
+  it.each([false, true])(
+    'logs stage timings and destination commit for software=%s',
+    async (isSoftware) => {
+      const { plan, destination, options } = fixtures();
+      const selectedPlan = {
+        ...plan,
+        candidates: [{ ...plan.candidates[0], software: isSoftware }]
+      };
+      const logs: string[] = [];
+      if (isSoftware) {
+        software.mockImplementationOnce(async (opts) => {
+          opts.onTiming('Source frame decode wait (summed)', 24.25);
+          opts.onTiming('Canvas composition (draw calls)', 4.125);
+          opts.onTiming('Canvas pixel readback', 2.5);
+          opts.onTiming('Software video encoding', 8.75);
+        });
+      } else {
+        native.mockImplementationOnce(async (_plan, _candidate, _target, _disk, execution) => {
+          execution.onTiming('Source frame decode wait (summed)', 24.25);
+          execution.onTiming('Canvas composition (draw calls)', 4.125);
+        });
+      }
+      await executeExport(selectedPlan, destination, {
+        ...options,
+        onLog: (line) => logs.push(line)
+      });
+      expect(logs).toContain('Source frame decode wait (summed): 24.3 ms');
+      expect(logs).toContain('Canvas composition (draw calls): 4.1 ms');
+      expect(logs.some((line) => line.includes('Concurrent stages may overlap'))).toBe(true);
+      expect(logs.some((line) => line.startsWith('Render attempt wall time'))).toBe(true);
+      expect(logs.some((line) => line.startsWith('Destination commit/download preparation'))).toBe(
+        true
+      );
+      if (isSoftware) {
+        expect(logs).toContain('Canvas pixel readback: 2.5 ms');
+        expect(logs).toContain('Software video encoding: 8.8 ms');
+      }
+      expect(destination.commit).toHaveBeenCalledOnce();
+    }
+  );
   it('retries codec failures with fresh transactions and commits once', async () => {
     const { plan, destination, options } = fixtures();
     native

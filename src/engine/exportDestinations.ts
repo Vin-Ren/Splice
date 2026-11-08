@@ -178,8 +178,7 @@ export function savePickerDiagnostics(): SavePickerDiagnostics {
       reason: 'not-in-browser'
     };
   }
-  const apiType =
-    typeof (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+  const apiType = typeof (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker;
   const secureContext = window.isSecureContext;
   const supported = secureContext && apiType === 'function';
   return {

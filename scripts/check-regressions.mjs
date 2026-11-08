@@ -1,3 +1,4 @@
+import { waitForResolvedFunction } from './check-harness.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import {
@@ -50,7 +51,8 @@ try {
     ui.zoom = 40;
   });
   await page.locator('.btn--play').click();
-  await page.waitForFunction(
+  await waitForResolvedFunction(
+    page,
     async () => {
       const { ui } = await import('/src/state/ui.svelte.ts');
       return ui.playing && ui.playhead > 0.1;
@@ -116,7 +118,7 @@ try {
     const { newProject } = await import('/src/state/document.svelte.ts');
     newProject();
   });
-  await page.waitForFunction(async () => {
+  await waitForResolvedFunction(page, async () => {
     const { doc } = await import('/src/state/document.svelte.ts');
     return doc.clips.length === 0;
   });

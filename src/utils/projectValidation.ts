@@ -6,6 +6,23 @@ const id = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 const nonnegative = (v: unknown): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0;
 const kind = (v: unknown) => ['video', 'audio', 'image'].includes(v as string);
+const validTransform = (v: unknown) => {
+  if (!record(v)) return false;
+  return (
+    [v.x, v.y, v.scaleX, v.scaleY, v.rotation].every(
+      (n) => typeof n === 'number' && Number.isFinite(n)
+    ) &&
+    Math.abs(v.x as number) <= 10000 &&
+    Math.abs(v.y as number) <= 10000 &&
+    Math.abs(v.rotation as number) <= 1e6 &&
+    (v.scaleX as number) >= 0.01 &&
+    (v.scaleX as number) <= 100 &&
+    (v.scaleY as number) >= 0.01 &&
+    (v.scaleY as number) <= 100 &&
+    typeof v.flipX === 'boolean' &&
+    typeof v.flipY === 'boolean'
+  );
+};
 
 export function validProjectData(value: unknown): boolean {
   if (!record(value) || !Array.isArray(value.tracks) || !Array.isArray(value.clips)) return false;
@@ -35,6 +52,7 @@ export function validProjectData(value: unknown): boolean {
       !nonnegative(c.speed) ||
       c.speed === 0 ||
       !nonnegative(c.gain) ||
+      (c.transform !== undefined && !validTransform(c.transform)) ||
       [c.leftGain, c.rightGain].some((v) => v !== undefined && (!nonnegative(v) || v > 2)) ||
       (c.audioDisabled !== undefined && typeof c.audioDisabled !== 'boolean') ||
       !Number.isFinite(c.trackStart + (c.out - c.in) / c.speed)
@@ -85,6 +103,11 @@ export function validProjectData(value: unknown): boolean {
       !['source', '480p', '720p', '1080p', '1440p', '2160p', 'custom'].includes(
         s.resolution as string
       )
+    )
+      return false;
+    if (
+      s.aspectRatio !== undefined &&
+      !['source', '16:9', '9:16', '1:1', '4:3', '3:2', 'custom'].includes(s.aspectRatio as string)
     )
       return false;
     if (

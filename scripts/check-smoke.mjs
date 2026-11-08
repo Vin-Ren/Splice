@@ -1,3 +1,4 @@
+import { waitForResolvedFunction } from './check-harness.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
@@ -48,7 +49,8 @@ try {
   await page.getByRole('button', { name: /Keyboard shortcuts/ }).click();
   await page.getByRole('dialog').waitFor();
   await page.keyboard.press('Escape');
-  await page.waitForFunction(
+  await waitForResolvedFunction(
+    page,
     () => document.activeElement?.getAttribute('aria-label') === 'More options'
   );
   await page.getByRole('button', { name: 'More options' }).click();
@@ -56,7 +58,8 @@ try {
   await page.locator('.onboarding').waitFor();
   await page.screenshot({ path: '/tmp/splice-onboarding.png' });
   await page.getByRole('button', { name: 'SKIP' }).click();
-  await page.waitForFunction(
+  await waitForResolvedFunction(
+    page,
     () => document.activeElement?.getAttribute('aria-label') === 'More options'
   );
   await page.getByRole('button', { name: 'More options' }).click();
@@ -70,7 +73,8 @@ try {
   assert.equal(await portfolioLink.getAttribute('target'), '_blank');
   assert.match(await portfolioLink.getAttribute('rel'), /noopener/);
   assert.match(await portfolioLink.innerText(), /opens in a new tab/);
-  await page.waitForFunction(
+  await waitForResolvedFunction(
+    page,
     () => document.activeElement?.getAttribute('aria-label') === 'Close About'
   );
   await page.keyboard.press('Escape');
@@ -151,15 +155,15 @@ try {
   await page.getByRole('button', { name: 'SETTINGS' }).click();
   const projectSettings = page.getByRole('dialog');
   await page.screenshot({ path: '/tmp/splice-project-settings-light.png' });
-  await projectSettings
-    .getByText('Saved with this project. You can also adjust these when exporting.')
-    .waitFor();
+  await projectSettings.getByRole('heading', { name: 'Canvas' }).waitFor();
   await projectSettings.locator('input[type="text"]').fill('Smoke A');
-  await selectSetting(projectSettings, 'RESOLUTION', '720p');
+  await selectSetting(projectSettings, 'Resolution', '720p');
   await selectSetting(projectSettings, 'FRAME RATE', '25');
-  await selectSetting(projectSettings, 'QUALITY', 'high');
-  await selectSetting(projectSettings, 'FORMAT', 'webm');
   await page.getByRole('button', { name: 'DONE' }).click();
+  await page.getByRole('button', { name: 'EXPORT', exact: true }).click();
+  await selectSetting(page, 'QUALITY', 'high');
+  await selectSetting(page, 'FORMAT', 'webm');
+  await page.getByRole('button', { name: 'CANCEL', exact: true }).click();
   console.log('✓ project management and project settings');
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -169,10 +173,7 @@ try {
   await touchTap(page.getByRole('button', { name: 'More options' }));
   await touchTap(page.getByRole('button', { name: 'Project Settings', exact: true }));
   await page.screenshot({ path: '/tmp/splice-project-settings-mobile.png' });
-  await page
-    .getByRole('dialog')
-    .getByText('Saved with this project. You can also adjust these when exporting.')
-    .waitFor();
+  await page.getByRole('dialog').getByRole('heading', { name: 'Canvas' }).waitFor();
   await touchTap(page.getByRole('button', { name: 'DONE' }));
   await touchTap(page.getByRole('button', { name: 'More options' }));
   await touchTap(page.getByRole('radio', { name: 'Dark' }));
@@ -203,6 +204,9 @@ try {
       .getAttribute('data-value'),
     '30'
   );
+  await page.locator('.shortcuts-dialog input[type="text"]').fill('Smoke B');
+  await page.getByRole('button', { name: 'DONE' }).click();
+  await page.getByRole('button', { name: 'EXPORT', exact: true }).click();
   assert.equal(
     await page.getByRole('combobox', { name: 'QUALITY', exact: true }).getAttribute('data-value'),
     'source'
@@ -211,9 +215,8 @@ try {
     await page.getByRole('combobox', { name: 'FORMAT', exact: true }).getAttribute('data-value'),
     'auto'
   );
-  await page.locator('.shortcuts-dialog input[type="text"]').fill('Smoke B');
   await selectSetting(page, 'QUALITY', 'low');
-  await page.getByRole('button', { name: 'DONE' }).click();
+  await page.getByRole('button', { name: 'CANCEL', exact: true }).click();
   await page.getByRole('button', { name: /Smoke B/ }).click();
   await page
     .getByRole('dialog', { name: 'Projects' })
@@ -226,6 +229,8 @@ try {
       .getAttribute('data-value'),
     '25'
   );
+  await page.getByRole('button', { name: 'DONE' }).click();
+  await page.getByRole('button', { name: 'EXPORT', exact: true }).click();
   assert.equal(
     await page.getByRole('combobox', { name: 'QUALITY', exact: true }).getAttribute('data-value'),
     'high'
@@ -234,7 +239,7 @@ try {
     await page.getByRole('combobox', { name: 'FORMAT', exact: true }).getAttribute('data-value'),
     'webm'
   );
-  await page.getByRole('button', { name: 'DONE' }).click();
+  await page.getByRole('button', { name: 'CANCEL', exact: true }).click();
   console.log('✓ project A/B settings stay independent');
 
   await page.getByRole('button', { name: /Smoke A/ }).click();
@@ -265,7 +270,8 @@ try {
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(legacyProject))
   });
-  await page.waitForFunction(
+  await waitForResolvedFunction(
+    page,
     (previousId) => localStorage.getItem('splice.activeProject') !== previousId,
     projectIdBeforeImport
   );
@@ -277,6 +283,8 @@ try {
       .getAttribute('data-value'),
     '25'
   );
+  await page.getByRole('button', { name: 'DONE' }).click();
+  await page.getByRole('button', { name: 'EXPORT', exact: true }).click();
   assert.equal(
     await page.getByRole('combobox', { name: 'QUALITY', exact: true }).getAttribute('data-value'),
     'high'
@@ -285,7 +293,7 @@ try {
     await page.getByRole('combobox', { name: 'FORMAT', exact: true }).getAttribute('data-value'),
     'webm'
   );
-  await page.getByRole('button', { name: 'DONE' }).click();
+  await page.getByRole('button', { name: 'CANCEL', exact: true }).click();
   console.log('✓ project delete confirmation and legacy .splice import/export');
 
   // Exercise the core editor path with a tiny deterministic fixture: import,
@@ -323,15 +331,19 @@ try {
   });
   await imageDurationSeconds.fill('03');
   await imageDurationSeconds.press('Tab');
-  await page.waitForFunction(async () => {
+  await waitForResolvedFunction(page, async () => {
     const { assets } = await import('/src/state/document.svelte.ts');
     return assets.find((item) => item.name === 'smoke.png')?.duration === 3;
   });
   await page.locator('.asset-row .asset-add').evaluate((button) => button.click());
-  await page.waitForFunction(async (expected) => {
-    const { doc } = await import('/src/state/document.svelte.ts');
-    return doc.clips.length === expected;
-  }, baselineClipCount + 1);
+  await waitForResolvedFunction(
+    page,
+    async (expected) => {
+      const { doc } = await import('/src/state/document.svelte.ts');
+      return doc.clips.length === expected;
+    },
+    baselineClipCount + 1
+  );
   let clipsAfterAdd = (await readEditorState()).clips;
   assert.equal(
     clipsAfterAdd,
@@ -341,7 +353,7 @@ try {
 
   await imageDurationSeconds.fill('04');
   await imageDurationSeconds.press('Tab');
-  await page.waitForFunction(async () => {
+  await waitForResolvedFunction(page, async () => {
     const { assets, doc } = await import('/src/state/document.svelte.ts');
     return (
       assets.find((item) => item.name === 'smoke.png')?.duration === 4 &&
@@ -349,10 +361,14 @@ try {
     );
   });
   await page.locator('.asset-row .asset-add').evaluate((button) => button.click());
-  await page.waitForFunction(async (expected) => {
-    const { doc } = await import('/src/state/document.svelte.ts');
-    return doc.clips.length === expected && doc.clips.some((clip) => clip.out - clip.in === 4);
-  }, baselineClipCount + 2);
+  await waitForResolvedFunction(
+    page,
+    async (expected) => {
+      const { doc } = await import('/src/state/document.svelte.ts');
+      return doc.clips.length === expected && doc.clips.some((clip) => clip.out - clip.in === 4);
+    },
+    baselineClipCount + 2
+  );
   assert.deepEqual(
     (await readEditorState()).durations.sort((a, b) => a - b),
     [3, 4]
@@ -366,7 +382,7 @@ try {
       )?.id
   );
   assert.ok(baseAssetId, 'imported image is available as a base asset');
-  await selectSetting(page, 'BASE ASSET', baseAssetId);
+  await selectSetting(page, 'Selected source', baseAssetId);
   assert.equal(
     await page.evaluate(
       async () => (await import('/src/state/document.svelte.ts')).project.settings.baseAssetId
@@ -383,12 +399,12 @@ try {
   await page.getByRole('button', { name: 'DONE' }).click();
 
   await page.getByRole('button', { name: 'Play playback' }).click();
-  await page.waitForFunction(async () => {
+  await waitForResolvedFunction(page, async () => {
     const { ui } = await import('/src/state/ui.svelte.ts');
     return ui.playing && ui.playhead > 0.1;
   });
   await page.getByRole('button', { name: 'Pause playback' }).click();
-  await page.waitForFunction(async () => {
+  await waitForResolvedFunction(page, async () => {
     const { ui } = await import('/src/state/ui.svelte.ts');
     return !ui.playing && ui.playhead > 0.1;
   });
@@ -410,24 +426,37 @@ try {
     ui.playhead = selectedClip.trackStart + 1;
   });
   await page.getByRole('button', { name: 'SPLIT' }).waitFor({ state: 'visible' });
-  await page.waitForFunction(
+  await waitForResolvedFunction(
+    page,
     () => !document.querySelector('button[data-tip^="Split selected clip"]')?.disabled
   );
   await page.getByRole('button', { name: 'SPLIT' }).click();
-  await page.waitForFunction(async (expected) => {
-    const { doc } = await import('/src/state/document.svelte.ts');
-    return doc.clips.length === expected;
-  }, clipsAfterAdd + 1);
+  await waitForResolvedFunction(
+    page,
+    async (expected) => {
+      const { doc } = await import('/src/state/document.svelte.ts');
+      return doc.clips.length === expected;
+    },
+    clipsAfterAdd + 1
+  );
   await page.getByRole('button', { name: 'UNDO' }).click();
-  await page.waitForFunction(async (expected) => {
-    const { doc } = await import('/src/state/document.svelte.ts');
-    return doc.clips.length === expected;
-  }, clipsAfterAdd);
+  await waitForResolvedFunction(
+    page,
+    async (expected) => {
+      const { doc } = await import('/src/state/document.svelte.ts');
+      return doc.clips.length === expected;
+    },
+    clipsAfterAdd
+  );
   await page.getByRole('button', { name: 'REDO' }).click();
-  await page.waitForFunction(async (expected) => {
-    const { doc } = await import('/src/state/document.svelte.ts');
-    return doc.clips.length === expected;
-  }, clipsAfterAdd + 1);
+  await waitForResolvedFunction(
+    page,
+    async (expected) => {
+      const { doc } = await import('/src/state/document.svelte.ts');
+      return doc.clips.length === expected;
+    },
+    clipsAfterAdd + 1
+  );
   const editorState = await readEditorState();
   assert.equal(editorState.clips, clipsAfterAdd + 1);
   console.log('✓ import, add, playback, split, undo/redo');
@@ -436,15 +465,9 @@ try {
   await page.screenshot({ path: '/tmp/splice-export-setup.png' });
   assert.equal(
     await page
-      .getByRole('combobox', { name: 'RESOLUTION', exact: true })
+      .getByRole('combobox', { name: 'Resolution', exact: true })
       .getAttribute('data-value'),
     '720p'
-  );
-  assert.equal(
-    await page
-      .getByRole('combobox', { name: 'FRAME RATE', exact: true })
-      .getAttribute('data-value'),
-    '25'
   );
   assert.equal(
     await page.getByRole('combobox', { name: 'QUALITY', exact: true }).getAttribute('data-value'),

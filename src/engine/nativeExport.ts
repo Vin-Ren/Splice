@@ -22,6 +22,7 @@ import type { ExportClip } from './Exporter.js';
 import type { ExportPlan, CopySegment } from './exportPlan.js';
 import type { EncoderCandidate } from './exportCapabilities.js';
 import { checkExport, ExportError } from './exportErrors.js';
+import { drawTransformedMedia } from '../utils/mediaTransform.js';
 import { avcCNeedsFix, rebuildAvcC } from './avcFix.js';
 export interface NativeExecution {
   signal: AbortSignal;
@@ -84,6 +85,9 @@ export async function executeNative(
 ) {
   const { signal, onProgress, accountPayload } = execution;
   const timing = {
+    setup: 0,
+    packetRead: 0,
+    imageDecode: 0,
     audioMix: 0,
     audioAdmission: 0,
     sourceDecode: 0,
@@ -192,6 +196,7 @@ export async function executeNative(
   };
   let success = false;
   try {
+    const setupStarted = performance.now();
     checkExport(signal);
     if (plan.video !== 'copy') {
       const files = new Map(plan.files);
@@ -212,12 +217,21 @@ export async function executeNative(
       }
     }
     await output.start();
+    timing.setup += performance.now() - setupStarted;
+    async function nextPacket<T>(iterator: AsyncGenerator<T>) {
+      const started = performance.now();
+      try {
+        return await iterator.next();
+      } finally {
+        timing.packetRead += performance.now() - started;
+      }
+    }
     const ordered = clips
       .filter((c) => c.trackKind === 'video')
       .slice()
       .sort((a, b) => b.trackIndex - a.trackIndex);
-    let vNext = plan.video === 'copy' ? await vPackets.next() : null;
-    let aNext = plan.audio === 'copy' ? await aPackets.next() : null;
+    let vNext = plan.video === 'copy' ? await nextPacket(vPackets) : null;
+    let aNext = plan.audio === 'copy' ? await nextPacket(aPackets) : null;
     let f = 0;
     const t0 = performance.now();
     for (let windowStart = 0; windowStart < totalDuration; windowStart += windowSeconds) {
@@ -242,7 +256,7 @@ export async function executeNative(
           } finally {
             timing.audioAdmission += performance.now() - started;
           }
-          aNext = await aPackets.next();
+          aNext = await nextPacket(aPackets);
         }
       } else if (audio) {
         const mixStarted = performance.now();
@@ -288,7 +302,7 @@ export async function executeNative(
           } finally {
             timing.videoAdmission += performance.now() - started;
           }
-          vNext = await vPackets.next();
+          vNext = await nextPacket(vPackets);
         }
       } else {
         while (f < plan.totalFrames && f * plan.frameDuration < end - 1e-9) {
@@ -320,7 +334,12 @@ export async function executeNative(
                     loading = createImageBitmap(new Map(plan.files).get(clip.assetId)!);
                     bitmapLoads.set(clip.assetId, loading);
                   }
-                  bitmaps.set(clip.assetId, await loading);
+                  const started = performance.now();
+                  try {
+                    bitmaps.set(clip.assetId, await loading);
+                  } finally {
+                    timing.imageDecode += performance.now() - started;
+                  }
                   bitmapLoads.delete(clip.assetId);
                 }
                 return { bitmap: bitmaps.get(clip.assetId)! };
@@ -354,16 +373,17 @@ export async function executeNative(
               const sample = next.value;
               return { sample };
             };
-            const draws: { bitmap?: ImageBitmap; sample?: VideoSample }[] = [];
+            const draws: { bitmap?: ImageBitmap; sample?: VideoSample; clip: ExportClip }[] = [];
             for (let index = 0; index < ordered.length; index += plan.budgets.decodeConcurrency) {
-              const results = await Promise.allSettled(
-                ordered.slice(index, index + plan.budgets.decodeConcurrency).map(decode)
-              );
-              for (const result of results)
+              const batch = ordered.slice(index, index + plan.budgets.decodeConcurrency);
+              const results = await Promise.allSettled(batch.map(decode));
+              for (let ri = 0; ri < results.length; ri++) {
+                const result = results[ri];
                 if (result.status === 'fulfilled' && result.value) {
                   if (result.value.sample) samples.push(result.value.sample);
-                  draws.push(result.value);
+                  draws.push({ ...result.value, clip: batch[ri] });
                 }
+              }
               const failure = results.find((result) => result.status === 'rejected');
               if (failure?.status === 'rejected') throw failure.reason;
             }
@@ -371,14 +391,7 @@ export async function executeNative(
               if (draw.bitmap && context) {
                 const started = performance.now();
                 const bitmap = draw.bitmap;
-                const scale = Math.min(width / bitmap.width, height / bitmap.height);
-                context.drawImage(
-                  bitmap,
-                  (width - bitmap.width * scale) / 2,
-                  (height - bitmap.height * scale) / 2,
-                  bitmap.width * scale,
-                  bitmap.height * scale
-                );
+                drawTransformedMedia(context, bitmap, width, height, draw.clip.transform);
                 timing.composition += performance.now() - started;
               } else if (draw.sample) {
                 const sample = draw.sample;
@@ -393,16 +406,20 @@ export async function executeNative(
                   }
                 } else if (context) {
                   const started = performance.now();
-                  const scale = Math.min(
-                    width / sample.displayWidth,
-                    height / sample.displayHeight
-                  );
-                  sample.draw(
+                  drawTransformedMedia(
                     context,
-                    (width - sample.displayWidth * scale) / 2,
-                    (height - sample.displayHeight * scale) / 2,
-                    sample.displayWidth * scale,
-                    sample.displayHeight * scale
+                    { width: sample.displayWidth, height: sample.displayHeight },
+                    width,
+                    height,
+                    draw.clip.transform,
+                    () =>
+                      sample.draw(
+                        context,
+                        -sample.displayWidth / 2,
+                        -sample.displayHeight / 2,
+                        sample.displayWidth,
+                        sample.displayHeight
+                      )
                   );
                   timing.composition += performance.now() - started;
                 }
@@ -471,10 +488,13 @@ export async function executeNative(
     for (const input of inputs) input.dispose();
     for (const bitmap of bitmaps.values()) bitmap.close();
     const labels: Record<keyof typeof timing, string> = {
+      setup: 'Source/encoder/mux setup',
+      packetRead: 'Source packet read wait',
+      imageDecode: 'Image decode wait (summed)',
       audioMix: 'Audio window preparation',
       audioAdmission: 'Audio encoder/mux admission',
       sourceDecode: 'Source frame decode wait (summed)',
-      composition: 'Canvas composition',
+      composition: 'Canvas composition (draw calls)',
       videoAdmission: 'Video encoder/mux admission',
       finalize: 'Mux finalization'
     };

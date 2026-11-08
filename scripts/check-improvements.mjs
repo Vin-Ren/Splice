@@ -1,3 +1,4 @@
+import { waitForResolvedFunction } from './check-harness.mjs';
 import assert from 'node:assert/strict';
 import {
   createCheckServer,
@@ -20,6 +21,7 @@ try {
     localStorage.setItem('splice_welcome', '1');
     localStorage.setItem('splice_onboard', '1');
     localStorage.setItem('splice_last_version', '999.0.0');
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: undefined });
   });
   await page.goto(server.resolvedUrls.local[0]);
   await page.locator('.tl-scroll').waitFor();
@@ -56,7 +58,7 @@ try {
   await page
     .locator('input[type=file][multiple]')
     .setInputFiles({ name: 'tone.webm', mimeType: 'video/webm', buffer: Buffer.from(bytes) });
-  await page.waitForFunction(async () => {
+  await waitForResolvedFunction(page, async () => {
     const { assets } = await import('/src/state/document.svelte.ts');
     const { getWaveform } = await import('/src/engine/visuals.svelte.ts');
     return assets[0] && !assets[0].loading && !!getWaveform(assets[0].id);
@@ -163,9 +165,28 @@ try {
     });
   });
   await page.getByRole('button', { name: 'EXPORT', exact: true }).click();
-  await page.getByRole('button', { name: 'START EXPORT', exact: true }).click();
-  await page.waitForFunction(() =>
-    /EXPORT COMPLETE/.test(document.querySelector('.export-status')?.textContent ?? '')
+  await page.getByRole('button', { name: /^(DOWNLOAD EXPORT|SAVE TO DISK)$/ }).click();
+  try {
+    await waitForResolvedFunction(
+      page,
+      () =>
+        /EXPORT (COMPLETE|FAILED|CANCELED)/.test(
+          document.querySelector('.export-status')?.textContent ?? ''
+        ),
+      undefined,
+      { timeout: 30000 }
+    );
+  } catch {
+    const state = await page.evaluate(async () => {
+      const { ui } = await import('/src/state/ui.svelte.ts');
+      return { job: ui.exportJob, log: ui.exportLog };
+    });
+    throw new Error(`Export did not finish: ${JSON.stringify(state)}; errors=${errors.join('; ')}`);
+  }
+  assert.match(
+    await page.locator('.export-status').innerText(),
+    /EXPORT COMPLETE/,
+    `Export failed: ${await page.locator('.export-sub').allInnerTexts()}; errors=${errors.join('; ')}`
   );
   const outputRms = await page.evaluate(async () => {
     const { ui } = await import('/src/state/ui.svelte.ts');

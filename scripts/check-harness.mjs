@@ -88,3 +88,16 @@ export async function selectSetting(root, label, value) {
   await root.getByRole('combobox', { name: label, exact: true }).click();
   await root.locator(`[role="option"][data-value=${JSON.stringify(String(value))}]`).click();
 }
+
+/** Poll resolved predicate values, including asynchronous module/state reads. */
+export async function waitForResolvedFunction(page, predicate, arg, options = {}) {
+  const timeout = options.timeout ?? 15000;
+  const deadline = Date.now() + timeout;
+  while (true) {
+    const value = await page.evaluate(predicate, arg);
+    if (value) return value;
+    if (Date.now() >= deadline)
+      throw new Error(`Predicate did not become true within ${timeout}ms: ${predicate}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}

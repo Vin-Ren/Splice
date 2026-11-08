@@ -136,7 +136,38 @@ try {
         input.dispose();
       }
     }
+    async function inspectTransform(blob) {
+      const input = new m.Input({ source: new m.BlobSource(blob), formats: m.ALL_FORMATS });
+      try {
+        const track = await input.getPrimaryVideoTrack();
+        const sample = await new m.VideoSampleSink(track).getSample(0);
+        if (!sample) throw new Error('Transformed export had no first video frame');
+        const canvas = new OffscreenCanvas(320, 180),
+          context = canvas.getContext('2d');
+        sample.draw(context, 0, 0, 320, 180);
+        sample.close();
+        const pixel = (x, y) => Array.from(context.getImageData(x, y, 1, 1).data).slice(0, 3);
+        return {
+          frames: 1,
+          duration: await input.computeDuration(),
+          inside: pixel(80, 90),
+          outside: pixel(240, 90)
+        };
+      } finally {
+        input.dispose();
+      }
+    }
     const results = [];
+    function checkTimings(logs, stages) {
+      for (const stage of [
+        ...stages,
+        'Render attempt wall time',
+        'Destination commit/download preparation'
+      ]) {
+        if (!logs.some((line) => line.startsWith(stage) && /: \d+\.\d ms$/.test(line)))
+          throw new Error(`Missing render timing: ${stage}\n${logs.join('\n')}`);
+      }
+    }
     for (const worker of [false, true]) {
       const plan = await prepareExport({
         ...snapshot,
@@ -175,6 +206,103 @@ try {
       });
       results.push({ test: 'direct', worker, route: plan.video, ...(await inspect(result.blob)) });
     }
+    for (const worker of [false, true]) {
+      const transformedClip = {
+        ...clip,
+        transform: {
+          x: 0.25,
+          y: 0.5,
+          scaleX: 0.5,
+          scaleY: 0.5,
+          rotation: 30,
+          flipX: false,
+          flipY: false
+        }
+      };
+      const plan = await prepareExport({
+        ...snapshot,
+        clips: [transformedClip],
+        settings: { ...settings, fastConcat: false }
+      });
+      const logs = [];
+      const result = await executeExport(plan, new TransactionalDestination(), {
+        signal: new AbortController().signal,
+        audioBuffers: new Map(),
+        worker,
+        onProgress() {},
+        onLog: (line) => logs.push(line)
+      });
+      results.push({
+        test: 'transformed-output',
+        worker,
+        workerUsed: logs.some((line) => line.startsWith('Worker (including startup):')),
+        route: plan.video,
+        ...(await inspectTransform(result.blob))
+      });
+    }
+    const softwareClip = {
+      ...clip,
+      transform: {
+        x: 0.25,
+        y: 0.5,
+        scaleX: 0.5,
+        scaleY: 0.5,
+        rotation: 30,
+        flipX: false,
+        flipY: false
+      }
+    };
+    const softwareBase = await prepareExport({
+      ...snapshot,
+      clips: [softwareClip],
+      settings: { ...settings, format: 'mp4', fastConcat: false }
+    });
+    const transformedSoftwarePlan = {
+      ...softwareBase,
+      candidates: softwareBase.candidates.filter((candidate) => candidate.software)
+    };
+    if (!transformedSoftwarePlan.candidates.length)
+      throw new Error('No forced software H.264 candidate');
+    const softwareResult = await executeExport(
+      transformedSoftwarePlan,
+      new TransactionalDestination(),
+      {
+        signal: new AbortController().signal,
+        audioBuffers: new Map(),
+        onProgress() {}
+      }
+    );
+    results.push({
+      test: 'transformed-software-output',
+      route: transformedSoftwarePlan.video,
+      ...(await inspectTransform(softwareResult.blob))
+    });
+
+    const imageCanvas = new OffscreenCanvas(320, 180),
+      imageContext = imageCanvas.getContext('2d');
+    imageContext.fillStyle = 'rgb(37,99,235)';
+    imageContext.fillRect(0, 0, 320, 180);
+    const imageFile = new File(
+      [await imageCanvas.convertToBlob({ type: 'image/png' })],
+      'still.png'
+    );
+    const imageClip = { ...softwareClip, clipId: 'still', assetId: 'still', kind: 'image' };
+    const imagePlan = await prepareExport({
+      ...snapshot,
+      clips: [imageClip],
+      files: new Map([...snapshot.files, ['still', imageFile]]),
+      settings: { ...settings, fastConcat: false }
+    });
+    const imageResult = await executeExport(imagePlan, new TransactionalDestination(), {
+      signal: new AbortController().signal,
+      audioBuffers: new Map(),
+      onProgress() {}
+    });
+    results.push({
+      test: 'transformed-image-output',
+      route: imagePlan.video,
+      ...(await inspectTransform(imageResult.blob))
+    });
     const sequencePlan = await prepareExport({
       ...snapshot,
       clips: [clip, { ...clip, clipId: 'v-2', trackStart: 2 }],
@@ -296,6 +424,7 @@ try {
       results.push({ test: 'encoded-limit', worker, code });
     }
     for (const decodeConcurrency of [1, 2, 4]) {
+      const logs = [];
       const layered = [0, 1, 2, 3].map((index) => ({
         ...clip,
         clipId: `layer-${index}`,
@@ -311,8 +440,15 @@ try {
         signal: new AbortController().signal,
         audioBuffers: new Map(),
         worker: true,
+        onLog: (line) => logs.push(line),
         onProgress() {}
       });
+      checkTimings(logs, [
+        'Source frame decode wait',
+        'Canvas composition',
+        'Video encoder/mux admission',
+        'Mux finalization'
+      ]);
       results.push({ test: 'decode-trials', decodeConcurrency, ...(await inspect(result.blob)) });
     }
     const slowPlan = await prepareExport({
@@ -421,6 +557,7 @@ try {
       clips: [clip, { ...audioClip, gain: 1 }],
       settings: { ...settings, format: 'mp4', fastConcat: false }
     });
+    const softwareLogs = [];
     const software = await executeExport(
       { ...softwarePlan, candidates: softwarePlan.candidates.filter((c) => c.software) },
       new TransactionalDestination(),
@@ -428,9 +565,19 @@ try {
         signal: new AbortController().signal,
         audioBuffers: new Map(),
         worker: false,
+        onLog: (line) => softwareLogs.push(line),
         onProgress() {}
       }
     );
+    checkTimings(softwareLogs, [
+      'Source frame decode wait',
+      'Canvas composition',
+      'Canvas pixel readback',
+      'Software video encoding',
+      'Software encoder finalization',
+      'Audio encoder/mux admission',
+      'Mux finalization'
+    ]);
     results.push({
       test: 'software-audio-copy',
       audio: softwarePlan.audio,
@@ -546,6 +693,23 @@ try {
     if (result.test === 'direct') {
       assert.equal(result.route, 'direct');
       assert.equal(result.frames, 60);
+    }
+    if (result.test === 'transformed-output') {
+      assert.equal(result.route, 'composite');
+      if (result.worker) assert.equal(result.workerUsed, true);
+      assert.ok(result.inside[2] > 40, `transformed media missing at expected position: ${result}`);
+      assert.ok(result.outside[2] < 35, `unscaled media leaked outside its transform: ${result}`);
+    }
+    if (
+      result.test === 'transformed-software-output' ||
+      result.test === 'transformed-image-output'
+    ) {
+      assert.equal(result.route, 'composite');
+      assert.ok(
+        result.inside[2] > 40,
+        `transformed source missing at expected position: ${result}`
+      );
+      assert.ok(result.outside[2] < 35, `transformed source leaked outside its bounds: ${result}`);
     }
     if (result.test === 'direct-sequence') {
       assert.equal(result.route, 'direct');

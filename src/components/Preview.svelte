@@ -18,13 +18,18 @@
     getPreviewFrame,
     setPlaybackVolumePercent
   } from '../state/ui.svelte.js';
-  import { doc } from '../state/document.svelte.js';
+  import { assets, dispatch, doc } from '../state/document.svelte.js';
   import { wheelVolume } from '../utils/playback.js';
   import { formatTC } from '../utils/helpers.js';
   import { engineSend, getWorker } from '../engine/bridge.js';
   import { meterReader } from '../engine/mediaStore.js';
+  import { clipDur } from '../utils/helpers.js';
+  import { hitTestTransformedMedia } from '../utils/mediaTransform.js';
+  import TransformOverlay from './TransformOverlay.svelte';
 
-  let canvas: HTMLCanvasElement;
+  let { dimensions }: { dimensions: { width: number; height: number } } = $props();
+
+  let canvas = $state<HTMLCanvasElement | null>(null);
   let showPreparing = $state(false);
   $effect(() => {
     showPreparing = false;
@@ -42,14 +47,67 @@
   );
 
   const previewFrame = $derived(getPreviewFrame());
+  const transformTarget = $derived.by(() => {
+    if (ui.previewMode !== 'timeline' || !doc.selectedClipId) return null;
+    const clip = doc.clips.find((candidate) => candidate.id === doc.selectedClipId);
+    if (
+      !clip ||
+      ui.playhead < clip.trackStart ||
+      ui.playhead >= clip.trackStart + clipDur(clip) ||
+      doc.tracks.find((track) => track.id === clip.trackId)?.kind !== 'video'
+    )
+      return null;
+    const asset = assets.find((candidate) => candidate.id === clip.sourceId);
+    return asset && (asset.kind === 'video' || asset.kind === 'image') ? { clip, asset } : null;
+  });
   // Show the image overlay whenever the resolved preview frame is an image asset —
   // this covers BOTH the SOURCE view (previewMode='asset') and the PROGRAM/timeline
   // view where an image clip sits under the playhead (source='timeline').
   const imagePreviewUrl = $derived(
-    previewFrame.asset?.kind === 'image' && previewFrame.asset?.objectUrl
+    previewFrame.source === 'asset' &&
+      previewFrame.asset?.kind === 'image' &&
+      previewFrame.asset?.objectUrl
       ? previewFrame.asset.objectUrl
       : null
   );
+
+  function selectPreviewClip(e: MouseEvent) {
+    if (e.button !== 0 || ui.previewMode !== 'timeline' || !canvas) return;
+    const bounds = canvas.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const point = {
+      x: ((e.clientX - bounds.left) / bounds.width) * dimensions.width,
+      y: ((e.clientY - bounds.top) / bounds.height) * dimensions.height
+    };
+    const tracks = doc.tracks.filter((track) => track.kind === 'video');
+    for (const track of tracks) {
+      const clip = doc.clips.find(
+        (candidate) =>
+          candidate.trackId === track.id &&
+          ui.playhead >= candidate.trackStart &&
+          ui.playhead < candidate.trackStart + clipDur(candidate)
+      );
+      if (!clip || clip.missing) continue;
+      const asset = assets.find((candidate) => candidate.id === clip.sourceId);
+      if (
+        !asset ||
+        asset.missing ||
+        (asset.kind !== 'video' && asset.kind !== 'image') ||
+        !hitTestTransformedMedia(
+          point,
+          { width: asset.width, height: asset.height },
+          dimensions,
+          clip.transform
+        )
+      )
+        continue;
+      if (clip.id !== doc.selectedClipId) {
+        dispatch({ type: 'SELECT', id: clip.id });
+        ui.lastFocused = 'clip';
+      }
+      return clip.id;
+    }
+  }
 
   // Audio meter state — driven by real RMS levels from the AudioMixer analyser taps.
   let meterL = $state(0);
@@ -342,9 +400,27 @@
 <section class="preview" class:preview--expanded={expanded} bind:this={previewSection}>
   <div class="preview-stage">
     <div class="canvas-wrap" aria-busy={ui.playing && ui.playbackPreparing}>
-      <canvas bind:this={canvas} class="comp-canvas" width="1280" height="720"></canvas>
+      <canvas
+        bind:this={canvas}
+        class="comp-canvas"
+        width="1280"
+        height="720"
+        style={`aspect-ratio:${dimensions.width}/${dimensions.height}`}
+        onclick={selectPreviewClip}
+      ></canvas>
       {#if imagePreviewUrl}
         <img src={imagePreviewUrl} alt={previewFrame.asset?.name ?? ''} class="image-overlay" />
+      {/if}
+      {#if transformTarget && canvas}
+        <TransformOverlay
+          clip={transformTarget.clip}
+          selectAtPointer={selectPreviewClip}
+          target={canvas}
+          sourceWidth={transformTarget.asset.width}
+          sourceHeight={transformTarget.asset.height}
+          projectWidth={dimensions.width}
+          projectHeight={dimensions.height}
+        />
       {/if}
       {#if showPreparing && ui.playing && ui.playbackPreparing}
         <div class="playback-preparing mono" role="status" aria-live="polite">
@@ -353,6 +429,12 @@
       {/if}
       <div class="canvas-mode mono">{modeLabel}</div>
       <div class="canvas-tag mono">{frameLabel()}</div>
+      <div
+        class="canvas-resolution mono"
+        aria-label={`Project resolution ${dimensions.width} by ${dimensions.height}`}
+      >
+        {dimensions.width} × {dimensions.height}
+      </div>
       <div class="preview-view-controls">
         <button
           class="preview-view-btn mono"

@@ -27,6 +27,7 @@ import {
   VideoSampleSink,
   type VideoSample
 } from 'mediabunny';
+import { drawTransformedMedia, type MediaTransform } from '../utils/mediaTransform.js';
 
 // ── Edit-list types (mirror of the main-thread Doc types) ────────────────────
 interface WorkerClip {
@@ -39,6 +40,7 @@ interface WorkerClip {
   trackStart: number;
   trackId: string;
   missing?: boolean;
+  transform?: MediaTransform;
 }
 interface WorkerTrack {
   id: string;
@@ -62,11 +64,29 @@ let canvasW = 1280,
   canvasH = 720;
 
 const sources = new Map<string, Source>();
+const imageSources = new Map<string, ImageBitmap>();
+const pausedFrameCache = new Map<
+  string,
+  { sourceId: string; sourceTime: number; sample: VideoSample }
+>();
+let previewGetSampleCalls = 0;
+let previewPausedFrameReuses = 0;
 let clips: WorkerClip[] = [];
+let transformDraft: {
+  gestureId: string;
+  clipId: string;
+  transform: MediaTransform;
+  revision: number;
+  sequence: number;
+} | null = null;
+let editRevision = 0;
+let sourceRevision = 0;
+let transformRevision = 0;
 let tracks: WorkerTrack[] = [];
 let currentTime = 0;
 let rafId = 0;
 let pendingResolution: { width: number; height: number } | null = null;
+let pendingRenderRequest: { id: number; includeBitmap: boolean } | null = null;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function clipDur(c: WorkerClip): number {
@@ -75,14 +95,6 @@ function clipDur(c: WorkerClip): number {
 function getTrackIndex(trackId: string): number {
   return tracks.findIndex((t) => t.id === trackId);
 }
-/** object-fit: contain rect (matches Exporter.containRect so preview == export). */
-function containRect(sw: number, sh: number, dw: number, dh: number) {
-  const scale = Math.min(dw / sw, dh / sh);
-  const w = sw * scale,
-    h = sh * scale;
-  return { x: (dw - w) / 2, y: (dh - h) / 2, w, h };
-}
-
 // The preview is displayed small, so it doesn't need full project resolution. Compositing
 // a huge project (e.g. 3200×2000 = 6.4 MP) every frame floods the shared GPU process and
 // caps preview FPS; we render at a capped size instead. Aspect ratio is preserved so the
@@ -194,21 +206,47 @@ async function readFrameSequential(
 
 async function render() {
   if (!ctx) return;
+  const renderTime = currentTime;
+  const renderEditRevision = editRevision;
+  const renderSourceRevision = sourceRevision;
+  const renderTransformRevision = transformRevision;
+  const staleRender = () =>
+    renderTime !== currentTime ||
+    renderEditRevision !== editRevision ||
+    renderSourceRevision !== sourceRevision ||
+    renderTransformRevision !== transformRevision;
 
   const active = clips
+    .map((c) =>
+      transformDraft?.clipId === c.id ? { ...c, transform: transformDraft.transform } : c
+    )
     .filter((c) => {
       if (c.missing) return false;
       const t = tracks.find((tr) => tr.id === c.trackId);
       if (!t || t.kind === 'audio') return false;
-      // Image clips live on video tracks but are HTML overlays in Preview (no sink).
       const src = sources.get(c.sourceId);
-      if (!src?.sink) return false;
-      return currentTime >= c.trackStart && currentTime < c.trackStart + clipDur(c);
+      if (!src?.sink && !imageSources.has(c.sourceId)) return false;
+      return renderTime >= c.trackStart && renderTime < c.trackStart + clipDur(c);
     })
     .sort((a, b) => getTrackIndex(b.trackId) - getTrackIndex(a.trackId)); // back-to-front: highest track index drawn first, track 0 (front-most) drawn last
 
+  const activeIds = new Set(active.map((c) => c.id));
+  for (const [id, entry] of pausedFrameCache) {
+    if (!activeIds.has(id) || !sources.has(entry.sourceId)) {
+      entry.sample.close();
+      pausedFrameCache.delete(id);
+    }
+  }
+  if (active.length === 1) {
+    for (const [id, entry] of pausedFrameCache) {
+      entry.sample.close();
+      pausedFrameCache.delete(id);
+    }
+  }
+
   if (!active.length) {
     await closeReader();
+    if (staleRender()) return;
     if (_hasContent) {
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, canvasW, canvasH);
@@ -221,8 +259,18 @@ async function render() {
   // no per-frame re-seek). The frame is awaited BEFORE the clear+draw, so paint stays atomic.
   if (active.length === 1) {
     const c = active[0];
+    const image = imageSources.get(c.sourceId);
+    if (image) {
+      await closeReader();
+      if (staleRender()) return;
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, canvasW, canvasH);
+      drawTransformedMedia(ctx, image, canvasW, canvasH, c.transform);
+      _hasContent = true;
+      return;
+    }
     const sink = sources.get(c.sourceId)!.sink!;
-    const srcTime = Math.max(0, c.in + (currentTime - c.trackStart) * c.speed);
+    const srcTime = Math.max(0, c.in + (renderTime - c.trackStart) * c.speed);
     let frame: VideoSample | null = null;
     try {
       frame = await readFrameSequential(sink, c.sourceId, srcTime);
@@ -230,11 +278,25 @@ async function render() {
       console.warn('[worker] sequential read failed', c.sourceId, err);
       await closeReader();
     }
+    if (staleRender()) return;
     if (!frame) return; // transient miss — keep the previous frame (no black flash)
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, canvasW, canvasH);
-    const r = containRect(frame.displayWidth, frame.displayHeight, canvasW, canvasH);
-    frame.draw(ctx, r.x, r.y, r.w, r.h); // reader owns `frame`; do NOT close it here
+    drawTransformedMedia(
+      ctx,
+      { width: frame.displayWidth, height: frame.displayHeight },
+      canvasW,
+      canvasH,
+      c.transform,
+      () =>
+        frame!.draw(
+          ctx!,
+          -frame!.displayWidth / 2,
+          -frame!.displayHeight / 2,
+          frame!.displayWidth,
+          frame!.displayHeight
+        )
+    ); // reader owns frame
     _hasContent = true;
     return;
   }
@@ -242,26 +304,75 @@ async function render() {
   // Compositing path (>1 overlapping clip): random-access getSample, atomic paint. Decode
   // all frames BEFORE touching the canvas so the clear+draw runs synchronously (no flicker).
   await closeReader();
-  const frames: VideoSample[] = [];
+  if (staleRender()) return;
+  const frames: {
+    clip: WorkerClip;
+    sample?: VideoSample;
+    image?: ImageBitmap;
+    retain?: boolean;
+  }[] = [];
   for (const c of active) {
+    const image = imageSources.get(c.sourceId);
+    if (image) {
+      frames.push({ clip: c, image });
+      continue;
+    }
     const src = sources.get(c.sourceId);
     if (!src?.sink) continue;
-    const srcTime = c.in + (currentTime - c.trackStart) * c.speed;
+    const srcTime = c.in + (renderTime - c.trackStart) * c.speed;
+    const cached = pausedFrameCache.get(c.id);
+    // A transform-only redraw repeats the exact source time. A 25 ms tolerance
+    // reuses the previous frame at 60 fps during playback, so require the same
+    // requested time and decode the next timeline frame normally.
+    if (cached && cached.sourceId === c.sourceId && Math.abs(cached.sourceTime - srcTime) < 1e-6) {
+      previewPausedFrameReuses++;
+      frames.push({ clip: c, sample: cached.sample, retain: true });
+      continue;
+    }
+    if (cached) {
+      cached.sample.close();
+      pausedFrameCache.delete(c.id);
+    }
     try {
+      previewGetSampleCalls++;
       const sample = await src.sink.getSample(Math.max(0, srcTime));
-      if (sample) frames.push(sample);
+      if (sample) {
+        const retain = pausedFrameCache.size < 4;
+        if (retain)
+          pausedFrameCache.set(c.id, { sourceId: c.sourceId, sourceTime: srcTime, sample });
+        frames.push({ clip: c, sample, retain });
+      }
     } catch (err) {
       console.warn('[worker] getSample failed', c.sourceId, err);
     }
   }
+  if (staleRender()) {
+    for (const frame of frames) if (frame.sample && !frame.retain) frame.sample.close();
+    return;
+  }
   if (!frames.length) return;
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, canvasW, canvasH);
-  for (const sample of frames) {
-    // already back-to-front (front-most clip drawn last)
-    const r = containRect(sample.displayWidth, sample.displayHeight, canvasW, canvasH);
-    sample.draw(ctx, r.x, r.y, r.w, r.h);
-    sample.close();
+  for (const { clip, sample, image, retain } of frames) {
+    if (image) drawTransformedMedia(ctx, image, canvasW, canvasH, clip.transform);
+    else if (sample) {
+      drawTransformedMedia(
+        ctx,
+        { width: sample.displayWidth, height: sample.displayHeight },
+        canvasW,
+        canvasH,
+        clip.transform,
+        () =>
+          sample.draw(
+            ctx!,
+            -sample.displayWidth / 2,
+            -sample.displayHeight / 2,
+            sample.displayWidth,
+            sample.displayHeight
+          )
+      );
+      if (!retain) sample.close();
+    }
   }
   _hasContent = true;
 }
@@ -278,6 +389,29 @@ async function tick() {
       await render();
     } finally {
       rendering = false;
+    }
+    if (pendingRenderRequest !== null) {
+      const request = pendingRenderRequest;
+      pendingRenderRequest = null;
+      const result = {
+        type: 'preview_pass_complete',
+        requestId: request.id,
+        hasContent: _hasContent,
+        clipCount: clips.length,
+        trackCount: tracks.length,
+        imageCount: imageSources.size,
+        ...(import.meta.env.DEV
+          ? {
+              previewRenderMs: performance.now() - t0,
+              previewGetSampleCalls,
+              previewPausedFrameReuses
+            }
+          : {})
+      };
+      if (import.meta.env.DEV && request.includeBitmap && canvas) {
+        const bitmap = await createImageBitmap(canvas);
+        self.postMessage({ ...result, bitmap }, { transfer: [bitmap] });
+      } else self.postMessage(result);
     }
     // Quiet perf probe: only when a frame is genuinely slow (<~30 fps) and at most ~1×/sec,
     // so playback that's already smooth stays silent. Reveals decode/composite cost if low.
@@ -365,6 +499,7 @@ self.onmessage = async (e: MessageEvent) => {
         }
         disposeInput(sources.get(assetId)?.input);
         sources.set(assetId, { input, sink, width, height, duration, kind });
+        sourceRevision++;
         markDirty(); // newly loaded media should paint
         self.postMessage({
           type: 'source_ready',
@@ -388,7 +523,12 @@ self.onmessage = async (e: MessageEvent) => {
 
     case 'release_sources': {
       const ids: string[] = msg.assetIds ?? [
-        ...new Set([...sources.keys(), ...pendingInputs.keys(), ...sourceLoadVersions.keys()])
+        ...new Set([
+          ...sources.keys(),
+          ...imageSources.keys(),
+          ...pendingInputs.keys(),
+          ...sourceLoadVersions.keys()
+        ])
       ];
       for (const id of ids) {
         sourceLoadVersions.delete(id);
@@ -396,6 +536,14 @@ self.onmessage = async (e: MessageEvent) => {
         pendingInputs.delete(id);
         disposeInput(sources.get(id)?.input);
         sources.delete(id);
+        sourceRevision++;
+        imageSources.get(id)?.close();
+        imageSources.delete(id);
+        for (const [clipId, frame] of pausedFrameCache)
+          if (frame.sourceId === id) {
+            frame.sample.close();
+            pausedFrameCache.delete(clipId);
+          }
       }
       if (reader && ids.includes(reader.sourceId)) await closeReader();
       markDirty();
@@ -403,8 +551,65 @@ self.onmessage = async (e: MessageEvent) => {
     }
 
     case 'update_edit_list': {
+      transformRevision++;
+      editRevision = msg.revision as number;
       clips = msg.clips as WorkerClip[];
       tracks = msg.tracks as WorkerTrack[];
+      if (transformDraft && transformDraft.revision !== editRevision) transformDraft = null;
+      if (
+        transformDraft &&
+        clips.some(
+          (c) =>
+            c.id === transformDraft!.clipId &&
+            JSON.stringify(c.transform) === JSON.stringify(transformDraft!.transform)
+        )
+      )
+        transformDraft = null;
+      markDirty();
+      break;
+    }
+
+    case 'transform_draft': {
+      if (msg.revision !== editRevision) {
+        self.postMessage({ type: 'transform_draft_ack', gestureId: msg.gestureId, seq: msg.seq });
+        break;
+      }
+      const previousDraft = transformDraft;
+      if (
+        previousDraft &&
+        previousDraft.gestureId === msg.gestureId &&
+        msg.seq <= previousDraft.sequence
+      ) {
+        self.postMessage({ type: 'transform_draft_ack', gestureId: msg.gestureId, seq: msg.seq });
+        break;
+      }
+      transformDraft = {
+        gestureId: msg.gestureId,
+        clipId: msg.clipId,
+        transform: msg.transform,
+        revision: msg.revision,
+        sequence: msg.seq
+      };
+      transformRevision++;
+      markDirty();
+      self.postMessage({ type: 'transform_draft_ack', gestureId: msg.gestureId, seq: msg.seq });
+      break;
+    }
+    case 'cancel_transform_draft': {
+      if (transformDraft?.gestureId === msg.gestureId) {
+        transformDraft = null;
+        transformRevision++;
+      }
+      markDirty();
+      break;
+    }
+
+    case 'load_image': {
+      const bitmap = msg.bitmap as ImageBitmap;
+      const id = msg.assetId as string;
+      imageSources.get(id)?.close();
+      imageSources.set(id, bitmap);
+      sourceRevision++;
       markDirty();
       break;
     }
@@ -422,6 +627,9 @@ self.onmessage = async (e: MessageEvent) => {
     case 'seek':
     case 'play': {
       currentTime = (msg.type === 'play' ? msg.playhead : msg.time) as number;
+      pendingRenderRequest = Number.isInteger(msg.requestId)
+        ? { id: msg.requestId as number, includeBitmap: msg.includeBitmap === true }
+        : null;
       markDirty();
       break;
     }

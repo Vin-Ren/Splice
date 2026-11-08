@@ -1,3 +1,4 @@
+import { waitForResolvedFunction } from './check-harness.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { selectSetting } from './check-harness.mjs';
@@ -107,7 +108,7 @@ try {
     await dialog.waitFor();
 
     // 1. Fast Remux estimate with WebM (eligible)
-    await page.waitForFunction(() => {
+    await waitForResolvedFunction(page, () => {
       const el = document.querySelector('.export-dialog');
       return (
         el?.textContent?.includes('SIZE ESTIMATE') &&
@@ -131,10 +132,11 @@ try {
     await fastRemuxCheck.uncheck();
 
     // Wait for the refined content-aware estimate
-    await page.waitForFunction(
+    await waitForResolvedFunction(
+      page,
       () => {
         const el = document.querySelector('.export-dialog');
-        return el?.textContent?.querySelector('.export-estimate')?.textContent?.includes('≈');
+        return el?.querySelector('.export-estimate')?.textContent?.includes('≈');
       },
       {},
       { timeout: 60000 }
@@ -155,7 +157,7 @@ try {
 
     // 3. Quality change automatically recomputes sample estimate
     await selectSetting(dialog, 'QUALITY', 'high');
-    await page.waitForFunction(() => {
+    await waitForResolvedFunction(page, () => {
       const el = document.querySelector('.export-dialog');
       return (
         el?.textContent?.includes('SIZE ESTIMATE') &&
@@ -231,7 +233,7 @@ try {
     const dialog = page.locator('.export-dialog');
     await dialog.waitFor();
 
-    await page.waitForFunction(() => {
+    await waitForResolvedFunction(page, () => {
       const el = document.querySelector('.export-dialog');
       return el?.textContent?.includes('SIZE ESTIMATE') && el?.textContent?.includes('≈');
     });
@@ -291,8 +293,9 @@ try {
           throw new DOMException('Dismissed', 'AbortError');
         };
       });
-      await page.getByRole('button', { name: 'START EXPORT', exact: true }).click();
-      await page.waitForFunction(
+      await page.getByRole('button', { name: 'SAVE TO DISK', exact: true }).click();
+      await waitForResolvedFunction(
+        page,
         async () => (await import('/src/state/ui.svelte.ts')).ui.exportJob?.status === 'setup'
       );
       await page.evaluate(() => {
@@ -300,13 +303,8 @@ try {
           throw new DOMException('Denied', 'NotAllowedError');
         };
       });
-      await page.getByRole('button', { name: 'START EXPORT', exact: true }).click();
-      await page.waitForFunction(
-        async () =>
-          (await import('/src/state/ui.svelte.ts')).ui.exportJob?.status === 'destination-choice'
-      );
-      await page.getByRole('button', { name: 'USE BUFFERED DOWNLOAD', exact: true }).click();
-    } else await page.getByRole('button', { name: 'BUFFERED DOWNLOAD', exact: true }).click();
+      await page.getByRole('button', { name: 'SAVE TO DISK', exact: true }).click();
+    } else await page.getByRole('button', { name: 'SAVE TO DISK', exact: true }).click();
     // Edits after the start interaction must not alter the captured job.
     await page.evaluate(async () => {
       const { project } = await import('/src/state/document.svelte.ts');
@@ -314,7 +312,7 @@ try {
       project.settings.fps = 60;
       project.settings.quality = 'high';
     });
-    await page.waitForFunction(() =>
+    await waitForResolvedFunction(page, () =>
       /EXPORT COMPLETE|EXPORT FAILED/.test(
         document.querySelector('.export-status')?.textContent ?? ''
       )
@@ -339,7 +337,7 @@ try {
     await page.getByRole('button', { name: 'CLOSE', exact: true }).click();
   }
   console.log(
-    '✓ marker exports retain captured settings; picker dismissal returns to setup and permission rejection requires an explicit buffered choice'
+    '✓ marker exports retain captured settings; picker dismissal returns to setup and permission rejection falls back to buffered download'
   );
 
   assert.deepEqual(errors, [], 'Expected no uncaught page errors');

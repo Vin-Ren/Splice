@@ -7,7 +7,7 @@
     projectFileName,
     importProjectJSON
   } from '../state/document.svelte.js';
-  import ExportSettingsFields from './ExportSettingsFields.svelte';
+  import CanvasSettingsFields from './CanvasSettingsFields.svelte';
   import { X, ArrowUpFromLine as ExportIcon, ArrowDownToLine as ImportIcon } from '@lucide/svelte';
 
   let fileInput = $state<HTMLInputElement>();
@@ -35,12 +35,6 @@
     } catch {
       error = 'Could not read the file.';
     }
-  }
-
-  // Explicit sequence length (0 = auto, derived from clips).
-  function onSeqDuration(e: Event) {
-    const v = parseFloat((e.target as HTMLInputElement).value);
-    project.settings.duration = Number.isFinite(v) && v > 0 ? v : 0;
   }
 
   function close() {
@@ -77,8 +71,8 @@
         >
       </div>
       <div class="project-dialog-body">
-        <section class="project-section" aria-labelledby="sequence-title">
-          <h2 class="project-section-title" id="sequence-title">Timeline</h2>
+        <section class="project-section" aria-labelledby="project-info-title">
+          <h2 class="project-section-title" id="project-info-title">Project</h2>
           <label class="project-field">
             <span class="project-field-label">PROJECT NAME</span>
             <input
@@ -90,38 +84,14 @@
               spellcheck="false"
             />
           </label>
-          <label class="project-field">
-            <span class="project-field-label">TIMELINE DURATION</span>
-            <span class="project-field-pair">
-              <input
-                class="project-field-input"
-                type="number"
-                min="0"
-                step="0.1"
-                value={project.settings.duration > 0 ? project.settings.duration : ''}
-                placeholder="Auto (clips)"
-                aria-describedby="timeline-duration-help"
-                onchange={onSeqDuration}
-                data-tip="Timeline length in seconds; leave on Auto to follow the clips"
-              />
-              <button
-                class="btn btn--mono"
-                onclick={() => (project.settings.duration = 0)}
-                disabled={project.settings.duration === 0}>AUTO</button
-              >
-            </span>
-          </label>
-          <p class="project-note" id="timeline-duration-help">
-            Duration in seconds. Auto follows the last clip. A shorter duration cuts the export; a
-            longer one adds blank video and silence after the clips.
-          </p>
         </section>
-        <section class="project-section" aria-labelledby="export-defaults-title">
-          <h2 class="project-section-title" id="export-defaults-title">Export defaults</h2>
+        <section class="project-section" aria-labelledby="canvas-settings-title">
+          <h2 class="project-section-title" id="canvas-settings-title">Canvas</h2>
           <p class="project-note">
-            Saved with this project. You can also adjust these when exporting.
+            Sets the project frame used by the preview and export. Media keeps its transform when
+            the canvas size or aspect ratio changes.
           </p>
-          <ExportSettingsFields includeBaseAsset />
+          <CanvasSettingsFields includeSourceSelector />
         </section>
         <section class="project-section" aria-labelledby="project-file-title">
           <h2 class="project-section-title" id="project-file-title">Project file</h2>

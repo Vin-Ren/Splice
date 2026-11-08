@@ -8,6 +8,7 @@ import {
   type AudioCodec
 } from 'mediabunny';
 import type { ExportClip } from './Exporter.js';
+import { isIdentityTransform } from '../utils/mediaTransform.js';
 import { ensureAac } from './exportAac.js';
 import type { ExportSettings } from '../utils/helpers.js';
 import { audibleClips } from './audioTimeline.js';
@@ -105,7 +106,7 @@ async function readMetadata(file: File) {
           standardColor:
             !!color.primaries &&
             ['bt709', 'smpte170m', 'bt470bg'].includes(color.primaries) &&
-            (!color.transfer || ['bt709', 'smpte170m'].includes(color.transfer))
+            (!color.transfer || ['bt709', 'smpte170m', 'iec61966-2-1'].includes(color.transfer))
         };
       } finally {
         input.dispose();
@@ -140,6 +141,7 @@ function directSequence(
     const source = info.get(clip.assetId);
     if (
       clip.kind !== 'video' ||
+      !isIdentityTransform(clip.transform) ||
       Math.abs(clip.trackStart - cursor) > EPS ||
       !source ||
       source.videoConfig !== first.videoConfig ||
@@ -244,7 +246,12 @@ export async function prepareExport(
   checkExport(signal);
   if (![1, 2, 4].includes(trials.decodeConcurrency ?? 1))
     throw new ExportError('invalid-plan', 'Decode concurrency must be one, two or four');
-  const clips = snapshot.clips.map((c) => Object.freeze({ ...c }));
+  const clips = snapshot.clips.map((c) =>
+    Object.freeze({
+      ...c,
+      transform: c.transform ? Object.freeze({ ...c.transform }) : undefined
+    })
+  );
   const decodedAudioIds = [...(snapshot.decodedAudioIds ?? [])];
   const files = new Map(snapshot.files),
     settings = { ...snapshot.settings };
@@ -289,6 +296,7 @@ export async function prepareExport(
     settings.resolution === 'source' &&
     settings.quality === 'source' &&
     !!first?.videoCodec &&
+    ordered.every((c) => isIdentityTransform(c.transform)) &&
     first.frameRate === settings.fps &&
     contiguous(ordered, totalDuration) &&
     ordered.every(

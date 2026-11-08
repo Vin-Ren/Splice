@@ -770,8 +770,10 @@ try {
       const replacement = new AudioBuffer({ numberOfChannels: 2, length: sr, sampleRate: sr });
       for (let i = 0; i < sr; i++)
         replacement.getChannelData(0)[i] = 0.5 * Math.sin((2 * Math.PI * 880 * i) / sr);
-      await replacingMixer.loadBuffer('a', wav(replacement));
+      replacingMixer.releaseBuffers(['a']);
+      const newLoad = replacingMixer.loadBuffer('a', wav(replacement));
       releaseOld();
+      await newLoad;
       check((await oldLoad) === null, 'A stale decoder returns data to an old import');
       const latest = (await snapshot).get('a');
       check(
@@ -800,7 +802,9 @@ try {
         ],
         files: new Map(),
         resolution: 'source',
-        format: 'auto'
+        format: 'auto',
+        onProgress: () => {},
+        shouldCancel: () => false
       });
       check(
         !analysis.eligible && analysis.reason.includes('gain or mute'),
@@ -812,7 +816,9 @@ try {
       clips: [clip({ trackKind: 'video', trackId: 'v', trackStart: 0, pitchSemitones: 7 })],
       files: new Map(),
       resolution: 'source',
-      format: 'auto'
+      format: 'auto',
+      onProgress: () => {},
+      shouldCancel: () => false
     });
     check(
       !pitchedRemux.eligible && pitchedRemux.reason.includes('pitch'),

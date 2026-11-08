@@ -313,12 +313,18 @@
   // every playhead tick (ui.playhead is read untracked), which would re-cue audio 60×/s.
   // While scrubbing we mute (pause) audio; on release we re-cue from the dropped playhead so
   // playback continues from there.
+  let lastMixerEffectKey: string | null = null;
   $effect(() => {
     if (!mixer) return;
     const playing = ui.playing;
     const scrubbing = ui.scrubbing;
     const rate = ui.playbackRate;
-    void ui.seekRevision;
+    const seekRevision = ui.seekRevision;
+    const mixerEffectKey = JSON.stringify([playing, scrubbing, rate, seekRevision, audioClipsJSON]);
+    // Svelte can rerun this effect when the document proxy is replaced by a
+    // selection-only edit. Re-cue only when an audio-relevant value changed.
+    if (mixerEffectKey === lastMixerEffectKey) return;
+    lastMixerEffectKey = mixerEffectKey;
     if (playing && !scrubbing) {
       const audioClips: AudioClipDesc[] = JSON.parse(audioClipsJSON);
       // The mixer resumes its context and guards asynchronous tempo preparation
@@ -358,7 +364,9 @@
         .map((clip) => clip.sourceId)
     );
     const missingBuffers: string[] = [];
-    for (const assetId of new Set(clips.filter((clip) => !clip.audioDisabled).map((c) => c.sourceId))) {
+    for (const assetId of new Set(
+      clips.filter((clip) => !clip.audioDisabled).map((c) => c.sourceId)
+    )) {
       if (getWaveform(assetId) || mixer?.getAudioStatus(assetId) !== 'ready') continue;
       const buffer = mixer.getBuffer(assetId);
       const file = fileStore.get(assetId);
@@ -368,13 +376,16 @@
     }
     if (missingBuffers.length && mixer) {
       const currentMixer = mixer;
-      void currentMixer.getExportBuffers(missingBuffers).then((buffers) => {
-        for (const [assetId, buffer] of buffers) {
-          const file = fileStore.get(assetId);
-          if (file && !getWaveform(assetId))
-            void cacheWaveform(assetId, buffer, () => fileStore.get(assetId) === file);
-        }
-      }).catch(() => {});
+      void currentMixer
+        .getExportBuffers(missingBuffers)
+        .then((buffers) => {
+          for (const [assetId, buffer] of buffers) {
+            const file = fileStore.get(assetId);
+            if (file && !getWaveform(assetId))
+              void cacheWaveform(assetId, buffer, () => fileStore.get(assetId) === file);
+          }
+        })
+        .catch(() => {});
     }
     for (const assetId of waveformReadyAssets)
       if (!used.has(assetId)) mixer?.releaseCachedBuffer(assetId);
@@ -490,6 +501,14 @@
           return;
         }
         const objectUrl = URL.createObjectURL(file);
+        const workerBitmap = await createImageBitmap(bitmap);
+        if (!isCurrent()) {
+          workerBitmap.close();
+          bitmap.close();
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        engineSend({ type: 'load_image', assetId, bitmap: workerBitmap }, [workerBitmap]);
         const idx = assets.findIndex((a: Asset) => a.id === assetId);
         if (idx >= 0) {
           assets.splice(idx, 1, {
@@ -769,7 +788,7 @@
     onAddToNewTrack={handleAddToNewTrack}
   />
   <Topbar onExport={openExport} onProjectSettings={openProjectSettings} />
-  <Properties />
+  <Properties dimensions={projectDimensions()} />
 
   <!-- Vertical divider between props and preview -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -780,7 +799,7 @@
     onmousedown={startResizeProps}
   ></div>
 
-  <Preview />
+  <Preview dimensions={projectDimensions()} />
 
   <!-- Mobile-only preview resize handle (hidden on desktop). -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

@@ -49,6 +49,7 @@ export function installEditorKeyboard() {
   // ── keyboard map ──
 
   const onKey = (e: KeyboardEvent) => {
+    if (e.defaultPrevented) return;
     const tag = ((e.target as HTMLElement)?.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
     if (

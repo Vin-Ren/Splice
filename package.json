@@ -1,7 +1,7 @@
 {
   "name": "splice",
   "private": true,
-  "version": "0.1.6",
+  "version": "0.1.8",
   "type": "module",
   "engines": {
     "node": "^22.0.0 || >=24.0.0"
@@ -15,17 +15,21 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "test:smoke": "node scripts/check-smoke.mjs",
-    "test:full": "pnpm test:smoke && pnpm test:improvements && pnpm test:playback && pnpm test:editor && pnpm test:regressions && pnpm test:timeline && pnpm test:visuals && pnpm test:audio && pnpm test:import && pnpm test:export",
+    "test:full": "pnpm test:smoke && pnpm test:improvements && pnpm test:playback && pnpm test:editor && pnpm test:regressions && pnpm test:timeline && pnpm test:visuals && pnpm test:audio && pnpm test:import && pnpm test:export && pnpm test:export:pipeline && pnpm test:transform:worker && pnpm test:transform:controls && pnpm test:audio:slow && pnpm test:markers",
     "test:improvements": "node scripts/check-improvements.mjs",
     "test:playback": "node scripts/check-playback.mjs",
     "test:audio": "node scripts/check-audio.mjs",
+    "test:audio:slow": "node scripts/check-slow-audio.mjs",
     "test:import": "node scripts/check-import.mjs",
     "test:editor": "node scripts/check-editor.mjs",
     "test:regressions": "node scripts/check-regressions.mjs",
     "test:timeline": "node scripts/check-timeline.mjs",
     "test:visuals": "node scripts/check-visuals.mjs",
     "test:export": "node scripts/check-export.mjs",
-    "test:export:pipeline": "node scripts/check-export-pipeline.mjs"
+    "test:export:pipeline": "node scripts/check-export-pipeline.mjs",
+    "test:transform:worker": "node scripts/check-transform-worker.mjs",
+    "test:transform:controls": "node scripts/check-transform-controls.mjs",
+    "test:markers": "node scripts/check-marker-loops.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

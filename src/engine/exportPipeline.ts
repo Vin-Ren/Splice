@@ -34,6 +34,7 @@ export async function executeExport(
     let failure: unknown;
     for (const candidate of attempts) {
       checkExport(signal);
+      const attemptStarted = performance.now();
       const audio = exportAudioWindows(
         snapshot.clips,
         audioBuffers,
@@ -45,6 +46,11 @@ export async function executeExport(
         options.onLog?.(
           `${plan.video} video · ${plan.audio} audio · ${candidate?.software ? 'minih264 software (memory-heavy)' : (candidate?.codec ?? plan.videoCodec)}`
         );
+        options.onLog?.(
+          'Render timings are elapsed measurements, including waits/backpressure. Concurrent stages may overlap; Canvas draw-call time does not measure completed GPU work.'
+        );
+        const onTiming = (stage: string, ms: number) =>
+          options.onLog?.(`${stage}: ${ms.toFixed(1)} ms`);
         if (candidate?.software) {
           await executeSoftwareMp4({
             width: snapshot.width,
@@ -57,6 +63,7 @@ export async function executeExport(
             files: new Map(plan.files),
             audioBuffers,
             onProgress,
+            onTiming,
             shouldCancel: () => signal.aborted,
             signal,
             destination,
@@ -74,10 +81,8 @@ export async function executeExport(
           }
           const target = await destination.open();
           const execution = {
-            onWorkerTiming: (stage: string, ms: number) =>
-              options.onLog?.(`${stage}: ${Math.round(ms)} ms`),
-            onTiming: (stage: string, ms: number) =>
-              options.onLog?.(`${stage}: ${Math.round(ms)} ms`),
+            onWorkerTiming: onTiming,
+            onTiming,
             audioWindowSeconds: options.audioWindowSeconds ?? 1,
             signal,
             audio,
@@ -96,12 +101,16 @@ export async function executeExport(
             `${usedWorker ? 'Worker (including startup)' : 'Main thread'}: ${Math.round(performance.now() - started)} ms`
           );
         }
+        onTiming('Render attempt wall time (including setup)', performance.now() - attemptStarted);
         checkExport(signal);
         // No cancellation is accepted after this boundary. Successful close wins over a late abort.
         onProgress(99, null, 'Saving…');
         options.onCommit?.();
         const filename = `${snapshot.filename}.${plan.container}`;
-        return await destination.commit(plan.container, filename);
+        const saveStarted = performance.now();
+        const result = await destination.commit(plan.container, filename);
+        onTiming('Destination commit/download preparation', performance.now() - saveStarted);
+        return result;
       } catch (error) {
         failure = error;
         await destination.abort();

@@ -24,6 +24,7 @@ import {
 } from 'mediabunny';
 import type { ExportDestination } from './exportDestinations.js';
 import { ExportCanceled } from './Exporter.js';
+import { isIdentityTransform } from '../utils/mediaTransform.js';
 
 export { ExportCanceled };
 
@@ -41,6 +42,7 @@ export interface FastClip {
   rightGain?: number;
   muted: boolean;
   pitchSemitones?: number;
+  transform?: import('../utils/mediaTransform.js').MediaTransform;
 }
 
 export interface FastConcatOptions {
@@ -101,6 +103,8 @@ export async function analyzeFastConcat(opts: FastConcatOptions): Promise<Analys
   if (audioTrackClips.length)
     return { eligible: false, reason: 'separate audio-track clips require re-encoding' };
   if (!videoClips.length) return { eligible: false, reason: 'no video clips to concatenate' };
+  if (videoClips.some((c) => !isIdentityTransform(c.transform)))
+    return { eligible: false, reason: 'spatial transforms require video composition' };
 
   // Single video track only (compositing/overlays can't be stream-copied).
   const trackIds = new Set(videoClips.map((c) => c.trackId));

@@ -6,6 +6,7 @@
   import { estimateExport, type ExportEstimate } from '../engine/exportEstimate.js';
   import type { ExportClip } from '../engine/Exporter.js';
   import { formatRuler } from '../utils/helpers.js';
+  import CanvasSettingsFields from './CanvasSettingsFields.svelte';
   import ExportSettingsFields from './ExportSettingsFields.svelte';
   import { X, CircleCheck, TriangleAlert, Download, Copy, Check } from '@lucide/svelte';
 
@@ -227,6 +228,18 @@
                 >
               </div>
 
+              <div class="export-field">
+                <span class="export-label mono">PROJECT CANVAS</span>
+                <span class="mono"
+                  >{dimensions.width} × {dimensions.height} · {project.settings.fps} fps</span
+                >
+              </div>
+            </section>
+
+            <section class="export-section" aria-labelledby="export-settings-title">
+              <h2 class="project-section-title" id="export-settings-title">Export defaults</h2>
+              <p class="export-note">Saved with this project and used for future exports.</p>
+              <CanvasSettingsFields resolutionOnly />
               <ExportSettingsFields />
               <p class="export-note">
                 {#if project.settings.format === 'auto'}
@@ -244,7 +257,7 @@
             <p class="export-note" aria-live="polite">{ui.exportPreparation}</p>
             <section
               class="export-section export-estimate"
-                aria-label="Estimated file size and export time"
+              aria-label="Estimated file size and export time"
               aria-live="polite"
             >
               <div class="export-field">
@@ -278,8 +291,8 @@
                   This browser uses its standard download flow. Keep this tab in the foreground;
                   browser or device suspension can interrupt export.
                 {/if}
-                Decoded source audio remains cached. Software MP4 retains an encoded intermediate
-                and full mixed audio.
+                Decoded source audio remains cached. Software MP4 retains an encoded intermediate and
+                full mixed audio.
               </p>
             </section>
           </div>
@@ -324,9 +337,7 @@
               >{/if}
           </div>
         {:else if ui.exportJob.status === 'format-retry'}
-          <div class="export-status mono">
-            MP4 UNAVAILABLE
-          </div>
+          <div class="export-status mono">MP4 UNAVAILABLE</div>
           <p class="export-note">{ui.exportJob.message}</p>
           <div class="export-actions">
             <button class="btn btn--mono" onclick={onClose}>CLOSE</button>
