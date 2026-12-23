@@ -1,10 +1,10 @@
 import { audioAbortError, waitForAudio } from './audioAsync.js';
 import { audioBufferSourceOffset } from './audioDecode.js';
 import type { AudioRegion } from './audioRegions.js';
+import { tempoInputBlockSize } from './audioTempo.js';
 
 export const PREVIEW_WINDOW_SECONDS = 2;
 export const STARTUP_PREVIEW_WINDOW_SECONDS = 0.75;
-const BLOCK = 4096;
 let worker: Worker | null = null;
 let nextStream = 0;
 let nextJob = 0;
@@ -42,6 +42,7 @@ export class PreviewAudioStream {
   private readonly sourceStart: number;
   private readonly sourceEnd: number;
   private readonly totalFrames: number;
+  private readonly blockSize: number;
   private sourceCursor: number;
   private outputCursor = 0;
   private closed = false;
@@ -71,6 +72,7 @@ export class PreviewAudioStream {
     )
       throw new Error('Invalid preview audio timing, speed or pitch');
     if (signal.aborted) throw audioAbortError();
+    this.blockSize = tempoInputBlockSize(speed);
     this.sourceCursor = Math.round((inPoint - sourceOffset) * source.sampleRate);
     this.sourceStart = this.sourceCursor;
     this.sourceEnd = Math.min(
@@ -187,12 +189,14 @@ export class PreviewAudioStream {
       this.totalFrames - this.outputCursor,
       Math.max(1, Math.round(windowSeconds * this.source.sampleRate))
     );
-    // A little source lookahead primes WSOLA on the first window. Keep input
-    // aligned to its 4096-frame blocks so output matches a continuous render.
+    // A little source lookahead primes WSOLA on the first window. At very slow
+    // speeds, requesting 250 ms of source ahead would process seconds of unused
+    // output before Play. Keep blocks aligned with the offline tempo processor.
+    const lookahead = this.source.sampleRate * Math.min(0.25, 0.075 + this.speed / 4);
     const desiredSourceEnd =
       this.sourceStart +
-      Math.ceil(((this.outputCursor + frames) * this.speed + this.source.sampleRate / 4) / BLOCK) *
-        BLOCK;
+      Math.ceil(((this.outputCursor + frames) * this.speed + lookahead) / this.blockSize) *
+        this.blockSize;
     let count = Math.max(0, desiredSourceEnd - this.sourceCursor);
     for (;;) {
       const channels = await this.inputFrames(count);
@@ -208,7 +212,7 @@ export class PreviewAudioStream {
         if (this.done) this.close();
         return { region: { buffer, offset: 0, duration: frames / this.source.sampleRate }, offset };
       }
-      count = Math.ceil(this.source.sampleRate / 4 / BLOCK) * BLOCK;
+      count = Math.ceil(lookahead / this.blockSize) * this.blockSize;
     }
   }
 }

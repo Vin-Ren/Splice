@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { filmstripCells } from '../utils/filmstrip.js';
+  import { sampleWaveform, waveformPath, waveformWindow } from '../utils/waveform.js';
   import { fileStore } from '../engine/mediaStore.js';
   import { onDestroy } from 'svelte';
   import {
@@ -31,6 +32,7 @@
   import { longpress } from '../utils/longpress.js';
   import {
     getWaveform,
+    readWaveformDetail,
     getThumbnails,
     isGenerating,
     requestThumbnails,
@@ -112,63 +114,61 @@
   const isImg = $derived(asset?.kind === 'image');
   const w = $derived(Math.max(3, clipDur(clip) * ui.zoom));
   const left = $derived(clip.trackStart * ui.zoom);
+  let clipElement = $state<HTMLDivElement>();
+  let mediaVisible = $state(false);
 
-  // ── Real audio waveform ───────────────────────────────────────────────────────
-  // Build an SVG path of vertical bars from the asset's REAL decoded peaks, sampling only
-  // the source range [clip.in, clip.out] this clip shows — so trimming reveals the matching
-  // part of the wave. Each bar takes the PEAK over the buckets it spans (no aliasing when
-  // zoomed out). Returns '' until the peaks land (async decode); a flat hairline shows then.
-  // Display bar count scales with the clip's on-screen width — i.e. with timeline zoom,
-  // since width = clipDur × zoom — so zooming in keeps resolving finer detail (bounded so a
-  // huge clip can't blow up the SVG path). Audio clips, where the wave IS the content, get a
-  // denser ~1 bar/px with a high cap; the small waveform strip under a video clip stays at
-  // the lighter ~1 bar/2px. The viewBox tracks the bar count (bars spaced ~2 units apart),
-  // so with preserveAspectRatio="none" the on-screen scale stays ~1:1 and strokes are crisp.
-  const WAVE_H = 40,
-    WAVE_MID = WAVE_H / 2;
-  const nBars = $derived(
-    isAud
-      ? Math.max(64, Math.min(6000, Math.round(w)))
-      : Math.max(48, Math.min(1600, Math.round(w / 2)))
-  );
-  const waveViewBox = $derived(`0 0 ${nBars * 2} ${WAVE_H}`);
-
-  function buildWavePath(
-    peaks: Uint8Array | undefined,
-    dur: number,
-    clipIn: number,
-    clipOut: number,
-    bars: number
-  ): string {
-    if (!peaks || peaks.length === 0 || dur <= 0) return '';
-    const total = peaks.length;
-    const span = Math.max(1e-6, clipOut - clipIn);
-    const segs: string[] = [];
-    for (let i = 0; i < bars; i++) {
-      const t0 = clipIn + (i / bars) * span;
-      const t1 = clipIn + ((i + 1) / bars) * span;
-      let a = Math.max(0, Math.floor((t0 / dur) * total));
-      const b = Math.min(total, Math.max(a + 1, Math.ceil((t1 / dur) * total)));
-      let amp = 0;
-      for (; a < b; a++) if (peaks[a] > amp) amp = peaks[a] / 255;
-      const x = ((i + 0.5) * 2).toFixed(1);
-      const h = Math.max(0.5, amp * WAVE_MID * 0.92); // hairline floor so silence still reads
-      segs.push(`M${x},${(WAVE_MID - h).toFixed(1)}v${(2 * h).toFixed(1)}`);
-    }
-    return segs.join(' ');
-  }
-
+  // Draw only the visible waveform, so a long clip keeps gaining detail at deep zoom.
+  const waveWindow = $derived(waveformWindow(w, left, viewLeft, viewWidth, isAud ? 1 : 2));
+  const waveViewBox = $derived(`0 0 ${Math.max(1, waveWindow.width)} 40`);
+  const waveStyle = $derived(`left:${waveWindow.left}px;width:${waveWindow.width}px`);
   const peaks = $derived(getWaveform(clip.sourceId));
   const dur = $derived(asset?.duration ?? 0);
   const audioDur = $derived(asset?.audioDuration ?? dur);
-  const wavePath = $derived(isAud ? buildWavePath(peaks, audioDur, clip.in, clip.out, nBars) : '');
-  const videoWavePath = $derived(
-    isVid && !clip.audioDisabled ? buildWavePath(peaks, audioDur, clip.in, clip.out, nBars) : ''
+  const waveStart = $derived(clip.in + (waveWindow.left / w) * (clip.out - clip.in));
+  const waveEnd = $derived(
+    clip.in + ((waveWindow.left + waveWindow.width) / w) * (clip.out - clip.in)
+  );
+  let waveDetail = $state.raw<Uint8Array>();
+  $effect(() => {
+    const id = clip.sourceId;
+    const start = waveStart;
+    const end = waveEnd;
+    const bars = waveWindow.bars;
+    const duration = audioDur;
+    const overview = peaks;
+    waveDetail = undefined;
+    if (
+      !overview?.length ||
+      !bars ||
+      !mediaVisible ||
+      !(isAud || (isVid && !clip.audioDisabled)) ||
+      duration <= 0 ||
+      (end - start) * overview.length >= bars * duration
+    )
+      return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void readWaveformDetail(id, start, end, bars, duration, controller.signal)
+        .then((detail) => {
+          if (!controller.signal.aborted) waveDetail = detail;
+        })
+        .catch(() => {});
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  });
+  const wavePath = $derived(
+    peaks?.length && waveWindow.bars && (isAud || (isVid && !clip.audioDisabled))
+      ? waveformPath(
+          waveDetail ?? sampleWaveform(peaks, audioDur, waveStart, waveEnd, waveWindow.bars),
+          waveWindow.width
+        )
+      : ''
   );
 
   // ── Real video filmstrip ──────────────────────────────────────────────────────
-  let clipElement = $state<HTMLDivElement>();
-  let mediaVisible = $state(false);
   const thumbs = $derived(isVid ? getThumbnails(clip.sourceId) : undefined);
   const decoding = $derived(
     isVid &&
@@ -733,7 +733,13 @@
     </div>
   {/if}
   {#if isAud}
-    <svg class="clip-wave-svg" viewBox={waveViewBox} preserveAspectRatio="none" aria-hidden="true">
+    <svg
+      class="clip-wave-svg"
+      style={waveStyle}
+      viewBox={waveViewBox}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+    >
       <path d={wavePath} />
     </svg>
   {/if}
@@ -767,11 +773,12 @@
       <div class="clip-vid-bot">
         <svg
           class="clip-wave-svg"
+          style={waveStyle}
           viewBox={waveViewBox}
           preserveAspectRatio="none"
           aria-hidden="true"
         >
-          <path d={videoWavePath} />
+          <path d={wavePath} />
         </svg>
       </div>
     {/if}

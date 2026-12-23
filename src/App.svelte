@@ -53,6 +53,7 @@
     generateThumbnails,
     thumbnailCount,
     setPinnedWaveformAssets,
+    setWaveformReader,
     releaseVisuals
   } from './engine/visuals.svelte.js';
 
@@ -80,6 +81,11 @@
     });
     mixer.setPlaybackVolume(ui.playbackVolumePercent / 100);
     setMeterReader(() => mixer?.getLevels() ?? { rms: [0, 0], peak: [0, 0] });
+    setWaveformReader(async (assetId, start, end, signal) =>
+      (await mixer?.getExportBuffers([assetId], signal, new Map([[assetId, { start, end }]])))?.get(
+        assetId
+      )
+    );
     setBufferReleaser((ids) => {
       const released = ids ? [...ids] : undefined;
       mixer?.releaseBuffers(released);
@@ -213,6 +219,7 @@
       window.removeEventListener('pointerdown', unlock);
       window.removeEventListener('keydown', unlock);
       w.terminate();
+      setWaveformReader();
       mixer?.destroy();
     };
   });
@@ -269,7 +276,7 @@
           }
         } else {
           ui.playhead = t;
-          engineSend({ type: 'seek', time: t });
+          engineSend({ type: 'play', playhead: t });
         }
       }
       rafId = requestAnimationFrame(tick);
@@ -531,7 +538,9 @@
           URL.revokeObjectURL(objectUrl);
           return;
         }
-        engineSend({ type: 'load_image', assetId, bitmap: workerBitmap }, [workerBitmap]);
+        engineSend({ type: 'load_image', assetId, file, requestId, bitmap: workerBitmap }, [
+          workerBitmap
+        ]);
         const idx = assets.findIndex((a: Asset) => a.id === assetId);
         if (idx >= 0) {
           assets.splice(idx, 1, {

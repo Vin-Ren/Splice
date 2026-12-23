@@ -14,6 +14,7 @@
  */
 import { Input, BlobSource, ALL_FORMATS, VideoSampleSink } from 'mediabunny';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { audioBufferSourceOffset } from './audioDecode.js';
 
 // ── Waveform peaks ───────────────────────────────────────────────────────────────
 // One normalized peak (0..1) per bucket, spanning the asset's whole duration. A clip
@@ -26,6 +27,7 @@ const BUCKETS_PER_SEC = 500; // ≈ one peak every 2 ms — supports deep zoom-i
 const MIN_BUCKETS = 2048;
 const MAX_BUCKETS = 600_000;
 const wavePeaks = new SvelteMap<string, Uint8Array>();
+const waveMaxima = new Map<string, number>();
 const waveLru = new Map<string, number>();
 let pinnedWaveforms = new Set<string>();
 const MAX_WAVE_CACHE_BYTES = 16 * 1024 * 1024;
@@ -101,6 +103,57 @@ export function getWaveform(assetId: string): Uint8Array | undefined {
   return peaks;
 }
 
+type WaveformReader = (
+  assetId: string,
+  start: number,
+  end: number,
+  signal: AbortSignal
+) => Promise<AudioBuffer | undefined>;
+let waveformReader: WaveformReader | undefined;
+
+export function setWaveformReader(reader?: WaveformReader) {
+  waveformReader = reader;
+}
+
+/** Resolve original samples for a visible range when overview peaks are too coarse. */
+export async function readWaveformDetail(
+  assetId: string,
+  start: number,
+  end: number,
+  bars: number,
+  duration: number,
+  signal: AbortSignal
+): Promise<Uint8Array | undefined> {
+  const overview = wavePeaks.get(assetId);
+  const max = waveMaxima.get(assetId);
+  const from = Math.max(0, start);
+  const to = Math.min(duration, end);
+  if (!waveformReader || !overview || max === undefined || to <= from || to - from > 30) return;
+  if (max === 0) return new Uint8Array(bars);
+  const buffer = await waveformReader(assetId, from, to, signal);
+  if (!buffer || signal.aborted || wavePeaks.get(assetId) !== overview) return;
+  const offset = audioBufferSourceOffset(buffer);
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, c) =>
+    buffer.getChannelData(c)
+  );
+  const result = new Uint8Array(bars);
+  for (let i = 0; i < bars; i++) {
+    const a = start + ((end - start) * i) / bars;
+    const b = start + ((end - start) * (i + 1)) / bars;
+    if (b <= offset || a >= offset + buffer.duration) continue;
+    const first = Math.max(0, Math.floor((a - offset) * buffer.sampleRate));
+    const last = Math.min(
+      buffer.length,
+      Math.max(first + 1, Math.ceil((b - offset) * buffer.sampleRate))
+    );
+    let peak = 0;
+    for (const channel of channels)
+      for (let j = first; j < last; j++) peak = Math.max(peak, Math.abs(channel[j]));
+    result[i] = Math.round(Math.min(1, peak / max) * 255);
+  }
+  return result;
+}
+
 /** Keep waveforms for current timeline clips available for immediate redraw. */
 export function setPinnedWaveformAssets(assetIds: Iterable<string>) {
   pinnedWaveforms = new Set(assetIds);
@@ -113,10 +166,12 @@ function releaseWaveform(assetId: string) {
     waveLru.delete(assetId);
   }
   wavePeaks.delete(assetId);
+  waveMaxima.delete(assetId);
 }
 
-function storeWaveform(assetId: string, peaks: Uint8Array) {
+function storeWaveform(assetId: string, peaks: Uint8Array, max: number) {
   releaseWaveform(assetId);
+  waveMaxima.set(assetId, max);
   wavePeaks.set(assetId, peaks);
   waveLru.set(assetId, peaks.byteLength);
   waveCacheBytes += peaks.byteLength;
@@ -157,7 +212,7 @@ export async function computeWaveform(assetId: string, buf: AudioBuffer): Promis
     if (max > 0) for (let i = 0; i < buckets; i++) peaks[i] /= max;
     const compact = new Uint8Array(buckets);
     for (let i = 0; i < buckets; i++) compact[i] = Math.round(Math.min(1, peaks[i]) * 255);
-    storeWaveform(assetId, compact);
+    storeWaveform(assetId, compact, max);
   } catch (error) {
     if (!controller.signal.aborted) console.warn('[visuals] waveform failed', assetId, error);
   } finally {

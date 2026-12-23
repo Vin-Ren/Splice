@@ -35,6 +35,7 @@ import type { ExportPlan } from './exportPlan.js';
 import type { ExportDestination } from './exportDestinations.js';
 import { codecFailure, checkExport, ExportError } from './exportErrors.js';
 import { drawTransformedMedia } from '../utils/mediaTransform.js';
+import { loadTimelineImage, type ImageFrame, type TimelineImage } from './timelineImage.js';
 
 import {
   loadSourceRates,
@@ -107,7 +108,7 @@ function softwareH264Speed(quality: Quality): number {
 
 interface VideoSources {
   sinks: Map<string, VideoSampleSink>;
-  bitmaps: Map<string, ImageBitmap>;
+  images: Map<string, TimelineImage>;
   inputs: Input[];
 }
 
@@ -128,7 +129,7 @@ async function prepareVideoSources(
   files: Map<string, File>
 ): Promise<VideoSources> {
   const sinks = new Map<string, VideoSampleSink>();
-  const bitmaps = new Map<string, ImageBitmap>();
+  const images = new Map<string, TimelineImage>();
   const inputs: Input[] = [];
   try {
     for (const assetId of new Set(videoClips.map((c) => c.assetId))) {
@@ -144,10 +145,10 @@ async function prepareVideoSources(
         if (vt && (await vt.canDecode())) sinks.set(assetId, new VideoSampleSink(vt));
       }
     }
-    return { sinks, bitmaps, inputs };
+    return { sinks, images, inputs };
   } catch (error) {
     for (const input of inputs) input.dispose();
-    for (const bitmap of bitmaps.values()) bitmap.close();
+    for (const image of images.values()) image.close();
     throw error;
   }
 }
@@ -211,18 +212,20 @@ function createCompositor(ctxData: EncodeContext, frameDur: number, totalFrames:
         .filter((p) => f >= p.startFrame && f < p.endFrame)
         .sort((a, b) => b.clip.trackIndex - a.clip.trackIndex); // back-to-front
 
-      const draws: { clip: ExportClip; sample?: VideoSample; bitmap?: ImageBitmap }[] = [];
+      const draws: { clip: ExportClip; sample?: VideoSample; image?: ImageFrame }[] = [];
       try {
         for (const p of active) {
           if (p.clip.kind === 'image') {
-            let bitmap = ctxData.src.bitmaps.get(p.clip.assetId);
-            if (!bitmap) {
-              bitmap = await ctxData.timing.time('imageDecode', () =>
-                createImageBitmap(ctxData.opts.files.get(p.clip.assetId)!)
+            let image = ctxData.src.images.get(p.clip.assetId);
+            if (!image) {
+              image = await ctxData.timing.time('imageDecode', () =>
+                loadTimelineImage(ctxData.opts.files.get(p.clip.assetId)!)
               );
-              ctxData.src.bitmaps.set(p.clip.assetId, bitmap);
+              ctxData.src.images.set(p.clip.assetId, image);
             }
-            draws.push({ clip: p.clip, bitmap });
+            const sourceTime = p.clip.in + (f * frameDur - p.clip.trackStart) * p.clip.speed;
+            const frame = await ctxData.timing.time('imageDecode', () => image.frameAt(sourceTime));
+            draws.push({ clip: p.clip, image: frame });
           } else {
             const sink = ctxData.src.sinks.get(p.clip.assetId);
             if (!sink) continue;
@@ -245,8 +248,8 @@ function createCompositor(ctxData: EncodeContext, frameDur: number, totalFrames:
           c2d.fillStyle = '#000';
           c2d.fillRect(0, 0, w, h);
           for (const d of draws) {
-            if (d.bitmap) {
-              drawTransformedMedia(c2d, d.bitmap, w, h, d.clip.transform);
+            if (d.image) {
+              drawTransformedMedia(c2d, d.image.bitmap, w, h, d.clip.transform);
             } else if (d.sample) {
               drawTransformedMedia(
                 c2d,
@@ -264,13 +267,16 @@ function createCompositor(ctxData: EncodeContext, frameDur: number, totalFrames:
           }
         });
       } finally {
-        for (const draw of draws) draw.sample?.close();
-        for (const [id, bitmap] of ctxData.src.bitmaps) {
+        for (const draw of draws) {
+          draw.sample?.close();
+          draw.image?.close();
+        }
+        for (const [id, image] of ctxData.src.images) {
           if (
             !plans.some((p) => p.clip.assetId === id && f + 1 >= p.startFrame && f + 1 < p.endFrame)
           ) {
-            bitmap.close();
-            ctxData.src.bitmaps.delete(id);
+            image.close();
+            ctxData.src.images.delete(id);
           }
         }
       }
@@ -795,7 +801,7 @@ async function exportSoftwareTimeline(opts: ExportOptions): Promise<Blob> {
     throw lastErr ?? new Error('no encoder available');
   } finally {
     if (ownsAudioWindows) await audioWindows?.return(undefined);
-    for (const b of src.bitmaps.values()) b.close();
+    for (const image of src.images.values()) image.close();
     for (const input of src.inputs) input.dispose();
   }
 }

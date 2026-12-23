@@ -443,8 +443,8 @@ export class AudioMixer {
   ) {
     const { clip } = entry;
     if (!entry.stream) {
-      await this.getExportBuffers([clip.assetId], signal);
-      const buffer = this.buffers.get(clip.assetId);
+      const resolved = await this.getExportBuffers([clip.assetId], signal);
+      const buffer = resolved.get(clip.assetId);
       if (!buffer) {
         entry.done = true;
         return null;

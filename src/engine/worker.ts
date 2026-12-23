@@ -28,6 +28,12 @@ import {
   type VideoSample
 } from 'mediabunny';
 import { drawTransformedMedia, type MediaTransform } from '../utils/mediaTransform.js';
+import {
+  loadTimelineImage,
+  stillImage,
+  type ImageFrame,
+  type TimelineImage
+} from './timelineImage.js';
 
 // ── Edit-list types (mirror of the main-thread Doc types) ────────────────────
 interface WorkerClip {
@@ -64,7 +70,7 @@ let canvasW = 1280,
   canvasH = 720;
 
 const sources = new Map<string, Source>();
-const imageSources = new Map<string, ImageBitmap>();
+const imageSources = new Map<string, TimelineImage>();
 const pausedFrameCache = new Map<
   string,
   { sourceId: string; sourceTime: number; sample: VideoSample }
@@ -82,6 +88,7 @@ let transformDraft: {
 let editRevision = 0;
 let sourceRevision = 0;
 let transformRevision = 0;
+let seekRevision = 0;
 let tracks: WorkerTrack[] = [];
 let currentTime = 0;
 let rafId = 0;
@@ -210,8 +217,9 @@ async function render() {
   const renderEditRevision = editRevision;
   const renderSourceRevision = sourceRevision;
   const renderTransformRevision = transformRevision;
+  const renderSeekRevision = seekRevision;
   const staleRender = () =>
-    renderTime !== currentTime ||
+    renderSeekRevision !== seekRevision ||
     renderEditRevision !== editRevision ||
     renderSourceRevision !== sourceRevision ||
     renderTransformRevision !== transformRevision;
@@ -263,10 +271,16 @@ async function render() {
     if (image) {
       await closeReader();
       if (staleRender()) return;
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, canvasW, canvasH);
-      drawTransformedMedia(ctx, image, canvasW, canvasH, c.transform);
-      _hasContent = true;
+      const frame = await image.frameAt(c.in + (renderTime - c.trackStart) * c.speed);
+      try {
+        if (staleRender()) return;
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, canvasW, canvasH);
+        drawTransformedMedia(ctx, frame.bitmap, canvasW, canvasH, c.transform);
+        _hasContent = true;
+      } finally {
+        frame.close();
+      }
       return;
     }
     const sink = sources.get(c.sourceId)!.sink!;
@@ -308,13 +322,20 @@ async function render() {
   const frames: {
     clip: WorkerClip;
     sample?: VideoSample;
-    image?: ImageBitmap;
+    image?: ImageFrame;
     retain?: boolean;
   }[] = [];
   for (const c of active) {
     const image = imageSources.get(c.sourceId);
     if (image) {
-      frames.push({ clip: c, image });
+      try {
+        frames.push({
+          clip: c,
+          image: await image.frameAt(c.in + (renderTime - c.trackStart) * c.speed)
+        });
+      } catch (err) {
+        console.warn('[worker] image frame decode failed', c.sourceId, err);
+      }
       continue;
     }
     const src = sources.get(c.sourceId);
@@ -346,35 +367,37 @@ async function render() {
       console.warn('[worker] getSample failed', c.sourceId, err);
     }
   }
-  if (staleRender()) {
-    for (const frame of frames) if (frame.sample && !frame.retain) frame.sample.close();
-    return;
-  }
-  if (!frames.length) return;
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, canvasW, canvasH);
-  for (const { clip, sample, image, retain } of frames) {
-    if (image) drawTransformedMedia(ctx, image, canvasW, canvasH, clip.transform);
-    else if (sample) {
-      drawTransformedMedia(
-        ctx,
-        { width: sample.displayWidth, height: sample.displayHeight },
-        canvasW,
-        canvasH,
-        clip.transform,
-        () =>
-          sample.draw(
-            ctx!,
-            -sample.displayWidth / 2,
-            -sample.displayHeight / 2,
-            sample.displayWidth,
-            sample.displayHeight
-          )
-      );
-      if (!retain) sample.close();
+  try {
+    if (staleRender() || !frames.length) return;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvasW, canvasH);
+    for (const { clip, sample, image } of frames) {
+      if (image) drawTransformedMedia(ctx, image.bitmap, canvasW, canvasH, clip.transform);
+      else if (sample) {
+        drawTransformedMedia(
+          ctx,
+          { width: sample.displayWidth, height: sample.displayHeight },
+          canvasW,
+          canvasH,
+          clip.transform,
+          () =>
+            sample.draw(
+              ctx!,
+              -sample.displayWidth / 2,
+              -sample.displayHeight / 2,
+              sample.displayWidth,
+              sample.displayHeight
+            )
+        );
+      }
+    }
+    _hasContent = true;
+  } finally {
+    for (const frame of frames) {
+      frame.image?.close();
+      if (frame.sample && !frame.retain) frame.sample.close();
     }
   }
-  _hasContent = true;
 }
 
 let lastPreviewLog = 0;
@@ -387,6 +410,9 @@ async function tick() {
     const t0 = performance.now();
     try {
       await render();
+    } catch (err) {
+      // A transient decode or canvas failure must not stop the preview loop.
+      console.warn('[worker] preview render failed', err);
     } finally {
       rendering = false;
     }
@@ -607,10 +633,22 @@ self.onmessage = async (e: MessageEvent) => {
     case 'load_image': {
       const bitmap = msg.bitmap as ImageBitmap;
       const id = msg.assetId as string;
-      imageSources.get(id)?.close();
-      imageSources.set(id, bitmap);
-      sourceRevision++;
-      markDirty();
+      const requestId = msg.requestId as number;
+      sourceLoadVersions.set(id, requestId);
+      try {
+        const image = msg.file ? await loadTimelineImage(msg.file, bitmap) : stillImage(bitmap);
+        if (!sourceLoadVersions.has(id) || sourceLoadVersions.get(id) !== requestId) {
+          image.close();
+          break;
+        }
+        imageSources.get(id)?.close();
+        imageSources.set(id, image);
+        sourceRevision++;
+        markDirty();
+      } catch (err) {
+        if (sourceLoadVersions.get(id) === requestId)
+          self.postMessage({ type: 'source_error', assetId: id, requestId, message: String(err) });
+      }
       break;
     }
 
@@ -626,11 +664,18 @@ self.onmessage = async (e: MessageEvent) => {
 
     case 'seek':
     case 'play': {
-      currentTime = (msg.type === 'play' ? msg.playhead : msg.time) as number;
+      const time = (msg.type === 'play' ? msg.playhead : msg.time) as number;
+      // Playback may advance while a slow decoder is working. Allow that frame
+      // to paint, then catch up on the next tick. Explicit seeks still discard
+      // any in-flight result from the old position.
+      const seek = msg.type === 'seek' || time < currentTime;
+      if (seek) seekRevision++;
+      const changed = time !== currentTime;
+      currentTime = time;
       pendingRenderRequest = Number.isInteger(msg.requestId)
         ? { id: msg.requestId as number, includeBitmap: msg.includeBitmap === true }
         : null;
-      markDirty();
+      if (seek || changed || pendingRenderRequest) markDirty();
       break;
     }
 
@@ -638,6 +683,7 @@ self.onmessage = async (e: MessageEvent) => {
     // canvas content and invalidated the decoder/frames. Throw the reader away and force a
     // fresh decode + repaint of the current frame.
     case 'redraw':
+      seekRevision++;
       await closeReader();
       markDirty();
       break;

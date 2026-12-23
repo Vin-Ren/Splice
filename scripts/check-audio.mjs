@@ -28,7 +28,7 @@ try {
     const { AudioMixer } = await import('/src/engine/AudioMixer.ts');
     const { prepareAudioRegion, releaseAudioRegions } = await import('/src/engine/audioRegions.ts');
     const { analyzeFastConcat, fastConcatExport } = await import('/src/engine/FastConcat.ts');
-    const { PreviewAudioStream, PREVIEW_WINDOW_SECONDS } =
+    const { PreviewAudioStream, PREVIEW_WINDOW_SECONDS, STARTUP_PREVIEW_WINDOW_SECONDS } =
       await import('/src/engine/audioPreview.ts');
     const NativeWorker = globalThis.Worker;
     const tempoWorkers = [];
@@ -254,6 +254,21 @@ try {
       performance.now() - abortTime < 1500,
       'An abandoned worker job blocks subsequent playback'
     );
+    const queuedAbort = new AbortController();
+    const abandoned = prepareAudioRegion(longSource, 0, 20, 0.025, queuedAbort.signal).then(
+      () => false,
+      (error) => error.name === 'AbortError'
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const queued = prepareAudioRegion(tone, 1, 2, 1.789123);
+    const queuedAt = performance.now();
+    queuedAbort.abort();
+    check(await abandoned, 'Queued worker cancellation is not reported');
+    await queued;
+    check(
+      performance.now() - queuedAt < 1500,
+      'Canceling a tempo job blocks an already queued request'
+    );
     const exportAbort = new AbortController();
     const canceledMix = mixAudio(
       [clip({ speed: 1.654321 })],
@@ -384,6 +399,22 @@ try {
       'preview seek: a cursor 100 seconds into long media processes under four source seconds for its first window'
     );
 
+    const slowStartup = new PreviewAudioStream(tone, 1, 2, 0.025, 0, new AbortController().signal);
+    const slowRequestStart = previewRequests.length;
+    const startupWindow = await slowStartup.next(STARTUP_PREVIEW_WINDOW_SECONDS);
+    const startupInputFrames = previewRequests
+      .slice(slowRequestStart)
+      .reduce((sum, request) => sum + request.inputFrames, 0);
+    check(
+      startupWindow.region.duration === STARTUP_PREVIEW_WINDOW_SECONDS &&
+        startupInputFrames < sr * 0.2,
+      'Extreme slow playback prepares excessive unused audio before Play'
+    );
+    slowStartup.close();
+    results.push(
+      'preview startup: the lowest combined speed prepares only a small source interval'
+    );
+
     // Use a real OfflineAudioContext as the mixer's context to capture exactly
     // what preview schedules, including resuming inside a sped-up clip.
     const NativeAudioContext = globalThis.AudioContext;
@@ -434,12 +465,16 @@ try {
         [clip({ clipId: 'windows', trackStart: 0, in: 2, out: 14, speed: 1.25 })],
         0
       );
-      await waitUntil(() => windowMixer.playing && windowMixer.nodes.has('windows:6'));
-      check(!windowMixer.nodes.has('windows:8'), 'Preview prepares beyond the bounded lookahead');
+      // The initial 0.75-second window is followed by two-second windows.
+      await waitUntil(() => windowMixer.playing && windowMixer.nodes.has('windows:4.75'));
+      check(
+        !windowMixer.nodes.has('windows:6.75'),
+        'Preview prepares beyond the bounded lookahead'
+      );
       const suspension = windowContext.suspend(5);
       const renderedWindows = windowContext.startRendering();
       await suspension;
-      await waitUntil(() => windowMixer.nodes.has('windows:8'));
+      await waitUntil(() => windowMixer.nodes.has('windows:8.75'));
       await windowContext.resume();
       const continuous = await renderedWindows;
       const reference = await prepareAudioRegion(windowMixer.getBuffer('a'), 2, 14, 1.25);
@@ -503,7 +538,12 @@ try {
         clip({ clipId: 'empty-tail', trackStart: 0, in: 20, out: 22, speed: 2 })
       ];
       stackMixer.play(stack, 0);
-      await waitUntil(() => stackMixer.playing && stackMixer.nodes.has('stack0:6'));
+      await waitUntil(
+        () =>
+          stackMixer.playing &&
+          stackMixer.nodes.has('stack0:4.75') &&
+          stackMixer.nodes.has('stack2:4.75')
+      );
       const stackSuspension = stackContext.suspend(5);
       const renderedStack = stackContext.startRendering();
       await stackSuspension;
@@ -534,7 +574,7 @@ try {
       await mixer.loadBuffer('a', wav(tone));
       mixer.play([clip({ speed: 2 })], 0.75, 1.5);
       check(mixer.currentTime === 0.75, 'Preview clock advances while preparing audio');
-      await waitUntil(() => mixer.playing);
+      await waitUntil(() => mixer.playing && mixer.preparationTimer === null);
       const preview = await context.startRendering();
       check(
         Math.abs(pitch(preview, 0.1, 0.9) - 440) < 8,
@@ -559,6 +599,26 @@ try {
       channelMixer.pause();
       results.push('independent channel levels in preview');
 
+      // Source lookup can complete just before the cache evicts the same PCM.
+      // The returned buffer must still be retained by the new playback stream.
+      const evictedMixer = new AudioMixer();
+      const evictedContext = previewContext;
+      await evictedMixer.loadBuffer('a', wav(tone));
+      const resolveBuffers = evictedMixer.getExportBuffers.bind(evictedMixer);
+      evictedMixer.getExportBuffers = async (...args) => {
+        const resolved = await resolveBuffers(...args);
+        evictedMixer.releaseCachedBuffer('a');
+        return resolved;
+      };
+      evictedMixer.play([clip({ trackStart: 0, in: 1, out: 2 })], 0);
+      await waitUntil(() => evictedMixer.playing);
+      check(
+        rms(await evictedContext.startRendering(), 0.1, 0.9) > 0.15,
+        'Evicting newly resolved PCM silences playback'
+      );
+      evictedMixer.destroy();
+      results.push('preview scheduling retains resolved PCM across cache eviction');
+
       // Future imports must not gate Play. Capture the scheduled output to check
       // that background preparation retains the exact gap, pitch and clip tail.
       const aheadMixer = new AudioMixer();
@@ -574,10 +634,7 @@ try {
         const list = [...ids];
         requested.push(...list);
         if (list.includes('upcoming')) await upcomingGate;
-        return originalGetBuffers(
-          list.map((id) => (id === 'upcoming' ? 'a' : id)),
-          signal
-        );
+        return originalGetBuffers(list, signal);
       };
       // Share the decoded buffer without duplicating decode time in this scheduler test.
       aheadMixer.buffers.set('upcoming', aheadMixer.getBuffer('a'));
@@ -637,7 +694,7 @@ try {
       const pitchContext = previewContext;
       await pitchMixer.loadBuffer('a', wav(tone));
       pitchMixer.play([clip({ speed: 2, pitchSemitones: -12 })], 0.75, 1.5);
-      await waitUntil(() => pitchMixer.playing);
+      await waitUntil(() => pitchMixer.playing && pitchMixer.preparationTimer === null);
       const pitchedPreview = await pitchContext.startRendering();
       check(
         Math.abs(pitch(pitchedPreview, 0.1, 0.9) - 220) < 8,
@@ -669,7 +726,7 @@ try {
       await rapidMixer.loadBuffer('a', wav(tone));
       rapidMixer.play([clip({ speed: 2 })], 0);
       rapidMixer.play([clip({ speed: 4 })], 0);
-      await waitUntil(() => rapidMixer.playing);
+      await waitUntil(() => rapidMixer.playing && rapidMixer.preparationTimer === null);
       check(!rapidMixer.preparing, 'Playing mixer still reports preparation');
       const rapid = await rapidContext.startRendering();
       check(
@@ -700,7 +757,7 @@ try {
       await seekingMixer.loadBuffer('a', wav(tone));
       seekingMixer.play([clip({ speed: 2 })], 0);
       seekingMixer.seek(0.75);
-      await waitUntil(() => seekingMixer.playing);
+      await waitUntil(() => seekingMixer.playing && seekingMixer.preparationTimer === null);
       const sought = await seekingContext.startRendering();
       check(
         rms(sought, 1.35, 1.45) > 0.1 && rms(sought, 1.6, 2) === 0,

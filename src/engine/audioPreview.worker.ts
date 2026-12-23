@@ -1,4 +1,4 @@
-import { createTempoProcessor } from './audioTempo.js';
+import { createTempoProcessor, tempoInputBlockSize } from './audioTempo.js';
 
 // Each playback stream owns one persistent processor. Windows drain its FIFO;
 // they never reset WSOLA or flush it with silence between adjacent windows.
@@ -9,7 +9,6 @@ interface Stream {
   input: Float32Array;
 }
 const streams = new Map<number, Stream>();
-const BLOCK = 4096;
 
 self.onmessage = ({ data }: MessageEvent) => {
   if (data.close !== undefined) {
@@ -25,16 +24,17 @@ self.onmessage = ({ data }: MessageEvent) => {
         processor: createTempoProcessor(config.sampleRate, config.speed, config.pitchSemitones),
         channels: channels.length,
         sampleRate: config.sampleRate,
-        input: new Float32Array(BLOCK * 2)
+        input: new Float32Array(tempoInputBlockSize(config.speed) * 2)
       };
       streams.set(streamId, stream);
     }
     const { processor, input } = stream;
+    const blockSize = input.length / 2;
     const frames = channels[0].length;
-    if (!final && frames % BLOCK !== 0) throw new Error('Unaligned preview audio input');
-    for (let start = 0; start < frames; start += BLOCK) {
+    if (!final && frames % blockSize !== 0) throw new Error('Unaligned preview audio input');
+    for (let start = 0; start < frames; start += blockSize) {
       input.fill(0);
-      const count = Math.min(BLOCK, frames - start);
+      const count = Math.min(blockSize, frames - start);
       for (let i = 0; i < count; i++) {
         input[i * 2] = channels[0][start + i];
         input[i * 2 + 1] = (channels[1] ?? channels[0])[start + i];
@@ -45,7 +45,7 @@ self.onmessage = ({ data }: MessageEvent) => {
     // Only the actual source out-point may flush the processor. Bound the flush
     // so malformed requests cannot spin forever or allocate a full-length clip.
     if (final) {
-      const maxFlush = Math.ceil((stream.sampleRate * 4) / BLOCK);
+      const maxFlush = Math.ceil((stream.sampleRate * 4) / blockSize);
       let flushed = 0;
       while (processor.outputBuffer!.frameCount < outputFrames && flushed++ < maxFlush) {
         input.fill(0);

@@ -25,6 +25,7 @@ jobs:
       - run: pnpm test:transform:controls
       - run: pnpm test:transform:worker
       - run: pnpm test:export:pipeline
+      - run: pnpm test:media:regressions
       - run: pnpm check
       - run: pnpm lint
       - run: pnpm test

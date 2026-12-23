@@ -1,5 +1,9 @@
 import { Stretch, SoundTouch } from '@soundtouchjs/core';
 
+export function tempoInputBlockSize(speed: number) {
+  return Math.max(1, Math.min(4096, Math.round(4096 * speed)));
+}
+
 /** Shared configuration for export and continuous preview processing. */
 export function createTempoProcessor(sampleRate: number, speed: number, pitchSemitones = 0) {
   const processor =
@@ -22,6 +26,16 @@ export function createTempoProcessor(sampleRate: number, speed: number, pitchSem
       sequenceMs: 40,
       seekWindowMs: 15,
       overlapMs: 20,
+      quickSeek: false
+    });
+  } else if (stretch.tempo > 1) {
+    // Long automatic sequences discard large stretches of source audio at fast
+    // tempos, including entire short syllables or transients. Overlap shorter
+    // grains and search for the best alignment to keep the sound continuous.
+    stretch.setStretchParameters({
+      sequenceMs: 24,
+      seekWindowMs: 15,
+      overlapMs: 12,
       quickSeek: false
     });
   }
@@ -56,6 +70,9 @@ export function* stretchAudioSteps(
   const input = processor.inputBuffer!;
   const result = processor.outputBuffer!;
   const chunkSize = 4096;
+  // A fixed input block can produce many seconds of output at very slow rates.
+  // Bound each processing step by its output size so cancellation can yield.
+  const inputChunkSize = tempoInputBlockSize(speed);
   const chunk = new Float32Array(chunkSize * 2);
   const left = channels[0];
   const right = channels[1] ?? left;
@@ -69,13 +86,13 @@ export function* stretchAudioSteps(
   const maxInput = frames + Math.ceil(outputFrames * speed) + sampleReq * 8;
   while (written < outputFrames) {
     chunk.fill(0);
-    const count = Math.min(chunkSize, Math.max(0, frames - read));
+    const count = Math.min(inputChunkSize, Math.max(0, frames - read));
     for (let i = 0; i < count; i++) {
       chunk[2 * i] = left[read + i];
       chunk[2 * i + 1] = right[read + i];
     }
-    input.putSamples(chunk);
-    read += chunkSize;
+    input.putSamples(chunk, 0, inputChunkSize);
+    read += inputChunkSize;
     processor.process();
     while (result.frameCount && written < outputFrames) {
       const available = Math.min(chunkSize, result.frameCount, outputFrames - written);
@@ -86,7 +103,8 @@ export function* stretchAudioSteps(
       }
       written += available;
     }
-    if (read > maxInput) throw new Error('Audio tempo processor did not produce enough samples');
+    if (written < outputFrames && read > maxInput)
+      throw new Error('Audio tempo processor did not produce enough samples');
     yield;
   }
   return output;

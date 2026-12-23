@@ -71,11 +71,11 @@ try {
           await new Promise((resolve) => setTimeout(resolve, 10));
         }
       };
-      await waitUntil(() => mixer.playing && mixer.nodes.has('slow-clip:6'));
+      await waitUntil(() => mixer.playing && mixer.nodes.has('slow-clip:4.75'));
       const suspension = context.suspend(5);
       const renderedPromise = context.startRendering();
       await suspension;
-      await waitUntil(() => mixer.nodes.has('slow-clip:8'));
+      await waitUntil(() => mixer.nodes.has('slow-clip:8.75'));
       await context.resume();
       const rendered = await renderedPromise;
       const expected = await prepareAudioRegion(source, 0, duration, speed);

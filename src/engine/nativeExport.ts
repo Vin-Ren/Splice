@@ -23,6 +23,7 @@ import type { ExportPlan, CopySegment } from './exportPlan.js';
 import type { EncoderCandidate } from './exportCapabilities.js';
 import { checkExport, ExportError } from './exportErrors.js';
 import { drawTransformedMedia } from '../utils/mediaTransform.js';
+import { loadTimelineImage, type ImageFrame, type TimelineImage } from './timelineImage.js';
 import { avcCNeedsFix, rebuildAvcC } from './avcFix.js';
 export interface NativeExecution {
   signal: AbortSignal;
@@ -105,9 +106,9 @@ export async function executeNative(
         : new WebMOutputFormat()
   });
   const inputs: Input[] = [],
-    bitmaps = new Map<string, ImageBitmap>();
+    images = new Map<string, TimelineImage>();
   const sinks = new Map<string, VideoSampleSink>();
-  const bitmapLoads = new Map<string, Promise<ImageBitmap>>();
+  const imageLoads = new Map<string, Promise<TimelineImage>>();
   const iterators = new Map<string, AsyncGenerator<VideoSample | null>>();
   const vPackets = copyPackets(plan, plan.videoSegments, true, signal),
     aPackets = copyPackets(plan, plan.audioSegments, false, signal);
@@ -201,7 +202,7 @@ export async function executeNative(
     if (plan.video !== 'copy') {
       const files = new Map(plan.files);
       for (const clip of clips.filter((c) => c.trackKind === 'video')) {
-        if (sinks.has(clip.assetId) || bitmaps.has(clip.assetId)) continue;
+        if (sinks.has(clip.assetId) || images.has(clip.assetId)) continue;
         checkExport(signal);
         if (clip.kind !== 'image') {
           const input = new Input({
@@ -315,10 +316,11 @@ export async function executeNative(
             timing.composition += performance.now() - started;
           }
           const samples: VideoSample[] = [];
+          const imageFrames: ImageFrame[] = [];
           try {
             const decode = async (
               clip: ExportClip
-            ): Promise<{ bitmap?: ImageBitmap; sample?: VideoSample } | null> => {
+            ): Promise<{ image?: ImageFrame; sample?: VideoSample } | null> => {
               const start = Math.max(0, Math.ceil(clip.trackStart / plan.frameDuration - 1e-9));
               const stop = Math.min(
                 plan.totalFrames,
@@ -328,21 +330,24 @@ export async function executeNative(
               );
               if (f < start || f >= stop) return null;
               if (clip.kind === 'image') {
-                if (!bitmaps.has(clip.assetId)) {
-                  let loading = bitmapLoads.get(clip.assetId);
-                  if (!loading) {
-                    loading = createImageBitmap(new Map(plan.files).get(clip.assetId)!);
-                    bitmapLoads.set(clip.assetId, loading);
+                const started = performance.now();
+                try {
+                  let image = images.get(clip.assetId);
+                  if (!image) {
+                    let loading = imageLoads.get(clip.assetId);
+                    if (!loading) {
+                      loading = loadTimelineImage(new Map(plan.files).get(clip.assetId)!);
+                      imageLoads.set(clip.assetId, loading);
+                    }
+                    image = await loading;
+                    images.set(clip.assetId, image);
+                    imageLoads.delete(clip.assetId);
                   }
-                  const started = performance.now();
-                  try {
-                    bitmaps.set(clip.assetId, await loading);
-                  } finally {
-                    timing.imageDecode += performance.now() - started;
-                  }
-                  bitmapLoads.delete(clip.assetId);
+                  const sourceTime = clip.in + (timestamp - clip.trackStart) * clip.speed;
+                  return { image: await image.frameAt(sourceTime) };
+                } finally {
+                  timing.imageDecode += performance.now() - started;
                 }
-                return { bitmap: bitmaps.get(clip.assetId)! };
               }
               let iterator = iterators.get(clip.clipId);
               if (!iterator) {
@@ -373,7 +378,7 @@ export async function executeNative(
               const sample = next.value;
               return { sample };
             };
-            const draws: { bitmap?: ImageBitmap; sample?: VideoSample; clip: ExportClip }[] = [];
+            const draws: { image?: ImageFrame; sample?: VideoSample; clip: ExportClip }[] = [];
             for (let index = 0; index < ordered.length; index += plan.budgets.decodeConcurrency) {
               const batch = ordered.slice(index, index + plan.budgets.decodeConcurrency);
               const results = await Promise.allSettled(batch.map(decode));
@@ -381,6 +386,7 @@ export async function executeNative(
                 const result = results[ri];
                 if (result.status === 'fulfilled' && result.value) {
                   if (result.value.sample) samples.push(result.value.sample);
+                  if (result.value.image) imageFrames.push(result.value.image);
                   draws.push({ ...result.value, clip: batch[ri] });
                 }
               }
@@ -388,10 +394,15 @@ export async function executeNative(
               if (failure?.status === 'rejected') throw failure.reason;
             }
             for (const draw of draws) {
-              if (draw.bitmap && context) {
+              if (draw.image && context) {
                 const started = performance.now();
-                const bitmap = draw.bitmap;
-                drawTransformedMedia(context, bitmap, width, height, draw.clip.transform);
+                drawTransformedMedia(
+                  context,
+                  draw.image.bitmap,
+                  width,
+                  height,
+                  draw.clip.transform
+                );
                 timing.composition += performance.now() - started;
               } else if (draw.sample) {
                 const sample = draw.sample;
@@ -435,8 +446,9 @@ export async function executeNative(
             }
           } finally {
             for (const sample of samples) sample.close();
+            for (const frame of imageFrames) frame.close();
           }
-          for (const [id, bitmap] of bitmaps) {
+          for (const [id, image] of images) {
             if (
               !ordered.some(
                 (c) =>
@@ -445,8 +457,8 @@ export async function executeNative(
                   c.trackStart + (c.out - c.in) / c.speed > timestamp + plan.frameDuration
               )
             ) {
-              bitmap.close();
-              bitmaps.delete(id);
+              image.close();
+              images.delete(id);
             }
           }
           f++;
@@ -486,7 +498,7 @@ export async function executeNative(
     await aPackets.return(undefined);
     await execution.audio.return(undefined);
     for (const input of inputs) input.dispose();
-    for (const bitmap of bitmaps.values()) bitmap.close();
+    for (const image of images.values()) image.close();
     const labels: Record<keyof typeof timing, string> = {
       setup: 'Source/encoder/mux setup',
       packetRead: 'Source packet read wait',

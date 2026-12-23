@@ -24,15 +24,20 @@ function processTempo(
 ) {
   if (signal.aborted) return Promise.reject(audioAbortError());
   if (!worker) {
-    worker = new Worker(new URL('./audioTempo.worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = ({ data }) => {
+    const current = new Worker(new URL('./audioTempo.worker.ts', import.meta.url), {
+      type: 'module'
+    });
+    worker = current;
+    current.onmessage = ({ data }) => {
+      if (worker !== current) return;
       const job = jobs.get(data.id);
       if (!job) return;
       jobs.delete(data.id);
       if (data.error) job.reject(new Error(data.error));
       else job.resolve(data.channels);
     };
-    worker.onerror = () => {
+    current.onerror = () => {
+      if (worker !== current) return;
       for (const job of jobs.values()) job.reject(new Error('Audio tempo worker failed'));
       jobs.clear();
       worker?.terminate();
@@ -43,7 +48,13 @@ function processTempo(
   return new Promise<Float32Array[]>((resolve, reject) => {
     const abort = () => {
       jobs.delete(id);
-      worker?.postMessage({ cancel: id });
+      // An extreme slow-down can spend seconds inside one synchronous WSOLA
+      // processing step. With no remaining callers, terminate immediately so
+      // the next play/export request can start on a fresh worker.
+      if (!jobs.size) {
+        worker?.terminate();
+        worker = null;
+      } else worker?.postMessage({ cancel: id });
       reject(audioAbortError());
     };
     const cleanup = () => signal.removeEventListener('abort', abort);

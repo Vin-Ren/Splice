@@ -9,7 +9,7 @@
   import Repeat from '@lucide/svelte/icons/repeat';
   import Minus from '@lucide/svelte/icons/minus';
   import Plus from '@lucide/svelte/icons/plus';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import {
     ui,
     seek,
@@ -198,18 +198,11 @@
   });
 
   $effect(() => {
-    // Forward seeks to the worker whenever the user drives the playhead: while paused, or
-    // while scrubbing during playback (so the preview follows the cursor mid-playback).
-    if (!ui.playing || ui.scrubbing) {
-      engineSend({ type: 'seek', time: ui.playhead });
-    }
-  });
-
-  $effect(() => {
-    if (ui.playing) {
-      engineSend({ type: 'play', playhead: ui.playhead });
-    }
-    // pause is a no-op for the worker — rendering freezes naturally
+    // App sends continuous playback positions. Explicit seeks and scrubbing
+    // invalidate in-flight frames, including when the user seeks during Play.
+    void ui.seekRevision;
+    const time = ui.playing && !ui.scrubbing ? untrack(() => ui.playhead) : ui.playhead;
+    engineSend({ type: 'seek', time });
   });
 
   // Real audio meter — reads RMS levels from the AudioMixer's analyser taps.

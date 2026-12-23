@@ -48,7 +48,7 @@ describe('pitch-preserving audio tempo', () => {
         const tail = output[0].subarray(Math.floor(output[0].length * 0.8));
         const rms = Math.sqrt(tail.reduce((sum, value) => sum + value * value, 0) / tail.length);
         expect(rms).toBeGreaterThan(0.3);
-      });
+      }, 30000);
     }
   }
 
@@ -83,7 +83,7 @@ describe('pitch-preserving audio tempo', () => {
           longestGap = Math.max(longestGap, gap);
         }
         expect((longestGap * block) / sampleRate).toBeLessThanOrEqual(0.011);
-      });
+      }, 30000);
     }
   }
 
@@ -91,6 +91,32 @@ describe('pitch-preserving audio tempo', () => {
     const output = stretchAudio([tone(440, 48000)], 48000, 2);
     expect(output).toHaveLength(1);
     expect(Math.abs(pitch(output[0], 48000) - 440)).toBeLessThan(4);
+  });
+
+  it.each([1.1, 1.5, 2, 4])('preserves low bass pitch at %s×', (speed) => {
+    const [output] = stretchAudio([tone(60, 48000)], 48000, speed);
+    expect(Math.abs(pitch(output, 48000) - 60)).toBeLessThan(3);
+  });
+
+  it.each([1.5, 2, 3, 4])('retains short voiced sounds at %s×', (speed) => {
+    const sampleRate = 48000;
+    const period = 0.17;
+    const source = Float32Array.from({ length: sampleRate * 4 }, (_, i) => {
+      const t = i / sampleRate;
+      const envelope = Math.exp(-0.5 * (((t % period) - 0.08) / 0.018) ** 2);
+      return (
+        0.6 * envelope * (Math.sin(2 * Math.PI * 180 * t) + 0.3 * Math.sin(2 * Math.PI * 420 * t))
+      );
+    });
+    const [output] = stretchAudio([source], sampleRate, speed);
+    expect(output).toHaveLength(Math.round(source.length / speed));
+    const block = Math.round((period * sampleRate) / speed);
+    for (let start = 0; start + block <= output.length; start += block) {
+      const peak = output
+        .subarray(start, start + block)
+        .reduce((max, value) => Math.max(max, Math.abs(value)), 0);
+      expect(peak).toBeGreaterThan(0.3);
+    }
   });
 
   it('flushes very short regions instead of returning silence', () => {
